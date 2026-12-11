@@ -1,0 +1,1276 @@
+package com.example.clubpoker.ui.lobby
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.ActiveTableSummary
+import com.example.clubpoker.data.CreateTableParams
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.RecentTableEntry
+import com.example.clubpoker.data.ServerEnvironment
+import com.example.clubpoker.data.ServerPreset
+import com.example.clubpoker.data.TableCreationDefaults
+import com.example.clubpoker.data.TerminatedTableSummary
+import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.ui.common.ActiveServerPill
+import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
+import com.example.clubpoker.ui.common.PokerAvatarBadge
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.launch
+
+object LobbyInputValidator {
+    const val MAX_CODE_OR_ID_LENGTH = 20
+    private val ALPHANUMERIC_PATTERN = Regex("^[A-Z0-9]{1,20}$")
+
+    fun sanitizeRoomOrTableId(raw: String): String =
+        raw.uppercase().filter { it.isLetterOrDigit() }.take(MAX_CODE_OR_ID_LENGTH)
+
+    fun validateRoomOrTableId(raw: String): Result<String> {
+        val code = raw.trim().uppercase()
+        return when {
+            code.isEmpty() -> Result.failure(IllegalArgumentException("Enter a room code or table ID"))
+            code.length > MAX_CODE_OR_ID_LENGTH ->
+                Result.failure(IllegalArgumentException("Room code or table ID must be at most $MAX_CODE_OR_ID_LENGTH characters"))
+            !code.matches(ALPHANUMERIC_PATTERN) ->
+                Result.failure(IllegalArgumentException("Room code or table ID must be alphanumeric (A–Z, 0–9)"))
+            else -> Result.success(code)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LobbyScreen(
+    api: PokerApiClient,
+    session: UserSession,
+    recentCodes: List<String>,
+    recentTables: List<RecentTableEntry> = emptyList(),
+    onAvatarUpdated: (String?) -> Unit = {},
+    onOpenTable: (tableIdOrCode: String, roomCode: String?, tableName: String?, numericTableId: Long?) -> Unit,
+    onOpenClubs: () -> Unit = {},
+    onOpenBilling: () -> Unit = {},
+    onOpenGrievance: () -> Unit = {},
+    onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onSwitchServer: (targetServerUrl: String) -> Unit = {},
+    onSignOut: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var walletCenti by remember { mutableStateOf<Long?>(null) }
+    var activeTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
+    var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
+    var showTerminatedTab by remember { mutableStateOf(false) }
+    var joinCode by remember { mutableStateOf("") }
+    var joinError by remember { mutableStateOf<String?>(null) }
+    var joining by remember { mutableStateOf(false) }
+    var showCreateSheet by remember { mutableStateOf(false) }
+    var showJoinDialog by remember { mutableStateOf(false) }
+    var showSwitchServerDialog by remember { mutableStateOf(false) }
+    var showAvatarPicker by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val userPrefs = remember(context) { UserPreferencesStore(context) }
+    var statusError by remember { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
+    var terminating by remember { mutableStateOf(false) }
+
+    fun refreshLobby() {
+        scope.launch {
+            refreshing = true
+            statusError = null
+            api.getWalletCentiCredits(session.serverUrl, session.accessToken)
+                .onSuccess { walletCenti = it }
+            api.getMyAvatar(session.serverUrl, session.accessToken)
+                .onSuccess { fetched ->
+                    if (fetched != session.avatarId) onAvatarUpdated(fetched)
+                }
+            api.listActiveTables(session.serverUrl, session.accessToken)
+                .onSuccess { activeTables = it }
+                .onFailure { statusError = it.message }
+            api.listTerminatedTables(session.serverUrl, session.accessToken)
+                .onSuccess { terminatedTables = it }
+            refreshing = false
+        }
+    }
+
+    fun tryJoinRoomCode(rawCode: String) {
+        val code = LobbyInputValidator.validateRoomOrTableId(rawCode).getOrElse { err ->
+            joinError = err.message ?: "Enter a room code or table ID"
+            return
+        }
+        scope.launch {
+            joining = true
+            joinError = null
+            api.getTableView(session.serverUrl, session.accessToken, code)
+                .onSuccess { detail ->
+                    joining = false
+                    val idOrCode = detail.roomCode?.takeIf { it.isNotBlank() } ?: detail.tableId.toString()
+                    onOpenTable(idOrCode, detail.roomCode, detail.tableName, detail.tableId)
+                }
+                .onFailure { err ->
+                    joining = false
+                    val msg = err.message.orEmpty()
+                    joinError = when {
+                        msg.contains("404") || msg.contains("not_found", ignoreCase = true) ->
+                            "Table '$code' was not found or has closed."
+                        msg.contains("403") || msg.contains("forbidden", ignoreCase = true) ->
+                            "You do not have access to table '$code'."
+                        else -> msg.ifBlank { "Unable to join '$code'" }
+                    }
+                }
+        }
+    }
+
+    LaunchedEffect(session.accessToken, session.serverUrl) {
+        refreshLobby()
+    }
+
+    Scaffold(
+        containerColor = PokerColors.DeepBg,
+        topBar = {
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clickable { showAvatarPicker = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PokerAvatarBadge(
+                                    avatarId = session.avatarId,
+                                    displayName = session.displayName,
+                                    size = 38.dp,
+                                    borderColor = PokerColors.Gold,
+                                    borderWidth = 1.5.dp,
+                                    bgFallback = PokerColors.FeltCenter,
+                                    initialColor = PokerColors.Gold,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(15.dp)
+                                        .clip(CircleShape)
+                                        .background(PokerColors.Gold)
+                                        .border(1.dp, PokerColors.SurfaceDark, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Change avatar",
+                                        tint = Color(0xFF1A1304),
+                                        modifier = Modifier.size(9.dp),
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = session.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = walletCenti?.let { "${it / 100} Credits • Runway ›" } ?: "Hosting Credits ›",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PokerColors.Gold,
+                                    modifier = Modifier.clickable { onOpenBilling() },
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        ActiveServerPill(
+                            serverUrl = session.serverUrl,
+                            onClick = { showSwitchServerDialog = true },
+                        )
+                        IconButton(onClick = onSignOut) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign Out", tint = PokerColors.TextMuted)
+                        }
+                    },
+                )
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+            }
+        },
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { refreshLobby() },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Spacer(modifier = Modifier.height(4.dp)) }
+
+            // Quick Navigation Row: Clubs, Wallet & Runway, Support / Grievance
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenClubs,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Clubs", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenBilling,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Wallet", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenGrievance,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Support", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            // Compact Primary Action Bar: + Host Table & Join Code (keeps Live Tables above the fold)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { showCreateSheet = true },
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.Gold,
+                            contentColor = Color(0xFF1A1304),
+                        ),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Host Table", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            joinError = null
+                            val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                ?.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+                            if (joinCode.isBlank() && clip.length in 5..8 && clip.all { it.isLetterOrDigit() }) {
+                                joinCode = clip.uppercase()
+                            }
+                            showJoinDialog = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, PokerColors.EmeraldAction),
+                    ) {
+                        Text("Join Code", color = PokerColors.SignalGood, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+
+            // Recent Tables Shortcut (only show Rejoin if table is live; ended tables keep Hands history only)
+            val visibleRecentTables = recentTables.filter { entry ->
+                val isLive = activeTables.any {
+                    (entry.tableId != null && it.tableId == entry.tableId) ||
+                        it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true) ||
+                        it.tableId.toString() == entry.tableIdOrCode
+                }
+                isLive || entry.tableId != null
+            }
+            if (visibleRecentTables.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Recent Tables",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                items(visibleRecentTables.take(5), key = { "recent_${it.tableIdOrCode}" }) { entry ->
+                    val isLive = activeTables.any {
+                        (entry.tableId != null && it.tableId == entry.tableId) ||
+                            it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true) ||
+                            it.tableId.toString() == entry.tableIdOrCode
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (isLive) "Live • ${entry.tableIdOrCode}" else "Ended • History only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLive) PokerColors.SignalGood else PokerColors.TextMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        val historyTarget = entry.tableId?.toString() ?: entry.tableIdOrCode
+                                        onOpenHandHistory(historyTarget, entry.label)
+                                    },
+                                ) {
+                                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Hands", color = PokerColors.Gold, fontSize = 12.sp)
+                                }
+                                if (isLive) {
+                                    Button(
+                                        onClick = {
+                                            val code = entry.tableIdOrCode.takeIf { it.length == 6 && it.all { ch -> ch.isLetterOrDigit() } }
+                                            onOpenTable(entry.tableIdOrCode, code, entry.label, entry.tableId)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                                    ) {
+                                        Text("Rejoin", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (statusError != null) {
+                item {
+                    Text(
+                        text = statusError.orEmpty(),
+                        color = Color(0xFFFFB4AB),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            // Active & Terminated Tables Section
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !showTerminatedTab,
+                            onClick = { showTerminatedTab = false },
+                            label = { Text("Running (${activeTables.size})", fontWeight = FontWeight.SemiBold) },
+                        )
+                        FilterChip(
+                            selected = showTerminatedTab,
+                            onClick = { showTerminatedTab = true },
+                            label = { Text("Terminated (${terminatedTables.size})", fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
+                    if (refreshing) {
+                        Text("Syncing...", style = MaterialTheme.typography.labelSmall, color = PokerColors.TextMuted)
+                    }
+                }
+            }
+
+            if (showTerminatedTab) {
+                if (terminatedTables.isEmpty()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "No terminated tables yet.",
+                                color = PokerColors.TextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                } else {
+                    items(terminatedTables, key = { it.tableId }) { table ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onOpenTableLedger(table.tableId.toString(), table.tableName)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = table.tableName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (table.clubId != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(PokerColors.GoldSoft)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Club #${table.clubId}",
+                                                    color = PokerColors.Gold,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Terminated",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PokerColors.TextMuted,
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onOpenHandHistory(table.tableId.toString(), table.tableName) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = PokerColors.TextPrimary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Hands", color = PokerColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (activeTables.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "No active tables yet. Tap 'Create Private Table' above to start a game.",
+                            color = PokerColors.TextMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            } else {
+                items(activeTables, key = { it.tableId }) { table ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onOpenTable(
+                                    table.roomCode ?: table.tableId.toString(),
+                                    table.roomCode,
+                                    table.tableName,
+                                    table.tableId,
+                                )
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = table.tableName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (table.clubId != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(PokerColors.GoldSoft)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = "Club #${table.clubId}",
+                                                color = PokerColors.Gold,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                    if (table.terminating) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(PokerColors.CrimsonFold.copy(alpha = 0.22f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = "Closing",
+                                                color = PokerColors.SignalPoor,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Buy-in ${table.minBuyin}-${table.maxBuyin}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (!table.roomCode.isNullOrBlank()) {
+                                    Text(
+                                        text = table.roomCode,
+                                        color = PokerColors.Gold,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Default.Group, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.TextMuted)
+                                    Text(
+                                        text = "${table.seatedPlayers}/${table.maxSeats}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PokerColors.TextPrimary,
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(start = 6.dp),
+                            ) {
+                                Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (table.canTerminate && !table.terminating) {
+                                IconButton(
+                                    onClick = { terminateTarget = table },
+                                    modifier = Modifier.padding(start = 4.dp).size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Terminate Table",
+                                        tint = PokerColors.CrimsonFold,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+        }
+    }
+
+    if (showJoinDialog) {
+        val liveRecentCodes = recentCodes.filter { code ->
+            activeTables.any { it.roomCode.equals(code, ignoreCase = true) }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!joining) showJoinDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Join by Room Code", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = joinCode,
+                        onValueChange = {
+                            joinCode = LobbyInputValidator.sanitizeRoomOrTableId(it)
+                            joinError = null
+                        },
+                        placeholder = { Text("6-char code or table ID") },
+                        singleLine = true,
+                        isError = joinError != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (joinError != null) {
+                        Text(
+                            text = joinError.orEmpty(),
+                            color = Color(0xFFFFB4AB),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (liveRecentCodes.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            liveRecentCodes.take(4).forEach { code ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        showJoinDialog = false
+                                        tryJoinRoomCode(code)
+                                    },
+                                    label = { Text(code, fontFamily = FontFamily.Monospace) },
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = joinCode.isNotBlank() && !joining,
+                    onClick = {
+                        showJoinDialog = false
+                        tryJoinRoomCode(joinCode)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                ) {
+                    Text(if (joining) "Joining..." else "Join Table", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !joining, onClick = { showJoinDialog = false }) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            },
+        )
+    }
+
+    if (showAvatarPicker) {
+        AvatarPickerBottomSheet(
+            displayName = session.displayName,
+            currentAvatarId = session.avatarId,
+            onDismiss = { showAvatarPicker = false },
+            onSaveAvatar = { chosen ->
+                api.updateMyAvatar(session.serverUrl, session.accessToken, chosen)
+                    .onSuccess { saved -> onAvatarUpdated(saved) }
+            },
+        )
+    }
+
+    if (showCreateSheet) {
+        CreateTableBottomSheet(
+            api = api,
+            session = session,
+            userPrefs = userPrefs,
+            onDismiss = { showCreateSheet = false },
+            onCreated = { created, name ->
+                showCreateSheet = false
+                onOpenTable(
+                    created.roomCode.ifBlank { created.tableId.toString() },
+                    created.roomCode.takeIf { it.isNotBlank() },
+                    name,
+                    created.tableId,
+                )
+            },
+        )
+    }
+
+    val targetToTerminate = terminateTarget
+    if (targetToTerminate != null) {
+        AlertDialog(
+            onDismissRequest = { if (!terminating) terminateTarget = null },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Terminate Table?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately.",
+                    color = PokerColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !terminating,
+                    onClick = {
+                        terminating = true
+                        scope.launch {
+                            api.terminateTable(
+                                session.serverUrl,
+                                session.accessToken,
+                                targetToTerminate.tableId.toString(),
+                            ).onSuccess { resp ->
+                                terminating = false
+                                terminateTarget = null
+                                if (!resp.terminated) {
+                                    statusError = "\"${targetToTerminate.tableName}\" will terminate once the current hand finishes."
+                                }
+                                refreshLobby()
+                            }.onFailure { err ->
+                                terminating = false
+                                terminateTarget = null
+                                statusError = err.message ?: "Failed to terminate table"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.CrimsonFold,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text(if (terminating) "Terminating…" else "Terminate", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !terminating,
+                    onClick = { terminateTarget = null },
+                ) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            },
+        )
+    }
+
+    if (showSwitchServerDialog) {
+        SwitchServerDialog(
+            api = api,
+            currentServerUrl = session.serverUrl,
+            onDismiss = { showSwitchServerDialog = false },
+            onConfirmSwitch = { targetUrl ->
+                showSwitchServerDialog = false
+                onSwitchServer(targetUrl)
+            },
+        )
+    }
+}
+
+@Composable
+private fun SwitchServerDialog(
+    api: PokerApiClient,
+    currentServerUrl: String,
+    onDismiss: () -> Unit,
+    onConfirmSwitch: (String) -> Unit,
+) {
+    var candidateUrl by remember(currentServerUrl) { mutableStateOf(currentServerUrl) }
+    var urlError by remember(currentServerUrl) { mutableStateOf<String?>(null) }
+    val selectedPreset = ServerEnvironment.presetFor(candidateUrl)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PokerColors.SurfaceDark,
+        title = { Text("Switch Server", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Current: ${ServerEnvironment.shortLabel(currentServerUrl)} ($currentServerUrl)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.Gold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    text = "Switching servers signs you out so you can re-authenticate on the selected server.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        ServerPreset.LOCAL to ServerEnvironment.LOCAL_URL,
+                        ServerPreset.LAN to ServerEnvironment.MAC_LAN_URL,
+                        ServerPreset.FLY to ServerEnvironment.FLY_URL,
+                    ).forEach { (preset, url) ->
+                        val isSelected = selectedPreset == preset
+                        OutlinedButton(
+                            onClick = {
+                                candidateUrl = url
+                                urlError = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) PokerColors.Gold else PokerColors.SurfaceElevated,
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isSelected) PokerColors.GoldSoft else Color.Transparent,
+                                contentColor = if (isSelected) PokerColors.Gold else PokerColors.TextPrimary,
+                            ),
+                        ) {
+                            if (isSelected) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Text(preset.label, maxLines = 1)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = candidateUrl,
+                    onValueChange = {
+                        candidateUrl = it
+                        if (urlError != null) {
+                            urlError = api.normalizeAndValidateServerUrl(it).exceptionOrNull()?.message
+                        }
+                    },
+                    label = { Text("Server URL") },
+                    singleLine = true,
+                    isError = urlError != null,
+                    supportingText = urlError?.let { msg -> { Text(msg) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    api.normalizeAndValidateServerUrl(candidateUrl)
+                        .onSuccess { normalized -> onConfirmSwitch(normalized) }
+                        .onFailure { err -> urlError = err.message ?: "Invalid server URL" }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+            ) {
+                Text("Switch & Sign Out", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = PokerColors.TextMuted)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateTableBottomSheet(
+    api: PokerApiClient,
+    session: UserSession,
+    userPrefs: UserPreferencesStore,
+    onDismiss: () -> Unit,
+    onCreated: (com.example.clubpoker.data.CreatedTable, String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val saved = remember { userPrefs.loadTableCreationDefaults() }
+
+    var tableName by remember { mutableStateOf("${session.displayName}'s Table") }
+    var variant by remember { mutableStateOf(saved.variant) }
+    var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
+    var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
+    var bigBlind by remember { mutableLongStateOf(saved.bigBlind) }
+    var minBuyinText by remember { mutableStateOf(saved.minBuyin.toString()) }
+    var maxBuyinText by remember { mutableStateOf(saved.maxBuyin.toString()) }
+    var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
+    var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
+    var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
+    var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
+    var creating by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Create Private Table", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+            OutlinedTextField(
+                value = tableName,
+                onValueChange = {
+                    tableName = it.take(64)
+                    error = null
+                },
+                label = { Text("Table Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // Variant selector
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GameVariant.entries.forEach { v ->
+                    FilterChip(
+                        selected = variant == v,
+                        onClick = { variant = v },
+                        label = {
+                            Text(
+                                text = if (v == GameVariant.NLH) "Texas Hold'em (NLH)" else "Omaha (PLO4)",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        },
+                    )
+                }
+            }
+
+            // Seats selector
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Seats:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(2, 6, 9).forEach { seats ->
+                    FilterChip(
+                        selected = maxSeats == seats,
+                        onClick = { maxSeats = seats },
+                        label = { Text("$seats-Max", maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            // Blinds presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(10L to 20L, 25L to 50L, 50L to 100L).forEach { (sb, bb) ->
+                    FilterChip(
+                        selected = smallBlind == sb && bigBlind == bb,
+                        onClick = {
+                            smallBlind = sb
+                            bigBlind = bb
+                            minBuyinText = (bb * 20).toString()
+                            maxBuyinText = (bb * 100).toString()
+                            error = null
+                        },
+                        label = { Text("$sb/$bb", maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            // Buy-in bounds
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = minBuyinText,
+                    onValueChange = {
+                        minBuyinText = it.filter { ch -> ch.isDigit() }
+                        error = null
+                    },
+                    label = { Text("Min Buy-in") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = maxBuyinText,
+                    onValueChange = {
+                        maxBuyinText = it.filter { ch -> ch.isDigit() }
+                        error = null
+                    },
+                    label = { Text("Max Buy-in") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Action Timer presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Timer:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(15_000L to "15s", 20_000L to "20s", 30_000L to "30s", null to "Off").forEach { (ms, label) ->
+                    FilterChip(
+                        selected = actionClockMs == ms,
+                        onClick = { actionClockMs = ms },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            // Disconnect Grace presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Grace:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(30_000L to "30s", 60_000L to "60s", 90_000L to "90s").forEach { (ms, label) ->
+                    FilterChip(
+                        selected = disconnectGraceMs == ms,
+                        onClick = { disconnectGraceMs = ms },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowRit, onCheckedChange = { allowRit = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowRabbit, onCheckedChange = { allowRabbit = it })
+            }
+
+            if (error != null) {
+                Text(error.orEmpty(), color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
+            }
+
+            Button(
+                onClick = {
+                    val trimmedName = tableName.trim()
+                    val minBuyin = minBuyinText.toLongOrNull()
+                    val maxBuyin = maxBuyinText.toLongOrNull()
+                    when {
+                        trimmedName.isEmpty() -> {
+                            error = "Table name cannot be empty"
+                            return@Button
+                        }
+                        smallBlind <= 0L || smallBlind >= bigBlind -> {
+                            error = "Small blind must be positive and less than big blind"
+                            return@Button
+                        }
+                        minBuyin == null || maxBuyin == null || minBuyin <= 0L -> {
+                            error = "Enter valid positive min and max buy-in values"
+                            return@Button
+                        }
+                        minBuyin < bigBlind -> {
+                            error = "Min buy-in must be at least 1 big blind ($bigBlind)"
+                            return@Button
+                        }
+                        minBuyin > maxBuyin -> {
+                            error = "Min buy-in ($minBuyin) cannot exceed max buy-in ($maxBuyin)"
+                            return@Button
+                        }
+                    }
+
+                    scope.launch {
+                        creating = true
+                        error = null
+                        val params = CreateTableParams(
+                            tableName = trimmedName,
+                            variant = variant,
+                            maxSeats = maxSeats,
+                            smallBlind = smallBlind,
+                            bigBlind = bigBlind,
+                            minBuyin = minBuyin,
+                            maxBuyin = maxBuyin,
+                            actionClockMs = actionClockMs,
+                            disconnectGraceMs = disconnectGraceMs,
+                            allowRunItTwice = allowRit,
+                            allowRabbitHunt = allowRabbit,
+                        )
+                        api.createStandaloneTable(session.serverUrl, session.accessToken, params)
+                            .onSuccess {
+                                userPrefs.saveTableCreationDefaults(
+                                    TableCreationDefaults(
+                                        variant = variant,
+                                        maxSeats = maxSeats,
+                                        smallBlind = smallBlind,
+                                        bigBlind = bigBlind,
+                                        minBuyin = minBuyin,
+                                        maxBuyin = maxBuyin,
+                                        actionClockMs = actionClockMs,
+                                        disconnectGraceMs = disconnectGraceMs,
+                                        allowRunItTwice = allowRit,
+                                        allowRabbitHunt = allowRabbit,
+                                    ),
+                                )
+                                onCreated(it, trimmedName)
+                            }
+                            .onFailure {
+                                creating = false
+                                error = it.message
+                            }
+                    }
+                },
+                enabled = !creating,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+            ) {
+                Text(if (creating) "Launching..." else "Launch Table", fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}

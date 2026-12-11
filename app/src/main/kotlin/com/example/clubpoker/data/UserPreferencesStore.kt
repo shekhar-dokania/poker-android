@@ -1,0 +1,175 @@
+package com.example.clubpoker.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.clubpoker.proto.GameVariant
+
+enum class BuyInPreference(val key: String) {
+    MIN("min"),
+    HALF("half"),
+    MAX("max"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): BuyInPreference =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: MAX
+    }
+}
+
+data class TableCreationDefaults(
+    val variant: GameVariant = GameVariant.NLH,
+    val maxSeats: Int = 6,
+    val smallBlind: Long = 10L,
+    val bigBlind: Long = 20L,
+    val minBuyin: Long = 400L,
+    val maxBuyin: Long = 2000L,
+    val actionClockMs: Long? = 20_000L,
+    val disconnectGraceMs: Long = 60_000L,
+    val allowRunItTwice: Boolean = true,
+    val allowRabbitHunt: Boolean = true,
+)
+
+enum class TableControlMode(val key: String) {
+    REAL_WORLD("real_world"),
+    MOBILE_BUTTONS("mobile_buttons"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): TableControlMode =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: REAL_WORLD
+    }
+}
+
+data class GameplayDisplayPrefs(
+    val fourColorDeck: Boolean = true,
+    val displayInBigBlinds: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val soundEffectsEnabled: Boolean = true,
+    val hideHoleCardsByDefault: Boolean = true,
+    val controlMode: TableControlMode = TableControlMode.REAL_WORLD,
+    val radialWheelPosX: Float = 0.04f,
+    val radialWheelPosY: Float = 0.08f,
+)
+
+class UserPreferencesStore(private val prefs: SharedPreferences) {
+
+    constructor(context: Context) : this(
+        context.getSharedPreferences("club_poker_user_prefs", Context.MODE_PRIVATE),
+    )
+
+    fun loadDisplayPrefs(): GameplayDisplayPrefs = GameplayDisplayPrefs(
+        fourColorDeck = prefs.getBoolean(KEY_FOUR_COLOR_DECK, true),
+        displayInBigBlinds = prefs.getBoolean(KEY_DISPLAY_IN_BB, false),
+        hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
+        soundEffectsEnabled = prefs.getBoolean(KEY_SOUND_ENABLED, true),
+        hideHoleCardsByDefault = prefs.getBoolean(KEY_HIDE_HOLE_CARDS, true),
+        controlMode = TableControlMode.fromKey(prefs.getString(KEY_TABLE_CONTROL_MODE, TableControlMode.REAL_WORLD.key)),
+        radialWheelPosX = prefs.getFloat(KEY_RADIAL_WHEEL_X, 0.04f).coerceIn(0f, 1f),
+        radialWheelPosY = prefs.getFloat(KEY_RADIAL_WHEEL_Y, 0.08f).coerceIn(0f, 1f),
+    )
+
+    fun setFourColorDeck(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FOUR_COLOR_DECK, enabled).apply()
+    }
+
+    fun setDisplayInBigBlinds(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DISPLAY_IN_BB, enabled).apply()
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, enabled).apply()
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOUND_ENABLED, enabled).apply()
+    }
+
+    fun setHideHoleCardsByDefault(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HIDE_HOLE_CARDS, enabled).apply()
+    }
+
+    fun setTableControlMode(mode: TableControlMode) {
+        prefs.edit().putString(KEY_TABLE_CONTROL_MODE, mode.key).apply()
+    }
+
+    fun setRadialWheelPosition(normX: Float, normY: Float) {
+        prefs.edit()
+            .putFloat(KEY_RADIAL_WHEEL_X, normX.coerceIn(0f, 1f))
+            .putFloat(KEY_RADIAL_WHEEL_Y, normY.coerceIn(0f, 1f))
+            .apply()
+    }
+
+    fun loadBuyInPreference(): BuyInPreference =
+        BuyInPreference.fromKey(prefs.getString(KEY_BUYIN_PREF, BuyInPreference.MAX.key))
+
+    fun saveBuyInPreference(pref: BuyInPreference) {
+        prefs.edit().putString(KEY_BUYIN_PREF, pref.key).apply()
+    }
+
+    fun computeDefaultBuyIn(minBuyin: Long, maxBuyin: Long): Long {
+        val safeMin = minBuyin.coerceAtLeast(1L)
+        val safeMax = maxBuyin.coerceAtLeast(safeMin)
+        return when (loadBuyInPreference()) {
+            BuyInPreference.MIN -> safeMin
+            BuyInPreference.HALF -> safeMin + (safeMax - safeMin) / 2L
+            BuyInPreference.MAX -> safeMax
+        }
+    }
+
+    fun loadTableCreationDefaults(): TableCreationDefaults {
+        val variantStr = prefs.getString(KEY_TBL_VARIANT, GameVariant.NLH.name)
+        val variant = if (variantStr == GameVariant.PLO4.name) GameVariant.PLO4 else GameVariant.NLH
+        val clockRaw = prefs.getLong(KEY_TBL_ACTION_CLOCK_MS, 20_000L)
+        val actionClockMs = if (clockRaw <= 0L) null else clockRaw
+        return TableCreationDefaults(
+            variant = variant,
+            maxSeats = prefs.getInt(KEY_TBL_MAX_SEATS, 6).coerceIn(2, 9),
+            smallBlind = prefs.getLong(KEY_TBL_SB, 10L).coerceAtLeast(1L),
+            bigBlind = prefs.getLong(KEY_TBL_BB, 20L).coerceAtLeast(2L),
+            minBuyin = prefs.getLong(KEY_TBL_MIN_BUYIN, 400L).coerceAtLeast(20L),
+            maxBuyin = prefs.getLong(KEY_TBL_MAX_BUYIN, 2000L).coerceAtLeast(40L),
+            actionClockMs = actionClockMs,
+            disconnectGraceMs = prefs.getLong(KEY_TBL_GRACE_MS, 60_000L).coerceIn(15_000L, 180_000L),
+            allowRunItTwice = prefs.getBoolean(KEY_TBL_RIT, true),
+            allowRabbitHunt = prefs.getBoolean(KEY_TBL_RABBIT, true),
+        )
+    }
+
+    fun saveTableCreationDefaults(defaults: TableCreationDefaults) {
+        prefs.edit()
+            .putString(KEY_TBL_VARIANT, defaults.variant.name)
+            .putInt(KEY_TBL_MAX_SEATS, defaults.maxSeats)
+            .putLong(KEY_TBL_SB, defaults.smallBlind)
+            .putLong(KEY_TBL_BB, defaults.bigBlind)
+            .putLong(KEY_TBL_MIN_BUYIN, defaults.minBuyin)
+            .putLong(KEY_TBL_MAX_BUYIN, defaults.maxBuyin)
+            .putLong(KEY_TBL_ACTION_CLOCK_MS, defaults.actionClockMs ?: 0L)
+            .putLong(KEY_TBL_GRACE_MS, defaults.disconnectGraceMs)
+            .putBoolean(KEY_TBL_RIT, defaults.allowRunItTwice)
+            .putBoolean(KEY_TBL_RABBIT, defaults.allowRabbitHunt)
+            .apply()
+    }
+
+    companion object {
+        private const val KEY_FOUR_COLOR_DECK = "four_color_deck"
+        private const val KEY_DISPLAY_IN_BB = "display_in_bb"
+        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_SOUND_ENABLED = "sound_effects_enabled"
+        private const val KEY_HIDE_HOLE_CARDS = "hide_hole_cards"
+        private const val KEY_TABLE_CONTROL_MODE = "table_control_mode"
+        private const val KEY_RADIAL_WHEEL_X = "radial_wheel_pos_x"
+        private const val KEY_RADIAL_WHEEL_Y = "radial_wheel_pos_y"
+        private const val KEY_BUYIN_PREF = "buyin_pref"
+
+        private const val KEY_TBL_VARIANT = "tbl_variant"
+        private const val KEY_TBL_MAX_SEATS = "tbl_max_seats"
+        private const val KEY_TBL_SB = "tbl_sb"
+        private const val KEY_TBL_BB = "tbl_bb"
+        private const val KEY_TBL_MIN_BUYIN = "tbl_min_buyin"
+        private const val KEY_TBL_MAX_BUYIN = "tbl_max_buyin"
+        private const val KEY_TBL_ACTION_CLOCK_MS = "tbl_action_clock_ms"
+        private const val KEY_TBL_GRACE_MS = "tbl_grace_ms"
+        private const val KEY_TBL_RIT = "tbl_rit"
+        private const val KEY_TBL_RABBIT = "tbl_rabbit"
+    }
+}

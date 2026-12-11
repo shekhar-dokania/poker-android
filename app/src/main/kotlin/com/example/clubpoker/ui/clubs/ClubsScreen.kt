@@ -1,0 +1,1127 @@
+package com.example.clubpoker.ui.clubs
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.ClubInviteResponse
+import com.example.clubpoker.data.ClubSummary
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ServerEnvironment
+import com.example.clubpoker.data.SessionStore
+import com.example.clubpoker.data.TableCreationDefaults
+import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.data.extractClubInviteCode
+import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.launch
+import kotlin.random.Random
+
+private const val CLUB_MIN_BUYIN_FLOOR = 20L
+private const val CLUB_MAX_BUYIN_CEILING = 2_000_000L
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClubsScreen(
+    api: PokerApiClient,
+    session: UserSession,
+    sessionStore: SessionStore,
+    initialInviteCode: String? = null,
+    onConsumeInviteCode: () -> Unit = {},
+    onSelectClub: (ClubSummary) -> Unit = {},
+    onOpenClubTable: (tableId: Long, tableName: String) -> Unit = { _, _ -> },
+    onOpenClubLedger: (clubId: Long, clubName: String) -> Unit = { _, _ -> },
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var clubs by remember(session.serverUrl) { mutableStateOf(sessionStore.savedClubs(session.serverUrl)) }
+    var liveTableCounts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var showJoinDialog by remember { mutableStateOf(false) }
+    var prefilledInviteCode by remember { mutableStateOf<String?>(null) }
+    var inviteDialogData by remember { mutableStateOf<Pair<ClubSummary, ClubInviteResponse>?>(null) }
+
+    LaunchedEffect(initialInviteCode) {
+        if (!initialInviteCode.isNullOrBlank()) {
+            prefilledInviteCode = initialInviteCode
+            showJoinDialog = true
+            onConsumeInviteCode()
+        }
+    }
+
+    fun refreshClubs() {
+        scope.launch {
+            loading = true
+            errorMessage = null
+            api.listClubs(session.serverUrl, session.accessToken)
+                .onSuccess { remote ->
+                    clubs = remote
+                    remote.forEach { sessionStore.addSavedClub(it, session.serverUrl) }
+                }
+                .onFailure { err ->
+                    clubs = sessionStore.savedClubs(session.serverUrl)
+                    errorMessage = err.message ?: "Failed to load clubs"
+                }
+            api.listActiveTables(session.serverUrl, session.accessToken)
+                .onSuccess { tables ->
+                    liveTableCounts = tables.mapNotNull { it.clubId }.groupingBy { it }.eachCount()
+                }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(session.accessToken, session.serverUrl) {
+        refreshClubs()
+    }
+
+    Scaffold(
+        containerColor = PokerColors.DeepBg,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = PokerColors.TextPrimary,
+                        )
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = "Private Clubs",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Create, join & manage • ${ServerEnvironment.shortLabel(session.serverUrl)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                },
+                actions = {
+                    ActiveServerTag(
+                        serverUrl = session.serverUrl,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    IconButton(onClick = { refreshClubs() }, enabled = !loading) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh clubs",
+                            tint = PokerColors.TextMuted,
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { refreshClubs() },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Spacer(modifier = Modifier.height(6.dp)) }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.Gold,
+                            contentColor = Color(0xFF1A1304),
+                        ),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Create Club", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showJoinDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Group,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = PokerColors.Gold,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Join Club", color = PokerColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            if (statusNotice != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0x331D8A5E)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = statusNotice.orEmpty(),
+                                color = PokerColors.SignalGood,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { statusNotice = null }) {
+                                Text("OK", color = PokerColors.Gold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (errorMessage != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                color = Color(0xFFFFB4AB),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { refreshClubs() }) {
+                                Text("Retry", color = PokerColors.Gold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (loading && clubs.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = PokerColors.Gold)
+                    }
+                }
+            } else if (clubs.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "No Clubs Yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Create your own private poker club or join an existing club using its numeric Club ID.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(clubs, key = { it.clubId }) { club ->
+                    ClubCard(
+                        club = club,
+                        liveTableCount = liveTableCounts[club.clubId] ?: 0,
+                        onOpenClub = { if (club.isActive) onSelectClub(club) },
+                        onInvite = {
+                            scope.launch {
+                                errorMessage = null
+                                api.createClubInvite(session.serverUrl, session.accessToken, club.clubId)
+                                    .onSuccess { inv -> inviteDialogData = club to inv }
+                                    .onFailure { err -> errorMessage = err.message ?: "Failed to create invite" }
+                            }
+                        },
+                    )
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+        }
+    }
+
+    if (showCreateDialog) {
+        CreateClubDialog(
+            api = api,
+            session = session,
+            onDismiss = { showCreateDialog = false },
+            onCreated = { created ->
+                sessionStore.addSavedClub(created, session.serverUrl)
+                showCreateDialog = false
+                refreshClubs()
+            },
+        )
+    }
+
+    if (showJoinDialog) {
+        JoinClubDialog(
+            api = api,
+            session = session,
+            initialCode = prefilledInviteCode,
+            onDismiss = {
+                showJoinDialog = false
+                prefilledInviteCode = null
+            },
+            onJoined = { joined ->
+                showJoinDialog = false
+                prefilledInviteCode = null
+                statusNotice = if (joined.isPending) {
+                    "Join request sent to ${joined.name}. Waiting for admin/manager approval."
+                } else {
+                    "Joined ${joined.name}!"
+                }
+                refreshClubs()
+            },
+        )
+    }
+
+    val invPair = inviteDialogData
+    if (invPair != null) {
+        ClubInviteDialog(
+            clubName = invPair.first.name,
+            invite = invPair.second,
+            onCopied = { msg ->
+                statusNotice = msg
+                inviteDialogData = null
+            },
+            onShareUnavailable = { msg -> statusNotice = msg },
+            onDismiss = { inviteDialogData = null },
+        )
+    }
+}
+
+@Composable
+internal fun ClubInviteDialog(
+    clubName: String,
+    invite: ClubInviteResponse,
+    onCopied: (String) -> Unit,
+    onShareUnavailable: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val shareBody = "Join my private poker club \"$clubName\"!\n" +
+        "Invite Code: ${invite.clubCode}\n" +
+        "Link: ${invite.inviteUrl}\n" +
+        "(Your join request will be approved by the club admin/manager.)"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PokerColors.SurfaceDark,
+        title = { Text("Invite to $clubName", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Share this code or invite link. Invited players will submit a join request for admin/manager approval.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PokerColors.SurfaceElevated)
+                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = invite.clubCode,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PokerColors.Gold,
+                    )
+                }
+                Text(
+                    text = invite.inviteUrl,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Join $clubName on Club Poker")
+                        putExtra(Intent.EXTRA_TEXT, shareBody)
+                    }
+                    try {
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Club Invite"))
+                    } catch (_: ActivityNotFoundException) {
+                        onShareUnavailable("No share app available — copy the invite code instead.")
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Share Link", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cb?.setPrimaryClip(ClipData.newPlainText("Club Invite", shareBody))
+                        onCopied("Copied invite code ${invite.clubCode}")
+                    },
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp), tint = PokerColors.Gold)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Copy", color = PokerColors.Gold)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = PokerColors.TextMuted)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ClubCard(
+    club: ClubSummary,
+    liveTableCount: Int,
+    onOpenClub: () -> Unit,
+    onInvite: () -> Unit,
+) {
+    val roleBg = when {
+        club.isPending -> Color(0x33FBBF24)
+        club.isOwner -> PokerColors.GoldSoft
+        club.isManager -> Color(0x331D8A5E)
+        else -> PokerColors.SurfaceElevated
+    }
+    val roleFg = when {
+        club.isPending -> PokerColors.SignalFair
+        club.isOwner -> PokerColors.Gold
+        club.isManager -> PokerColors.SignalGood
+        else -> PokerColors.TextMuted
+    }
+    val badgeLabel = if (club.isPending) "Pending Approval" else club.role.ifBlank { "Member" }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, if (club.isPending) Color(0x55FBBF24) else PokerColors.SurfaceElevated, RoundedCornerShape(16.dp))
+            .clickable(enabled = club.isActive, onClick = onOpenClub),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = club.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(roleBg)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = roleFg,
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "#${club.clubId}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            color = PokerColors.Gold,
+                        )
+                        if (club.isActive) {
+                            val liveBg = if (liveTableCount > 0) Color(0x2E1D8A5E) else PokerColors.SurfaceElevated
+                            val liveFg = if (liveTableCount > 0) PokerColors.SignalGood else PokerColors.TextMuted
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(liveBg)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = if (liveTableCount == 1) "1 Live Table" else "$liveTableCount Live Tables",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = liveFg,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (club.isActive) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (club.isAdminOrManager) {
+                            IconButton(onClick = onInvite, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Invite to Club",
+                                    tint = PokerColors.Gold,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Club",
+                            tint = PokerColors.TextMuted,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+
+            if (club.isPending) {
+                Text(
+                    text = "Waiting for an admin or manager to approve your join request.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateClubDialog(
+    api: PokerApiClient,
+    session: UserSession,
+    onDismiss: () -> Unit,
+    onCreated: (ClubSummary) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val defaultId = remember { Random.nextLong(100_000L, 999_999L).toString() }
+    var clubIdInput by remember { mutableStateOf(defaultId) }
+    var clubName by remember { mutableStateOf("") }
+    var ownerNickname by remember { mutableStateOf(session.displayName.take(32)) }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!submitting) onDismiss() },
+        containerColor = PokerColors.SurfaceDark,
+        title = { Text("Create Private Club", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = clubIdInput,
+                    onValueChange = { input -> clubIdInput = input.filter { it.isDigit() }.take(18) },
+                    label = { Text("Club ID (positive number)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = clubName,
+                    onValueChange = { clubName = it.take(64) },
+                    label = { Text("Club Name (1-64 chars)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ownerNickname,
+                    onValueChange = { ownerNickname = it.take(32) },
+                    label = { Text("Owner Nickname (1-32 chars)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        color = Color(0xFFFFB4AB),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsedId = clubIdInput.trim().toLongOrNull()
+                    val cleanName = clubName.trim()
+                    val cleanNick = ownerNickname.trim()
+                    when {
+                        parsedId == null || parsedId <= 0L ->
+                            error = "Club ID must be a positive number."
+                        cleanName.isEmpty() ->
+                            error = "Club Name cannot be empty."
+                        cleanNick.isEmpty() ->
+                            error = "Owner Nickname cannot be empty."
+                        else -> {
+                            scope.launch {
+                                submitting = true
+                                error = null
+                                api.createClub(
+                                    serverUrl = session.serverUrl,
+                                    token = session.accessToken,
+                                    clubId = parsedId,
+                                    name = cleanName,
+                                    ownerNickname = cleanNick,
+                                ).onSuccess { created ->
+                                    submitting = false
+                                    onCreated(
+                                        ClubSummary(
+                                            clubId = created.clubId,
+                                            name = created.name,
+                                            ownerId = session.userId,
+                                            role = "Owner",
+                                            nickname = cleanNick,
+                                        ),
+                                    )
+                                }.onFailure { err ->
+                                    submitting = false
+                                    error = err.message ?: "Failed to create club"
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = !submitting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+            ) {
+                Text(if (submitting) "Creating..." else "Create", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !submitting) {
+                Text("Cancel", color = PokerColors.TextMuted)
+            }
+        },
+    )
+}
+
+@Composable
+private fun JoinClubDialog(
+    api: PokerApiClient,
+    session: UserSession,
+    initialCode: String? = null,
+    onDismiss: () -> Unit,
+    onJoined: (ClubSummary) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var codeOrIdInput by remember(initialCode) { mutableStateOf(initialCode.orEmpty()) }
+    var nickname by remember { mutableStateOf(session.displayName.take(32)) }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!submitting) onDismiss() },
+        containerColor = PokerColors.SurfaceDark,
+        title = { Text("Request to Join Club", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Paste a club invite link, 8-character invite code, or Club ID. An admin or manager will review your request.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+                OutlinedTextField(
+                    value = codeOrIdInput,
+                    onValueChange = { codeOrIdInput = it.take(128) },
+                    label = { Text("Invite Code, Link, or Club ID") },
+                    placeholder = { Text("e.g. ABCD2345 or invite link") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = nickname,
+                    onValueChange = { nickname = it.take(32) },
+                    label = { Text("Club Nickname (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        color = Color(0xFFFFB4AB),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = codeOrIdInput.trim()
+                    val inviteCode = extractClubInviteCode(trimmed)
+                    val numericId = trimmed.toLongOrNull()?.takeIf { it > 0L }
+                    if (inviteCode == null && numericId == null) {
+                        error = "Enter a valid 8-char invite code, invite link, or numeric Club ID."
+                        return@Button
+                    }
+                    scope.launch {
+                        submitting = true
+                        error = null
+                        val res = if (inviteCode != null) {
+                            api.joinClubByCode(
+                                serverUrl = session.serverUrl,
+                                token = session.accessToken,
+                                code = inviteCode,
+                                nickname = nickname.trim().takeIf { it.isNotEmpty() },
+                            )
+                        } else {
+                            api.joinClub(
+                                serverUrl = session.serverUrl,
+                                token = session.accessToken,
+                                clubId = numericId!!,
+                                nickname = nickname.trim().takeIf { it.isNotEmpty() },
+                            )
+                        }
+                        res.onSuccess { summary ->
+                            submitting = false
+                            onJoined(summary)
+                        }.onFailure { err ->
+                            submitting = false
+                            error = err.message ?: "Failed to request join"
+                        }
+                    }
+                },
+                enabled = !submitting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.EmeraldAction,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(if (submitting) "Sending..." else "Request Join", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !submitting) {
+                Text("Cancel", color = PokerColors.TextMuted)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LaunchClubTableSheet(
+    api: PokerApiClient,
+    session: UserSession,
+    club: ClubSummary,
+    onDismiss: () -> Unit,
+    onCreated: (tableId: Long, tableName: String) -> Unit,
+) {
+    val context = LocalContext.current
+    val userPrefs = remember(context) { UserPreferencesStore(context) }
+    val saved = remember { userPrefs.loadTableCreationDefaults() }
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var tableName by remember { mutableStateOf("${club.name} Table") }
+    var variant by remember { mutableStateOf(saved.variant) }
+    var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
+    var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
+    var bigBlind by remember { mutableLongStateOf(saved.bigBlind) }
+    var minBuyinInput by remember { mutableStateOf(saved.minBuyin.toString()) }
+    var maxBuyinInput by remember { mutableStateOf(saved.maxBuyin.toString()) }
+    var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
+    var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
+    var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
+    var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
+    var launching by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Launch Club Table",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "${club.name} (#${club.clubId}) • Role: ${club.role}",
+                style = MaterialTheme.typography.bodySmall,
+                color = PokerColors.Gold,
+            )
+
+            OutlinedTextField(
+                value = tableName,
+                onValueChange = { tableName = it.take(64) },
+                label = { Text("Table Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GameVariant.entries.forEach { v ->
+                    FilterChip(
+                        selected = variant == v,
+                        onClick = { variant = v },
+                        label = { Text(if (v == GameVariant.NLH) "NLH" else "PLO4") },
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Seats:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(2, 6, 9).forEach { seats ->
+                    FilterChip(
+                        selected = maxSeats == seats,
+                        onClick = { maxSeats = seats },
+                        label = { Text("$seats-Max") },
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(10L to 20L, 25L to 50L, 50L to 100L).forEach { (sb, bb) ->
+                    FilterChip(
+                        selected = smallBlind == sb && bigBlind == bb,
+                        onClick = {
+                            smallBlind = sb
+                            bigBlind = bb
+                            minBuyinInput = (bb * 20).toString()
+                            maxBuyinInput = (bb * 100).toString()
+                        },
+                        label = { Text("$sb/$bb") },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = minBuyinInput,
+                    onValueChange = { v -> minBuyinInput = v.filter { it.isDigit() }.take(7) },
+                    label = { Text("Min Buy-In (chips)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = maxBuyinInput,
+                    onValueChange = { v -> maxBuyinInput = v.filter { it.isDigit() }.take(7) },
+                    label = { Text("Max Buy-In (chips)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = "Guardrails: virtual chip buy-in range $CLUB_MIN_BUYIN_FLOOR .. $CLUB_MAX_BUYIN_CEILING",
+                style = MaterialTheme.typography.labelSmall,
+                color = PokerColors.TextMuted,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Timer:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(15_000L to "15s", 20_000L to "20s", 30_000L to "30s", null to "Off").forEach { (ms, label) ->
+                    FilterChip(
+                        selected = actionClockMs == ms,
+                        onClick = { actionClockMs = ms },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Grace:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                listOf(30_000L to "30s", 60_000L to "60s", 90_000L to "90s").forEach { (ms, label) ->
+                    FilterChip(
+                        selected = disconnectGraceMs == ms,
+                        onClick = { disconnectGraceMs = ms },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowRit, onCheckedChange = { allowRit = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowRabbit, onCheckedChange = { allowRabbit = it })
+            }
+
+            if (error != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = error.orEmpty(),
+                        color = Color(0xFFFFB4AB),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    val cleanName = tableName.trim().ifBlank { "${club.name} Table" }
+                    val minBuyin = minBuyinInput.toLongOrNull()
+                    val maxBuyin = maxBuyinInput.toLongOrNull()
+                    when {
+                        minBuyin == null || maxBuyin == null ->
+                            error = "Enter valid numeric min and max buy-in chip amounts."
+                        minBuyin < CLUB_MIN_BUYIN_FLOOR ->
+                            error = "Min buy-in must be at least $CLUB_MIN_BUYIN_FLOOR virtual chips."
+                        maxBuyin > CLUB_MAX_BUYIN_CEILING ->
+                            error = "Max buy-in cannot exceed $CLUB_MAX_BUYIN_CEILING virtual chips."
+                        minBuyin > maxBuyin ->
+                            error = "Min buy-in cannot exceed max buy-in."
+                        else -> {
+                            scope.launch {
+                                launching = true
+                                error = null
+                                api.createClubTable(
+                                    serverUrl = session.serverUrl,
+                                    token = session.accessToken,
+                                    clubId = club.clubId,
+                                    tableName = cleanName,
+                                    variant = variant,
+                                    maxSeats = maxSeats,
+                                    smallBlind = smallBlind,
+                                    bigBlind = bigBlind,
+                                    minBuyin = minBuyin,
+                                    maxBuyin = maxBuyin,
+                                    actionClockMs = actionClockMs,
+                                    disconnectGraceMs = disconnectGraceMs,
+                                    allowRunItTwice = allowRit,
+                                    allowRabbitHunt = allowRabbit,
+                                ).onSuccess { created ->
+                                    userPrefs.saveTableCreationDefaults(
+                                        TableCreationDefaults(
+                                            variant = variant,
+                                            maxSeats = maxSeats,
+                                            smallBlind = smallBlind,
+                                            bigBlind = bigBlind,
+                                            minBuyin = minBuyin,
+                                            maxBuyin = maxBuyin,
+                                            actionClockMs = actionClockMs,
+                                            disconnectGraceMs = disconnectGraceMs,
+                                            allowRunItTwice = allowRit,
+                                            allowRabbitHunt = allowRabbit,
+                                        ),
+                                    )
+                                    launching = false
+                                    onCreated(created.tableId, cleanName)
+                                }.onFailure { err ->
+                                    launching = false
+                                    error = err.message ?: "Unable to launch club table"
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = !launching,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+            ) {
+                Text(
+                    text = if (launching) "Launching..." else "Launch Club Table",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}

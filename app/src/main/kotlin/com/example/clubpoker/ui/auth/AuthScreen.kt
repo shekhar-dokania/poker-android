@@ -1,0 +1,518 @@
+package com.example.clubpoker.ui.auth
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.AuthResponse
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ServerEnvironment
+import com.example.clubpoker.data.ServerPreset
+import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.launch
+
+@Composable
+fun AuthScreen(
+    api: PokerApiClient,
+    initialServerUrl: String,
+    onServerUrlChanged: (String) -> Unit = {},
+    onAuthenticated: (UserSession) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var serverUrl by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
+    var serverUrlError by remember(initialServerUrl) { mutableStateOf<String?>(null) }
+    var sandboxExpanded by remember { mutableStateOf(true) }
+    var sandboxName by remember { mutableStateOf("Shekhar") }
+    var sandboxNameError by remember { mutableStateOf<String?>(null) }
+    var gateState by remember { mutableStateOf(AuthGateState()) }
+
+    val activePreset = ServerEnvironment.presetFor(serverUrl)
+    val activeLabel = ServerEnvironment.shortLabel(serverUrl)
+
+    fun validateServerUrl(): String? {
+        val res = api.normalizeAndValidateServerUrl(serverUrl)
+        return res.fold(
+            onSuccess = { normalized ->
+                serverUrl = normalized
+                serverUrlError = null
+                onServerUrlChanged(normalized)
+                normalized
+            },
+            onFailure = { err ->
+                serverUrlError = err.message ?: "Invalid server URL"
+                null
+            },
+        )
+    }
+
+    fun selectPreset(targetUrl: String) {
+        serverUrl = targetUrl
+        serverUrlError = null
+        onServerUrlChanged(targetUrl)
+    }
+
+    fun validateSandboxName(): String? {
+        val trimmed = sandboxName.trim()
+        return when {
+            trimmed.isEmpty() -> {
+                sandboxNameError = "Nickname must be 1–32 characters"
+                null
+            }
+            trimmed.length > 32 -> {
+                sandboxNameError = "Nickname must be at most 32 characters"
+                null
+            }
+            else -> {
+                sandboxNameError = null
+                trimmed
+            }
+        }
+    }
+
+    fun handleSignInSuccess(normalizedUrl: String, auth: AuthResponse) {
+        when (val outcome = AuthFlowReducer.handleAuthResponse(normalizedUrl, auth)) {
+            is AuthOutcome.Authenticated -> {
+                gateState = AuthGateState()
+                onAuthenticated(outcome.session)
+            }
+            is AuthOutcome.RequireAgeGate -> {
+                gateState = outcome.state
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(PokerColors.FeltEdge, PokerColors.DeepBg, Color(0xFF040A08)),
+                ),
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Brand emblem
+            Box(
+                modifier = Modifier
+                    .size(78.dp)
+                    .clip(CircleShape)
+                    .background(PokerColors.FeltCenter)
+                    .border(2.dp, PokerColors.Gold, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "♠♥",
+                    fontSize = 28.sp,
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "Club Poker",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = PokerColors.TextPrimary,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Private home games • Low-latency NLH & PLO4",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PokerColors.TextMuted,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            // Always-visible Server Environment card (outside collapsible Sandbox card)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Dns,
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Server Environment",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.TextPrimary,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.GoldSoft)
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "Active: $activeLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = PokerColors.Gold,
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ServerPresetButton(
+                            label = ServerPreset.LOCAL.label,
+                            selected = activePreset == ServerPreset.LOCAL,
+                            enabled = !gateState.loading,
+                            onClick = { selectPreset(ServerEnvironment.LOCAL_URL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ServerPresetButton(
+                            label = ServerPreset.LAN.label,
+                            selected = activePreset == ServerPreset.LAN,
+                            enabled = !gateState.loading,
+                            onClick = { selectPreset(ServerEnvironment.MAC_LAN_URL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ServerPresetButton(
+                            label = ServerPreset.FLY.label,
+                            selected = activePreset == ServerPreset.FLY,
+                            enabled = !gateState.loading,
+                            onClick = { selectPreset(ServerEnvironment.FLY_URL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = {
+                            serverUrl = it
+                            if (serverUrlError != null) {
+                                serverUrlError = api.normalizeAndValidateServerUrl(it).exceptionOrNull()?.message
+                            }
+                        },
+                        label = { Text("Server URL") },
+                        singleLine = true,
+                        isError = serverUrlError != null,
+                        supportingText = serverUrlError?.let { msg -> { Text(msg) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            // Primary Google Sign-In CTA
+            Button(
+                onClick = {
+                    val normalizedUrl = validateServerUrl() ?: return@Button
+                    scope.launch {
+                        gateState = gateState.copy(loading = true, errorMessage = null)
+                        val googleRes = GoogleSignInHelper.signIn(context)
+                        googleRes.onFailure { err ->
+                            gateState = gateState.copy(
+                                loading = false,
+                                errorMessage = err.message ?: "Google Sign-In failed",
+                            )
+                        }.onSuccess { payload ->
+                            api.googleSignIn(normalizedUrl, payload.idToken, payload.displayName)
+                                .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
+                                .onFailure { err ->
+                                    gateState = gateState.copy(
+                                        loading = false,
+                                        errorMessage = err.message ?: "Backend sign-in failed",
+                                    )
+                                }
+                        }
+                    }
+                },
+                enabled = !gateState.loading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF1F1F1F),
+                ),
+            ) {
+                if (gateState.loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.AccountCircle, contentDescription = null)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Continue with Google", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                }
+            }
+
+            val errMsg = gateState.errorMessage
+            if (errMsg != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = errMsg,
+                        color = Color(0xFFFFB4AB),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            // Collapsible Sandbox Quick Login (for instant multi-device testing)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(16.dp)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Sandbox Quick Login",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PokerColors.Gold,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        TextButton(onClick = { sandboxExpanded = !sandboxExpanded }) {
+                            Icon(
+                                imageVector = if (sandboxExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (sandboxExpanded) "Collapse Sandbox" else "Expand Sandbox",
+                                tint = PokerColors.TextMuted,
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = sandboxExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Sign in with any nickname (1–32 chars) on $activeLabel.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.TextMuted,
+                            )
+                            OutlinedTextField(
+                                value = sandboxName,
+                                onValueChange = {
+                                    sandboxName = it
+                                    if (sandboxNameError != null) validateSandboxName()
+                                },
+                                label = { Text("Player Nickname") },
+                                singleLine = true,
+                                isError = sandboxNameError != null,
+                                supportingText = sandboxNameError?.let { msg -> { Text(msg) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val displayNameTrimmed = sandboxName.trim()
+                            OutlinedButton(
+                                onClick = {
+                                    val validName = validateSandboxName() ?: return@OutlinedButton
+                                    val normalizedUrl = validateServerUrl() ?: return@OutlinedButton
+                                    scope.launch {
+                                        gateState = gateState.copy(loading = true, errorMessage = null)
+                                        api.devSignIn(normalizedUrl, validName)
+                                            .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
+                                            .onFailure { err ->
+                                                gateState = gateState.copy(
+                                                    loading = false,
+                                                    errorMessage = err.message ?: "Sandbox sign-in failed",
+                                                )
+                                            }
+                                    }
+                                },
+                                enabled = !gateState.loading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Enter Sandbox as ${displayNameTrimmed.ifBlank { "Player" }}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Mandatory 18+ Age Gate Dialog
+    val ageTarget = gateState.pendingAgeSession
+    if (ageTarget != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            icon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = PokerColors.Gold) },
+            title = { Text("18+ Age Confirmation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Club Poker hosts private play-chip poker games. Please confirm that you are at least 18 years old to continue.",
+                    )
+                    if (gateState.ageDialogError != null) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = gateState.ageDialogError.orEmpty(),
+                                color = Color(0xFFFFB4AB),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            gateState = AuthFlowReducer.startAgeConfirm(gateState)
+                            api.confirmAge18Plus(ageTarget.serverUrl, ageTarget.accessToken)
+                                .onSuccess {
+                                    val (nextState, verified) = AuthFlowReducer.completeAgeConfirm(gateState)
+                                    gateState = nextState
+                                    if (verified != null) onAuthenticated(verified)
+                                }
+                                .onFailure { err ->
+                                    gateState = AuthFlowReducer.failAgeConfirm(gateState, err.message)
+                                }
+                        }
+                    },
+                    enabled = !gateState.loading,
+                ) {
+                    Text(if (gateState.loading) "Confirming..." else "I am 18 or older")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { gateState = AuthFlowReducer.cancelAgeGate(gateState) },
+                    enabled = !gateState.loading,
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ServerPresetButton(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) PokerColors.Gold else PokerColors.SurfaceElevated,
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) PokerColors.GoldSoft else Color.Transparent,
+            contentColor = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
+        ),
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = PokerColors.Gold,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = label,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}

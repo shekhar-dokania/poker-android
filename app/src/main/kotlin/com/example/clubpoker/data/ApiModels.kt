@@ -1,0 +1,667 @@
+package com.example.clubpoker.data
+
+data class ClubSummary(
+    val clubId: Long,
+    val name: String,
+    val ownerId: Long = 0L,
+    val role: String = "Member",
+    val nickname: String = "",
+    val status: String = "Active",
+) {
+    val isPending: Boolean get() = status.equals("Pending", ignoreCase = true)
+    val isActive: Boolean get() = !isPending
+    val isOwner: Boolean get() = role.equals("Owner", ignoreCase = true)
+    val isManager: Boolean get() = role.equals("Manager", ignoreCase = true)
+    val isAdminOrManager: Boolean get() = isActive && (isOwner || isManager)
+}
+
+data class ClubInviteResponse(
+    val inviteId: Long,
+    val clubId: Long,
+    val clubCode: String,
+    val inviteUrl: String,
+    val deepLink: String,
+    val usesCount: Int = 0,
+)
+
+data class ClubMemberItem(
+    val userId: Long,
+    val nickname: String,
+    val role: String,
+    val status: String,
+    val joinedAtSecs: Long = 0L,
+    val avatarId: String? = null,
+)
+
+data class ClubMembersResponse(
+    val clubId: Long,
+    val members: List<ClubMemberItem>,
+    val pendingRequests: List<ClubMemberItem>,
+)
+
+/**
+ * Extracts an 8-char invite code from a raw code or a shared URL
+ * (`.../join/ABCD1234`, `clubpoker://join/ABCD1234`, `/c/ABCD1234`).
+ */
+fun extractClubInviteCode(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val candidate = when {
+        trimmed.contains("/join/", ignoreCase = true) ->
+            trimmed.substringAfterLast("/join/").substringBefore('?').substringBefore('#').trim('/')
+        trimmed.contains("/c/", ignoreCase = true) ->
+            trimmed.substringAfterLast("/c/").substringBefore('?').substringBefore('#').trim('/')
+        else -> trimmed
+    }
+    return if (candidate.length == 8 && candidate.all { it.isLetterOrDigit() }) {
+        candidate.uppercase()
+    } else {
+        null
+    }
+}
+
+data class CreatedClub(
+    val clubId: Long,
+    val name: String,
+)
+
+data class CreatedClubTable(
+    val tableId: Long,
+    val clubId: Long,
+)
+
+data class TableDetailView(
+    val tableId: Long,
+    val clubId: Long?,
+    val ownerId: Long,
+    val roomCode: String?,
+    val tableName: String,
+    val variant: String,
+    val maxSeats: Int,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val minBuyin: Long,
+    val maxBuyin: Long,
+    val phase: String,
+    val handId: Long?,
+    val street: String,
+    val potTotal: Long,
+    val seatedPlayers: Int,
+    val canTerminate: Boolean = false,
+)
+
+data class TerminateTableResponse(
+    val tableId: Long,
+    val terminated: Boolean,
+    val status: String,
+)
+
+data class TerminatedTableSummary(
+    val tableId: Long,
+    val tableName: String,
+    val clubId: Long?,
+    val roomCode: String?,
+    val variant: String,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val maxSeats: Int,
+    val createdAtMs: Long,
+    val terminatedAtMs: Long?,
+)
+
+data class TableLedgerPlayerRow(
+    val userId: Long,
+    val displayName: String,
+    val chipsIn: Long,
+    val chipsOut: Long,
+    val netDelta: Long,
+    val handsPlayed: Int,
+    val sessionsCount: Int,
+    val isSeated: Boolean,
+)
+
+data class TableLedgerResponse(
+    val tableId: Long,
+    val tableName: String,
+    val clubId: Long?,
+    val roomCode: String?,
+    val status: String,
+    val variant: String,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val createdAtMs: Long,
+    val terminatedAtMs: Long?,
+    val totalBuyIn: Long,
+    val totalChipsOut: Long,
+    val netCheck: Long,
+    val rows: List<TableLedgerPlayerRow>,
+)
+
+data class HandSummaryItem(
+    val handId: Long,
+    val timestampMs: Long,
+    val totalPot: Long,
+    val viewerNetDelta: Long?,
+    val wentToShowdown: Boolean,
+    val hasRabbitHunt: Boolean,
+    val bookmarked: Boolean,
+)
+
+data class ReplayParticipant(
+    val seat: Int,
+    val userId: Long?,
+    val displayName: String,
+    val avatarId: String? = null,
+    val startingStack: Long,
+    val endingStack: Long,
+    val netDelta: Long,
+    val holeCards: List<Int?>,
+    val revealedMask: Int,
+)
+
+data class ReplayTimelineEvent(
+    val street: String,
+    val kind: String,
+    val seat: Int? = null,
+    val amount: Long = 0L,
+    val boardIndex: Int = 0,
+    val cards: List<Int> = emptyList(),
+    val category: String? = null,
+    val label: String = "",
+)
+
+data class HandReplayView(
+    val handId: Long,
+    val tableId: Long,
+    val variant: String,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val dealerSeat: Int = 0,
+    val totalPot: Long,
+    val winnerNames: List<String> = emptyList(),
+    val boardAWinnerNames: List<String> = emptyList(),
+    val boardBWinnerNames: List<String> = emptyList(),
+    val winningHand: String = "",
+    val winningCards: List<Int> = emptyList(),
+    val winningHandB: String? = null,
+    val winningCardsB: List<Int> = emptyList(),
+    val boardA: List<Int>,
+    val boardB: List<Int>?,
+    val rabbitHuntCards: List<Int>,
+    val participants: List<ReplayParticipant>,
+    val timeline: List<ReplayTimelineEvent> = emptyList(),
+    val anonymized: Boolean,
+    val textSummary: String,
+)
+
+data class ShareLinkResponse(
+    val slug: String,
+    val path: String,
+)
+
+data class WalletSnapshot(
+    val ownerId: Long,
+    val balanceCentiCredits: Long,
+    val starterGrantClaimed: Boolean,
+    val activeTables: List<String>,
+)
+
+data class RunwayEstimate(
+    val ownerId: Long,
+    val balanceCentiCredits: Long,
+    val totalHourlyBurn: Long,
+    val remainingSeconds: Long?,
+    val remainingMinutes: Long?,
+    val warning: String,
+)
+
+data class GrievanceReceipt(
+    val ticketId: Long,
+)
+
+data class ClubLedgerRow(
+    val recordType: String,
+    val clubId: Long,
+    val periodId: Long,
+    val periodStatus: String,
+    val userId: Long,
+    val sessionsAttended: Int,
+    val handsPlayed: Long,
+    val chipsIn: Long,
+    val chipsOut: Long,
+    val manualAdjustments: Long,
+    val netDelta: Long,
+)
+
+data class ClubLedgerData(
+    val clubId: Long?,
+    val periodId: Long?,
+    val periodStatus: String?,
+    val rows: List<ClubLedgerRow>,
+    val rawCsv: String,
+)
+
+data class ClubLedgerCycleItem(
+    val periodId: Long,
+    val status: String,
+    val openedAtMs: Long,
+    val closedAtMs: Long?,
+    val sessionCount: Int,
+) {
+    val isActive: Boolean get() = status.equals("Active", ignoreCase = true)
+}
+
+data class ClubLedgerCyclesResponse(
+    val clubId: Long,
+    val canCloseCycle: Boolean,
+    val runningClubTables: Int,
+    val cycles: List<ClubLedgerCycleItem>,
+)
+
+data class CloseClubCycleResponse(
+    val clubId: Long,
+    val archivedPeriodId: Long,
+    val newPeriodId: Long,
+)
+
+data class ClubCycleTableItem(
+    val tableId: Long,
+    val tableName: String,
+    val status: String,
+    val playerCount: Int,
+    val sessionCount: Int,
+    val totalBuyIn: Long,
+    val totalCashOut: Long,
+    val lastActivityMs: Long,
+)
+
+data class RecentTableEntry(
+    val tableIdOrCode: String,
+    val label: String,
+    val tableId: Long? = null,
+)
+
+fun parseClubLedgerCsv(csv: String): ClubLedgerData {
+    val lines = csv
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .split('\n')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+    if (lines.isEmpty()) {
+        return ClubLedgerData(
+            clubId = null,
+            periodId = null,
+            periodStatus = null,
+            rows = emptyList(),
+            rawCsv = csv,
+        )
+    }
+
+    val rows = mutableListOf<ClubLedgerRow>()
+    lines.forEachIndexed { index, line ->
+        val cols = parseCsvLine(line)
+        if (cols.isEmpty()) return@forEachIndexed
+        if (index == 0 && cols[0].equals("Record Type", ignoreCase = true)) {
+            return@forEachIndexed
+        }
+        if (cols.size < 11) return@forEachIndexed
+
+        val clubId = parseSignedLong(cols[1]) ?: return@forEachIndexed
+        val periodId = parseSignedLong(cols[2]) ?: return@forEachIndexed
+        val userId = parseSignedLong(cols[4]) ?: return@forEachIndexed
+        val sessionsAttended = parseSignedLong(cols[5])?.toInt() ?: return@forEachIndexed
+        val handsPlayed = parseSignedLong(cols[6]) ?: return@forEachIndexed
+        val chipsIn = parseSignedLong(cols[7]) ?: return@forEachIndexed
+        val chipsOut = parseSignedLong(cols[8]) ?: return@forEachIndexed
+        val manualAdjustments = parseSignedLong(cols[9]) ?: return@forEachIndexed
+        val netDelta = parseSignedLong(cols[10]) ?: return@forEachIndexed
+
+        rows += ClubLedgerRow(
+            recordType = cols[0],
+            clubId = clubId,
+            periodId = periodId,
+            periodStatus = cols[3],
+            userId = userId,
+            sessionsAttended = sessionsAttended,
+            handsPlayed = handsPlayed,
+            chipsIn = chipsIn,
+            chipsOut = chipsOut,
+            manualAdjustments = manualAdjustments,
+            netDelta = netDelta,
+        )
+    }
+
+    val first = rows.firstOrNull()
+    return ClubLedgerData(
+        clubId = first?.clubId,
+        periodId = first?.periodId,
+        periodStatus = first?.periodStatus,
+        rows = rows,
+        rawCsv = csv,
+    )
+}
+
+private fun parseSignedLong(raw: String): Long? {
+    val clean = raw.trim().removePrefix("+")
+    return clean.toLongOrNull()
+}
+
+private fun parseCsvLine(line: String): List<String> {
+    val fields = mutableListOf<String>()
+    val current = StringBuilder()
+    var inQuotes = false
+    var i = 0
+    while (i < line.length) {
+        val ch = line[i]
+        if (inQuotes) {
+            if (ch == '"') {
+                if (i + 1 < line.length && line[i + 1] == '"') {
+                    current.append('"')
+                    i += 2
+                    continue
+                } else {
+                    inQuotes = false
+                }
+            } else {
+                current.append(ch)
+            }
+        } else {
+            when (ch) {
+                ',' -> {
+                    fields += current.toString().trim()
+                    current.setLength(0)
+                }
+                '"' -> inQuotes = true
+                else -> current.append(ch)
+            }
+        }
+        i++
+    }
+    fields += current.toString().trim()
+    return fields
+}
+
+/**
+ * Pure-Kotlin RFC-8259 JSON parser & serializer so API/session serialization works identically
+ * on Android runtime and JVM unit tests without `org.json` Android framework stubs.
+ */
+internal object MiniJson {
+    fun parseObject(text: String): Map<String, Any?> {
+        val parsed = Parser(text).parseRoot()
+        @Suppress("UNCHECKED_CAST")
+        return parsed as? Map<String, Any?>
+            ?: throw IllegalArgumentException("Expected JSON object")
+    }
+
+    fun parseArray(text: String): List<Any?> {
+        val parsed = Parser(text).parseRoot()
+        @Suppress("UNCHECKED_CAST")
+        return parsed as? List<Any?>
+            ?: throw IllegalArgumentException("Expected JSON array")
+    }
+
+    fun stringify(value: Any?): String {
+        val sb = StringBuilder()
+        writeValue(sb, value)
+        return sb.toString()
+    }
+
+    fun objOf(vararg pairs: Pair<String, Any?>): Map<String, Any?> = linkedMapOf(*pairs)
+
+    private fun writeValue(sb: StringBuilder, value: Any?) {
+        when (value) {
+            null -> sb.append("null")
+            is Boolean -> sb.append(value)
+            is Number -> sb.append(value)
+            is String -> writeString(sb, value)
+            is Map<*, *> -> {
+                sb.append('{')
+                var first = true
+                for ((k, v) in value) {
+                    if (!first) sb.append(',')
+                    first = false
+                    writeString(sb, k.toString())
+                    sb.append(':')
+                    writeValue(sb, v)
+                }
+                sb.append('}')
+            }
+            is Iterable<*> -> {
+                sb.append('[')
+                var first = true
+                for (item in value) {
+                    if (!first) sb.append(',')
+                    first = false
+                    writeValue(sb, item)
+                }
+                sb.append(']')
+            }
+            else -> writeString(sb, value.toString())
+        }
+    }
+
+    private fun writeString(sb: StringBuilder, s: String) {
+        sb.append('"')
+        for (ch in s) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    if (ch.code < 0x20) {
+                        sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+        }
+        sb.append('"')
+    }
+
+    private class Parser(private val src: String) {
+        private var pos = 0
+
+        fun parseRoot(): Any? {
+            skipWs()
+            val v = readValue()
+            skipWs()
+            if (pos != src.length) {
+                throw IllegalArgumentException("Unexpected trailing JSON content at index $pos")
+            }
+            return v
+        }
+
+        private fun readValue(): Any? {
+            skipWs()
+            if (pos >= src.length) throw IllegalArgumentException("Unexpected end of JSON")
+            return when (val ch = src[pos]) {
+                '{' -> readObject()
+                '[' -> readArray()
+                '"' -> readString()
+                't', 'f' -> readBoolean()
+                'n' -> readNull()
+                '-', in '0'..'9' -> readNumber()
+                else -> throw IllegalArgumentException("Unexpected JSON char '$ch' at $pos")
+            }
+        }
+
+        private fun readObject(): Map<String, Any?> {
+            pos++ // '{'
+            val map = linkedMapOf<String, Any?>()
+            skipWs()
+            if (pos < src.length && src[pos] == '}') {
+                pos++
+                return map
+            }
+            while (true) {
+                skipWs()
+                if (pos >= src.length || src[pos] != '"') {
+                    throw IllegalArgumentException("Expected object key at $pos")
+                }
+                val key = readString()
+                skipWs()
+                if (pos >= src.length || src[pos] != ':') {
+                    throw IllegalArgumentException("Expected ':' at $pos")
+                }
+                pos++
+                val value = readValue()
+                map[key] = value
+                skipWs()
+                if (pos >= src.length) throw IllegalArgumentException("Unterminated JSON object")
+                when (src[pos]) {
+                    ',' -> pos++
+                    '}' -> {
+                        pos++
+                        return map
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' at $pos")
+                }
+            }
+        }
+
+        private fun readArray(): List<Any?> {
+            pos++ // '['
+            val list = mutableListOf<Any?>()
+            skipWs()
+            if (pos < src.length && src[pos] == ']') {
+                pos++
+                return list
+            }
+            while (true) {
+                list += readValue()
+                skipWs()
+                if (pos >= src.length) throw IllegalArgumentException("Unterminated JSON array")
+                when (src[pos]) {
+                    ',' -> pos++
+                    ']' -> {
+                        pos++
+                        return list
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' at $pos")
+                }
+            }
+        }
+
+        private fun readString(): String {
+            pos++ // '"'
+            val sb = StringBuilder()
+            while (pos < src.length) {
+                val ch = src[pos++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        if (pos >= src.length) throw IllegalArgumentException("Unterminated escape")
+                        when (val esc = src[pos++]) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > src.length) throw IllegalArgumentException("Invalid unicode escape")
+                                val hex = src.substring(pos, pos + 4)
+                                sb.append(hex.toInt(16).toChar())
+                                pos += 4
+                            }
+                            else -> throw IllegalArgumentException("Invalid escape '\\$esc'")
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            throw IllegalArgumentException("Unterminated JSON string")
+        }
+
+        private fun readBoolean(): Boolean =
+            if (src.startsWith("true", pos)) {
+                pos += 4
+                true
+            } else if (src.startsWith("false", pos)) {
+                pos += 5
+                false
+            } else {
+                throw IllegalArgumentException("Invalid boolean at $pos")
+            }
+
+        private fun readNull(): Any? {
+            if (src.startsWith("null", pos)) {
+                pos += 4
+                return null
+            }
+            throw IllegalArgumentException("Invalid null at $pos")
+        }
+
+        private fun readNumber(): Number {
+            val start = pos
+            if (src[pos] == '-') pos++
+            while (pos < src.length && src[pos] in '0'..'9') pos++
+            var isFloat = false
+            if (pos < src.length && src[pos] == '.') {
+                isFloat = true
+                pos++
+                while (pos < src.length && src[pos] in '0'..'9') pos++
+            }
+            if (pos < src.length && (src[pos] == 'e' || src[pos] == 'E')) {
+                isFloat = true
+                pos++
+                if (pos < src.length && (src[pos] == '+' || src[pos] == '-')) pos++
+                while (pos < src.length && src[pos] in '0'..'9') pos++
+            }
+            val token = src.substring(start, pos)
+            return if (isFloat) token.toDouble() else token.toLong()
+        }
+
+        private fun skipWs() {
+            while (pos < src.length && src[pos] in charArrayOf(' ', '\t', '\n', '\r')) {
+                pos++
+            }
+        }
+    }
+}
+
+internal fun Map<String, Any?>.optStringOrNull(key: String): String? {
+    val v = this[key] ?: return null
+    val s = v.toString()
+    return s.takeIf { it.isNotEmpty() }
+}
+
+internal fun Map<String, Any?>.reqString(key: String): String =
+    (this[key] as? String) ?: throw IllegalArgumentException("Missing string field '$key'")
+
+internal fun Map<String, Any?>.optLongOrNull(key: String): Long? =
+    (this[key] as? Number)?.toLong()
+
+internal fun Map<String, Any?>.reqLong(key: String): Long =
+    (this[key] as? Number)?.toLong() ?: throw IllegalArgumentException("Missing numeric field '$key'")
+
+internal fun Map<String, Any?>.optIntOrNull(key: String): Int? =
+    (this[key] as? Number)?.toInt()
+
+internal fun Map<String, Any?>.optBool(key: String, default: Boolean = false): Boolean =
+    (this[key] as? Boolean) ?: default
+
+@Suppress("UNCHECKED_CAST")
+internal fun Map<String, Any?>.optObjList(key: String): List<Map<String, Any?>> =
+    (this[key] as? List<*>)?.mapNotNull { it as? Map<String, Any?> } ?: emptyList()
+
+internal fun Map<String, Any?>.optIntList(key: String): List<Int> =
+    (this[key] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+
+internal fun Map<String, Any?>.optNullableIntList(key: String): List<Int?> =
+    (this[key] as? List<*>)?.map { (it as? Number)?.toInt() } ?: emptyList()
+
+internal fun Map<String, Any?>.optNullableIntListOrNull(key: String): List<Int>? =
+    (this[key] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
+
+internal fun Map<String, Any?>.optStringList(key: String): List<String> =
+    (this[key] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()

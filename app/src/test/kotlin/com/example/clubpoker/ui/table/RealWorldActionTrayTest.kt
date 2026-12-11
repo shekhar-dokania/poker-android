@@ -1,0 +1,321 @@
+package com.example.clubpoker.ui.table
+
+import com.example.clubpoker.data.GameplayDisplayPrefs
+import com.example.clubpoker.data.TableControlMode
+import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.PokerCard
+import com.example.clubpoker.proto.PotView
+import com.example.clubpoker.proto.SeatStatus
+import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.Street
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RealWorldActionTrayTest {
+
+    @Test
+    fun controlModeDefaultsToRealWorldAndRoundTrips() {
+        assertEquals(TableControlMode.REAL_WORLD, GameplayDisplayPrefs().controlMode)
+        assertEquals(TableControlMode.REAL_WORLD, TableControlMode.fromKey(null))
+        assertEquals(TableControlMode.REAL_WORLD, TableControlMode.fromKey("real_world"))
+        assertEquals(TableControlMode.MOBILE_BUTTONS, TableControlMode.fromKey("mobile_buttons"))
+    }
+
+    @Test
+    fun chipTossThresholdRequiresUpwardDragPastLine() {
+        assertFalse(isChipTossCommitted(0f, 120f))
+        assertFalse(isChipTossCommitted(40f, 120f)) // downward
+        assertFalse(isChipTossCommitted(-119f, 120f)) // pulled back before line
+        assertTrue(isChipTossCommitted(-120f, 120f))
+        assertTrue(isChipTossCommitted(-180f, 120f))
+        assertFalse(isChipTossCommitted(-180f, 0f))
+    }
+
+    @Test
+    fun cardMuckThresholdRequiresFarUpwardDrag() {
+        assertFalse(isCardMuckCommitted(0f, 260f))
+        assertFalse(isCardMuckCommitted(-150f, 260f)) // light peek must never fold
+        assertTrue(isCardMuckCommitted(-260f, 260f))
+        assertTrue(isCardMuckCommitted(-320f, 260f))
+    }
+
+    @Test
+    fun computeBlindSeatsHandlesHeadsUpAndMultiWay() {
+        // Heads-Up: Dealer posts SB, other player posts BB
+        assertEquals(0 to 3, computeBlindSeats(dealerSeat = 0, activeSeatIndices = listOf(3, 0)))
+        assertEquals(3 to 0, computeBlindSeats(dealerSeat = 3, activeSeatIndices = listOf(3, 0)))
+        // 3+ players: next clockwise is SB, following is BB
+        assertEquals(2 to 5, computeBlindSeats(dealerSeat = 0, activeSeatIndices = listOf(0, 2, 5)))
+        assertEquals(0 to 2, computeBlindSeats(dealerSeat = 5, activeSeatIndices = listOf(0, 2, 5)))
+        // < 2 players: no blinds
+        assertEquals(null to null, computeBlindSeats(dealerSeat = 0, activeSeatIndices = listOf(0)))
+    }
+
+    @Test
+    fun computeRealWorldChipSpecTransitionsBetweenBetCallRaiseAndAllIn() {
+        // Postflop free to check, currentBet == 0 -> Bet
+        val bet = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 1000L,
+            selectedRaise = 60L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertNotNull(bet)
+        assertEquals("Bet", bet!!.title)
+        assertEquals(ActionKind.BET, bet.actionKind)
+        assertEquals(60L, bet.commitAmount)
+
+        // Preflop Big Blind facing a limp (toCall == 0, currentBet == 20) -> MUST use RAISE_TO!
+        val bbLimpRaise = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 20L,
+            heroStack = 980L,
+            selectedRaise = 60L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertNotNull(bbLimpRaise)
+        assertEquals("Raise", bbLimpRaise!!.title)
+        assertEquals(ActionKind.RAISE_TO, bbLimpRaise.actionKind)
+        assertEquals(60L, bbLimpRaise.commitAmount)
+
+        // Free to check, cannot raise -> null (double-tap cards to check only)
+        val noChip = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 0L,
+            selectedRaise = 0L,
+            maxTotal = 0L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = false,
+            displayInBigBlinds = false,
+        )
+        assertNull(noChip)
+
+        // Facing a bet with raiseMode = false -> Call
+        val call = computeRealWorldChipSpec(
+            toCall = 60L,
+            currentBet = 60L,
+            heroStack = 1000L,
+            selectedRaise = 120L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = false,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertNotNull(call)
+        assertEquals("Call", call!!.title)
+        assertEquals(ActionKind.CALL, call.actionKind)
+        assertEquals(60L, call.commitAmount)
+
+        // Facing a bet with raiseMode = true -> Raise
+        val raise = computeRealWorldChipSpec(
+            toCall = 60L,
+            currentBet = 60L,
+            heroStack = 1000L,
+            selectedRaise = 180L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertNotNull(raise)
+        assertEquals("Raise", raise!!.title)
+        assertEquals(ActionKind.RAISE_TO, raise.actionKind)
+        assertEquals(180L, raise.commitAmount)
+
+        // Facing a bet with selectedRaise == maxTotal -> All-In
+        val allIn = computeRealWorldChipSpec(
+            toCall = 60L,
+            currentBet = 60L,
+            heroStack = 1000L,
+            selectedRaise = 1000L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertNotNull(allIn)
+        assertEquals("All-In", allIn!!.title)
+        assertEquals(ActionKind.ALL_IN, allIn.actionKind)
+        assertEquals(1000L, allIn.commitAmount)
+    }
+
+    @Test
+    fun radialArcFractionMapsTopAnglesAndIgnoresBottom() {
+        assertEquals(0f, computeArcFractionFromAngle(RADIAL_ARC_START_DEG)!!, 1e-4f)
+        assertEquals(0.5f, computeArcFractionFromAngle(270f)!!, 1e-4f)
+        assertEquals(1f, computeArcFractionFromAngle(RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG)!!, 1e-4f)
+        assertNull(computeArcFractionFromAngle(90f)) // bottom rim is wedges, not slider
+    }
+
+    @Test
+    fun radialWedgeIndexMapsBottomArcLeftToRight() {
+        // Leftmost bottom wedge is near 145°, rightmost near 35°
+        assertEquals(0, computeRadialWedgeIndex(140f, 4))
+        assertEquals(1, computeRadialWedgeIndex(105f, 4))
+        assertEquals(2, computeRadialWedgeIndex(75f, 4))
+        assertEquals(3, computeRadialWedgeIndex(40f, 4))
+        assertEquals(-1, computeRadialWedgeIndex(270f, 4)) // top arc is not a wedge
+    }
+
+    @Test
+    fun buildRadialPresetWedgesIncludesCallWhenFacingBet() {
+        val presets = listOf(
+            BetSizingPreset("⅓ Pot", 80L),
+            BetSizingPreset("½ Pot", 120L),
+            BetSizingPreset("Pot", 200L),
+            BetSizingPreset("All-In", 1000L),
+        )
+        val facing = buildRadialPresetWedges(toCall = 60L, presets = presets)
+        assertEquals(4, facing.size)
+        assertTrue(facing.first().isCall)
+        assertEquals(listOf("Call", "1/2", "Pot", "All"), facing.map { it.label })
+
+        val free = buildRadialPresetWedges(toCall = 0L, presets = presets)
+        assertEquals(4, free.size)
+        assertFalse(free.first().isCall)
+        assertEquals(listOf("1/3", "1/2", "Pot", "All"), free.map { it.label })
+    }
+
+    @Test
+    fun clampWheelNormalizedPosConfinesRestingWheelToActionFelt() {
+        assertEquals(0f to 0f, clampWheelNormalizedPos(-0.4f, -0.2f))
+        assertEquals(1f to 1f, clampWheelNormalizedPos(1.5f, 2.0f))
+        assertEquals(0.35f to 0.65f, clampWheelNormalizedPos(0.35f, 0.65f))
+    }
+
+    @Test
+    fun wheelBetDraggedOntoTableOnlyTriggersAboveDivider() {
+        assertFalse(isWheelBetDraggedOntoTable(wheelCenterY = 520f, dividerY = 450f))
+        assertFalse(isWheelBetDraggedOntoTable(wheelCenterY = 450f, dividerY = 450f))
+        assertTrue(isWheelBetDraggedOntoTable(wheelCenterY = 449f, dividerY = 450f))
+        assertTrue(isWheelBetDraggedOntoTable(wheelCenterY = 380f, dividerY = 450f))
+    }
+
+    @Test
+    fun upwardFlickCommitAcceptsQuickUpwardFlickAndRejectsSidewaysMove() {
+        assertTrue(
+            isUpwardFlickCommit(
+                dx = 20f,
+                dy = -90f,
+                upwardVelocityPxPerSec = 2400f,
+                velocityThresholdPxPerSec = 1800f,
+                minUpwardDistancePx = 60f,
+            ),
+        )
+        // Sideways reposition must not fire bet
+        assertFalse(
+            isUpwardFlickCommit(
+                dx = 180f,
+                dy = -70f,
+                upwardVelocityPxPerSec = 2400f,
+                velocityThresholdPxPerSec = 1800f,
+                minUpwardDistancePx = 60f,
+            ),
+        )
+        // Slow nudge must not fire bet
+        assertFalse(
+            isUpwardFlickCommit(
+                dx = 0f,
+                dy = -90f,
+                upwardVelocityPxPerSec = 600f,
+                velocityThresholdPxPerSec = 1800f,
+                minUpwardDistancePx = 60f,
+            ),
+        )
+    }
+
+    @Test
+    fun feltMatCardSizeExpandsFullAreaAndSqueezesForPrompts() {
+        val (fullW, fullH) = computeFeltMatCardSize(
+            matWidthDp = 384f,
+            matHeightDp = 310f,
+            cardCount = 2,
+            hasContextualPrompt = false,
+        )
+        val (squeezedW, squeezedH) = computeFeltMatCardSize(
+            matWidthDp = 384f,
+            matHeightDp = 310f,
+            cardCount = 2,
+            hasContextualPrompt = true,
+        )
+        assertTrue("Full-area NLH cards should be tall ($fullH)", fullH >= 200f)
+        assertTrue("Full-area NLH cards should be wide ($fullW)", fullW >= 140f)
+        assertTrue("Prompt mode should squeeze height ($squeezedH < $fullH)", squeezedH < fullH)
+        assertTrue("Prompt mode should squeeze width ($squeezedW < $fullW)", squeezedW < fullW)
+
+        val (ploFullW, ploFullH) = computeFeltMatCardSize(
+            matWidthDp = 384f,
+            matHeightDp = 310f,
+            cardCount = 4,
+            hasContextualPrompt = false,
+        )
+        assertTrue("PLO4 4 cards fit comfortably across width ($ploFullW)", ploFullW * 3.82f <= 384f)
+        assertTrue("PLO4 cards use vertical space generously ($ploFullH)", ploFullH >= 160f)
+
+        val (_, ploPromptH) = computeFeltMatCardSize(
+            matWidthDp = 384f,
+            matHeightDp = 310f,
+            cardCount = 4,
+            hasContextualPrompt = true,
+        )
+        assertTrue("PLO4 squeezes for contextual prompts ($ploPromptH < $ploFullH)", ploPromptH < ploFullH)
+    }
+
+    @Test
+    fun pausedOrTerminatedClearsFinishedHandButPreservesInProgressHand() {
+        val sampleSeat = SeatView(
+            seat = 0,
+            userId = 1L,
+            displayName = "Hero",
+            stack = 1000L,
+            streetBet = 60L,
+            status = SeatStatus.FOLDED,
+            holeCards = listOf(PokerCard(0), PokerCard(1)),
+            holeCardCount = 2,
+        )
+        val finishedPaused = TableUiState(
+            isPaused = true,
+            street = Street.SHOWDOWN,
+            boardA = listOf(PokerCard(10), PokerCard(11), PokerCard(12)),
+            pots = listOf(PotView(amount = 200L)),
+            rabbitHuntAvailable = true,
+            lastActionBanner = "Alice won 200",
+            seats = listOf(sampleSeat),
+        )
+        val cleaned = TableStateReducer.clearFinishedHandIfPausedOrTerminated(finishedPaused)
+        assertEquals(Street.WAITING, cleaned.street)
+        assertTrue(cleaned.boardA.isEmpty())
+        assertTrue(cleaned.pots.isEmpty())
+        assertFalse(cleaned.rabbitHuntAvailable)
+        assertNull(cleaned.lastActionBanner)
+        assertTrue(cleaned.seats.first().holeCards.isEmpty())
+        assertEquals(0, cleaned.seats.first().holeCardCount)
+        assertEquals(0L, cleaned.seats.first().streetBet)
+        assertEquals(SeatStatus.ACTIVE, cleaned.seats.first().status)
+
+        // Mid-hand pause must preserve the active hand
+        val midHandPaused = finishedPaused.copy(street = Street.FLOP)
+        val preserved = TableStateReducer.clearFinishedHandIfPausedOrTerminated(midHandPaused)
+        assertEquals(Street.FLOP, preserved.street)
+        assertEquals(3, preserved.boardA.size)
+        assertEquals(2, preserved.seats.first().holeCards.size)
+    }
+}

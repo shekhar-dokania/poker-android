@@ -1,0 +1,302 @@
+package com.example.clubpoker.data
+
+import android.util.Log
+import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.ProtoCodec
+import com.example.clubpoker.proto.ServerEnvelope
+import com.example.clubpoker.proto.ServerPayload
+import com.example.clubpoker.proto.SessionNotice
+import com.example.clubpoker.proto.ShowMask
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+enum class WsConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    RECONNECTING,
+}
+
+class PokerWebSocketClient(
+    private val scope: CoroutineScope,
+    private val okHttp: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build(),
+) {
+    private val _connectionState = MutableStateFlow(WsConnectionState.DISCONNECTED)
+    val connectionState: StateFlow<WsConnectionState> = _connectionState.asStateFlow()
+
+    private val _rttMs = MutableStateFlow(0)
+    val rttMs: StateFlow<Int> = _rttMs.asStateFlow()
+
+    private val _envelopes = MutableSharedFlow<ServerEnvelope>(extraBufferCapacity = 64)
+    val envelopes: SharedFlow<ServerEnvelope> = _envelopes.asSharedFlow()
+
+    private val socketLock = Any()
+    @Volatile private var socket: WebSocket? = null
+    private var heartbeatJob: Job? = null
+    private var reconnectJob: Job? = null
+    private val msgIdCounter = AtomicLong(1L)
+
+    @Volatile private var closedByUser = false
+    @Volatile private var lastSeenSeq = 0L
+    @Volatile private var reconnectAttempts = 0
+    @Volatile private var targetBaseUrl = ""
+    @Volatile private var targetTableId = ""
+    @Volatile private var targetJwt = ""
+
+    fun connect(baseUrl: String, tableIdOrCode: String, authJwt: String) {
+        closedByUser = false
+        targetBaseUrl = baseUrl.trim().trimEnd('/')
+        targetTableId = tableIdOrCode.trim()
+        targetJwt = authJwt.trim()
+        lastSeenSeq = 0L
+        reconnectAttempts = 0
+        openSocket(isReconnect = false)
+    }
+
+    private fun isCurrentSocket(webSocket: WebSocket): Boolean =
+        synchronized(socketLock) { webSocket === this@PokerWebSocketClient.socket }
+
+    private fun logWarn(msg: String) {
+        runCatching { Log.w("ClubPokerWS", msg) }
+    }
+
+    private fun openSocket(isReconnect: Boolean) {
+        reconnectJob?.cancel()
+        heartbeatJob?.cancel()
+        val oldSocket = synchronized(socketLock) {
+            val prev = socket
+            socket = null
+            prev
+        }
+        oldSocket?.close(1000, "Reopening")
+
+        _connectionState.value = if (isReconnect) WsConnectionState.RECONNECTING else WsConnectionState.CONNECTING
+
+        val url = toWebSocketUrl(targetBaseUrl, targetTableId)
+        val request = Request.Builder().url(url).build()
+
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (!isCurrentSocket(webSocket)) return
+                reconnectAttempts = 0
+                _connectionState.value = WsConnectionState.CONNECTED
+                val frame = ProtoCodec.encodeJoinOrResume(
+                    clientMsgId = msgIdCounter.getAndIncrement(),
+                    tableId = targetTableId,
+                    authJwt = targetJwt,
+                    lastSeenServerSeq = lastSeenSeq,
+                    takeOver = true,
+                )
+                webSocket.send(ByteString.of(*frame))
+                startHeartbeat(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (!isCurrentSocket(webSocket)) return
+                val env = runCatching { ProtoCodec.decodeServerEnvelope(bytes.toByteArray()) }
+                    .onFailure { logWarn("Decode failed: ${it.message}") }
+                    .getOrNull() ?: return
+
+                val notice = (env.payload as? ServerPayload.Notice)?.notice
+                when (notice) {
+                    is SessionNotice.NeedsSnapshotResync -> {
+                        lastSeenSeq = 0L
+                        val resyncFrame = ProtoCodec.encodeJoinOrResume(
+                            clientMsgId = msgIdCounter.getAndIncrement(),
+                            tableId = targetTableId,
+                            authJwt = targetJwt,
+                            lastSeenServerSeq = 0L,
+                            takeOver = true,
+                        )
+                        webSocket.send(ByteString.of(*resyncFrame))
+                        _envelopes.tryEmit(env)
+                        return
+                    }
+
+                    is SessionNotice.TakenOverByNewDevice -> {
+                        closedByUser = true
+                        reconnectJob?.cancel()
+                        heartbeatJob?.cancel()
+                        _connectionState.value = WsConnectionState.DISCONNECTED
+                        _envelopes.tryEmit(env)
+                        return
+                    }
+
+                    else -> Unit
+                }
+
+                if (env.payload is ServerPayload.Snapshot) {
+                    lastSeenSeq = env.serverSeq
+                    if (lastSeenSeq > 0L) {
+                        val ack = ProtoCodec.encodeAckSeq(msgIdCounter.getAndIncrement(), lastSeenSeq)
+                        webSocket.send(ByteString.of(*ack))
+                    }
+                } else if (env.serverSeq > lastSeenSeq) {
+                    lastSeenSeq = env.serverSeq
+                    val ack = ProtoCodec.encodeAckSeq(msgIdCounter.getAndIncrement(), lastSeenSeq)
+                    webSocket.send(ByteString.of(*ack))
+                }
+                if (env.payload is ServerPayload.PongPayload) {
+                    val now = System.currentTimeMillis()
+                    val rtt = (now - env.payload.pong.clientTsMs).coerceIn(0L, 9999L).toInt()
+                    _rttMs.value = rtt
+                }
+                _envelopes.tryEmit(env)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (!isCurrentSocket(webSocket)) return
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (!isCurrentSocket(webSocket)) return
+                heartbeatJob?.cancel()
+                synchronized(socketLock) {
+                    if (socket === webSocket) socket = null
+                }
+                if (!closedByUser) {
+                    scheduleReconnect()
+                } else {
+                    _connectionState.value = WsConnectionState.DISCONNECTED
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (!isCurrentSocket(webSocket)) return
+                logWarn("WS failure: ${t.message}")
+                heartbeatJob?.cancel()
+                synchronized(socketLock) {
+                    if (socket === webSocket) socket = null
+                }
+                if (!closedByUser) {
+                    scheduleReconnect()
+                } else {
+                    _connectionState.value = WsConnectionState.DISCONNECTED
+                }
+            }
+        }
+
+        synchronized(socketLock) {
+            if (closedByUser) return
+            socket = okHttp.newWebSocket(request, listener)
+        }
+    }
+
+    private fun startHeartbeat(ws: WebSocket) {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch(Dispatchers.IO) {
+            while (isActive && isCurrentSocket(ws) && !closedByUser) {
+                val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), System.currentTimeMillis())
+                ws.send(ByteString.of(*ping))
+                delay(5_000L)
+            }
+        }
+    }
+
+    private fun scheduleReconnect() {
+        _connectionState.value = WsConnectionState.RECONNECTING
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch(Dispatchers.IO) {
+            val backoffMs = (1000L shl reconnectAttempts.coerceAtMost(3)).coerceAtMost(8_000L)
+            reconnectAttempts++
+            delay(backoffMs)
+            if (!closedByUser) openSocket(isReconnect = true)
+        }
+    }
+
+    fun sendPlayerAction(handId: Long, turnToken: Long, kind: ActionKind, amount: Long = 0L): Long? {
+        val ws = socket ?: return null
+        val msgId = msgIdCounter.getAndIncrement()
+        val frame = ProtoCodec.encodePlayerAction(msgId, handId, turnToken, kind, amount)
+        return if (ws.send(ByteString.of(*frame))) msgId else null
+    }
+
+    fun sendRitResponse(handId: Long, accept: Boolean) {
+        val frame = ProtoCodec.encodeRitResponse(msgIdCounter.getAndIncrement(), handId, accept)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendShowCards(handId: Long, mask: ShowMask) {
+        val frame = ProtoCodec.encodeShowCards(msgIdCounter.getAndIncrement(), handId, mask)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendRabbitHunt(handId: Long) {
+        val frame = ProtoCodec.encodeRabbitHunt(msgIdCounter.getAndIncrement(), handId)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendChatText(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val frame = ProtoCodec.encodeChatText(msgIdCounter.getAndIncrement(), trimmed)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendChatReaction(reactionId: Int) {
+        val frame = ProtoCodec.encodeChatReaction(msgIdCounter.getAndIncrement(), reactionId)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendFloorPause(paused: Boolean, reason: String) {
+        val frame = ProtoCodec.encodeFloorPause(msgIdCounter.getAndIncrement(), paused, reason)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendFloorBombPot(ante: Long, doubleBoard: Boolean) {
+        val frame = ProtoCodec.encodeFloorBombPot(msgIdCounter.getAndIncrement(), ante, doubleBoard)
+        socket?.send(ByteString.of(*frame))
+    }
+
+    fun disconnect() {
+        closedByUser = true
+        reconnectJob?.cancel()
+        heartbeatJob?.cancel()
+        val oldSocket = synchronized(socketLock) {
+            val prev = socket
+            socket = null
+            prev
+        }
+        oldSocket?.close(1000, "User left table")
+        _connectionState.value = WsConnectionState.DISCONNECTED
+    }
+
+    companion object {
+        fun toWebSocketUrl(baseUrl: String, tableIdOrCode: String): String {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            val wsBase = when {
+                trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.substring(8)
+                trimmed.startsWith("http://", ignoreCase = true) -> "ws://" + trimmed.substring(7)
+                trimmed.startsWith("wss://", ignoreCase = true) -> "wss://" + trimmed.substring(6)
+                trimmed.startsWith("ws://", ignoreCase = true) -> "ws://" + trimmed.substring(5)
+                else -> "wss://$trimmed"
+            }
+            val encodedTableId = URLEncoder.encode(tableIdOrCode.trim(), Charsets.UTF_8.name())
+                .replace("+", "%20")
+            return "$wsBase/ws?table_id=$encodedTableId"
+        }
+    }
+}

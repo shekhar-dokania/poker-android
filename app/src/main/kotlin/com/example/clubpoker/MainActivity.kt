@@ -1,0 +1,556 @@
+package com.example.clubpoker
+
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.clubpoker.data.ClubSummary
+import com.example.clubpoker.data.MiniJson
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.SessionStore
+import com.example.clubpoker.data.extractClubInviteCode
+import com.example.clubpoker.data.optLongOrNull
+import com.example.clubpoker.data.optStringOrNull
+import com.example.clubpoker.ui.auth.AuthScreen
+import com.example.clubpoker.ui.billing.BillingRunwayScreen
+import com.example.clubpoker.ui.clubs.ClubDetailScreen
+import com.example.clubpoker.ui.clubs.ClubLedgerScreen
+import com.example.clubpoker.ui.clubs.ClubsScreen
+import com.example.clubpoker.ui.compliance.GrievanceScreen
+import com.example.clubpoker.ui.history.HandHistoryScreen
+import com.example.clubpoker.ui.history.HandReplayScreen
+import com.example.clubpoker.ui.lobby.LobbyScreen
+import com.example.clubpoker.ui.table.TableLedgerScreen
+import com.example.clubpoker.ui.table.TableScreen
+import com.example.clubpoker.ui.table.TableViewModel
+import com.example.clubpoker.ui.theme.ClubPokerTheme
+import java.util.UUID
+
+internal sealed interface AppRoute {
+    data object Auth : AppRoute
+    data object Lobby : AppRoute
+    data object Clubs : AppRoute
+    data class ClubDetail(
+        val clubId: Long,
+        val clubName: String,
+        val role: String,
+        val status: String,
+        val nickname: String,
+    ) : AppRoute
+    data class ClubLedger(val clubId: Long, val clubName: String) : AppRoute
+    data class Table(
+        val tableIdOrCode: String,
+        val roomCode: String?,
+        val tableName: String? = null,
+        val numericTableId: Long? = null,
+        val instanceId: String = UUID.randomUUID().toString(),
+    ) : AppRoute
+    data class TableHands(val tableIdOrCode: String, val tableName: String) : AppRoute
+    data class TableLedger(val tableIdOrCode: String, val tableName: String) : AppRoute
+    data class HandReplay(val handId: Long) : AppRoute
+    data object BillingRunway : AppRoute
+    data class Grievance(val initialCategory: String = "Gameplay") : AppRoute
+}
+
+private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
+    save = { routes ->
+        routes.map { r ->
+            val obj = when (r) {
+                AppRoute.Auth -> MiniJson.objOf("type" to "Auth")
+                AppRoute.Lobby -> MiniJson.objOf("type" to "Lobby")
+                AppRoute.Clubs -> MiniJson.objOf("type" to "Clubs")
+                is AppRoute.ClubDetail -> MiniJson.objOf(
+                    "type" to "ClubDetail",
+                    "clubId" to r.clubId,
+                    "clubName" to r.clubName,
+                    "role" to r.role,
+                    "status" to r.status,
+                    "nickname" to r.nickname,
+                )
+                is AppRoute.ClubLedger -> MiniJson.objOf(
+                    "type" to "ClubLedger",
+                    "clubId" to r.clubId,
+                    "clubName" to r.clubName,
+                )
+                is AppRoute.Table -> linkedMapOf<String, Any?>(
+                    "type" to "Table",
+                    "tableIdOrCode" to r.tableIdOrCode,
+                    "instanceId" to r.instanceId,
+                ).apply {
+                    if (r.roomCode != null) this["roomCode"] = r.roomCode
+                    if (r.tableName != null) this["tableName"] = r.tableName
+                    if (r.numericTableId != null) this["numericTableId"] = r.numericTableId
+                }
+                is AppRoute.TableHands -> MiniJson.objOf(
+                    "type" to "TableHands",
+                    "tableIdOrCode" to r.tableIdOrCode,
+                    "tableName" to r.tableName,
+                )
+                is AppRoute.TableLedger -> MiniJson.objOf(
+                    "type" to "TableLedger",
+                    "tableIdOrCode" to r.tableIdOrCode,
+                    "tableName" to r.tableName,
+                )
+                is AppRoute.HandReplay -> MiniJson.objOf(
+                    "type" to "HandReplay",
+                    "handId" to r.handId,
+                )
+                AppRoute.BillingRunway -> MiniJson.objOf("type" to "BillingRunway")
+                is AppRoute.Grievance -> MiniJson.objOf(
+                    "type" to "Grievance",
+                    "initialCategory" to r.initialCategory,
+                )
+            }
+            MiniJson.stringify(obj)
+        }
+    },
+    restore = { saved ->
+        saved.mapNotNull { raw ->
+            runCatching {
+                val obj = MiniJson.parseObject(raw)
+                when (obj.optStringOrNull("type")) {
+                    "Auth" -> AppRoute.Auth
+                    "Lobby" -> AppRoute.Lobby
+                    "Clubs" -> AppRoute.Clubs
+                    "ClubDetail" -> AppRoute.ClubDetail(
+                        clubId = obj.optLongOrNull("clubId") ?: return@mapNotNull null,
+                        clubName = obj.optStringOrNull("clubName") ?: "Club",
+                        role = obj.optStringOrNull("role") ?: "Member",
+                        status = obj.optStringOrNull("status") ?: "Active",
+                        nickname = obj.optStringOrNull("nickname") ?: "",
+                    )
+                    "ClubLedger" -> AppRoute.ClubLedger(
+                        clubId = obj.optLongOrNull("clubId") ?: return@mapNotNull null,
+                        clubName = obj.optStringOrNull("clubName") ?: "Club",
+                    )
+                    "Table" -> AppRoute.Table(
+                        tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
+                        roomCode = obj.optStringOrNull("roomCode"),
+                        tableName = obj.optStringOrNull("tableName"),
+                        numericTableId = obj.optLongOrNull("numericTableId"),
+                        instanceId = obj.optStringOrNull("instanceId") ?: UUID.randomUUID().toString(),
+                    )
+                    "TableHands" -> AppRoute.TableHands(
+                        tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
+                        tableName = obj.optStringOrNull("tableName") ?: "Table",
+                    )
+                    "TableLedger" -> AppRoute.TableLedger(
+                        tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
+                        tableName = obj.optStringOrNull("tableName") ?: "Table",
+                    )
+                    "HandReplay" -> AppRoute.HandReplay(
+                        handId = obj.optLongOrNull("handId") ?: return@mapNotNull null,
+                    )
+                    "BillingRunway" -> AppRoute.BillingRunway
+                    "Grievance" -> AppRoute.Grievance(
+                        initialCategory = obj.optStringOrNull("initialCategory") ?: "Gameplay",
+                    )
+                    else -> null
+                }
+            }.getOrNull()
+        }
+    },
+)
+
+class MainActivity : ComponentActivity() {
+    private var pendingInviteCodeState = mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
+        setContent {
+            ClubPokerTheme {
+                ClubPokerRoot(
+                    pendingInviteCode = pendingInviteCodeState.value,
+                    onConsumeInviteCode = { pendingInviteCodeState.value = null },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val uri = intent?.data?.toString() ?: return
+        val code = extractClubInviteCode(uri)
+        if (!code.isNullOrBlank()) {
+            pendingInviteCodeState.value = code
+        }
+    }
+}
+
+@Composable
+private fun ClubPokerRoot(
+    pendingInviteCode: String? = null,
+    onConsumeInviteCode: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val sessionStore = remember { SessionStore(context.applicationContext) }
+    val api = remember { PokerApiClient() }
+
+    var session by remember { mutableStateOf(sessionStore.load()) }
+    var recentCodes by remember { mutableStateOf(sessionStore.recentRoomCodes(session.serverUrl)) }
+    var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
+    var backStack by rememberSaveable(stateSaver = AppRouteListSaver) {
+        mutableStateOf(
+            listOf(if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth),
+        )
+    }
+    val tableStores = remember { mutableMapOf<String, ViewModelStore>() }
+
+    LaunchedEffect(session.serverUrl, session.userId) {
+        recentCodes = sessionStore.recentRoomCodes(session.serverUrl)
+        recentTables = sessionStore.recentTableIds(session.serverUrl)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            tableStores.values.forEach { it.clear() }
+            tableStores.clear()
+        }
+    }
+
+    val currentRoute = backStack.lastOrNull()
+        ?: if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth
+
+    fun setBackStack(next: List<AppRoute>) {
+        val activeTableIds = next.filterIsInstance<AppRoute.Table>().map { it.instanceId }.toSet()
+        val staleKeys = tableStores.keys.filter { it !in activeTableIds }
+        staleKeys.forEach { key -> tableStores.remove(key)?.clear() }
+        backStack = next
+    }
+
+    fun pushRoute(next: AppRoute) {
+        if (backStack.lastOrNull() != next) {
+            setBackStack(backStack + next)
+        }
+    }
+
+    fun popRoute() {
+        val next = if (backStack.size > 1) {
+            backStack.dropLast(1)
+        } else {
+            listOf(if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth)
+        }
+        setBackStack(next)
+    }
+
+    fun openTable(
+        idOrCode: String,
+        roomCode: String?,
+        tableName: String?,
+        numericTableId: Long? = idOrCode.trim().toLongOrNull(),
+    ) {
+        val cleanId = idOrCode.trim()
+        if (cleanId.isEmpty()) return
+        val resolvedNumericId = numericTableId ?: cleanId.toLongOrNull()
+        if (!roomCode.isNullOrBlank()) {
+            sessionStore.addRecentRoomCode(roomCode, serverUrl = session.serverUrl)
+            recentCodes = sessionStore.recentRoomCodes(session.serverUrl)
+        }
+        val label = tableName?.takeIf { it.isNotBlank() } ?: cleanId
+        sessionStore.addRecentTableId(
+            tableIdOrCode = cleanId,
+            label = label,
+            tableId = resolvedNumericId,
+            serverUrl = session.serverUrl,
+        )
+        recentTables = sessionStore.recentTableIds(session.serverUrl)
+        pushRoute(
+            AppRoute.Table(
+                tableIdOrCode = cleanId,
+                roomCode = roomCode,
+                tableName = tableName,
+                numericTableId = resolvedNumericId,
+            ),
+        )
+    }
+
+    fun performSignOutAndSwitchServer(targetServerUrl: String?) {
+        sessionStore.clearAuth()
+        if (!targetServerUrl.isNullOrBlank()) {
+            sessionStore.saveServerUrl(targetServerUrl)
+        }
+        val nextSession = sessionStore.load()
+        session = nextSession
+        recentCodes = sessionStore.recentRoomCodes(nextSession.serverUrl)
+        recentTables = sessionStore.recentTableIds(nextSession.serverUrl)
+        tableStores.values.forEach { it.clear() }
+        tableStores.clear()
+        setBackStack(listOf(AppRoute.Auth))
+    }
+
+    BackHandler(enabled = backStack.size > 1) {
+        popRoute()
+    }
+
+    LaunchedEffect(pendingInviteCode, session.isSignedIn, session.ageVerified) {
+        if (!pendingInviteCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+            if (backStack.lastOrNull() != AppRoute.Clubs) {
+                setBackStack(backStack + AppRoute.Clubs)
+            }
+        }
+    }
+
+    AnimatedContent(
+        targetState = currentRoute,
+        transitionSpec = {
+            (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 12 }) togetherWith
+                (fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 16 })
+        },
+        label = "appRouteTransition",
+    ) { r ->
+    when (r) {
+        AppRoute.Auth -> AuthScreen(
+            api = api,
+            initialServerUrl = session.serverUrl,
+            onServerUrlChanged = { normalized ->
+                sessionStore.saveServerUrl(normalized)
+                session = session.copy(serverUrl = normalized)
+                recentCodes = sessionStore.recentRoomCodes(normalized)
+                recentTables = sessionStore.recentTableIds(normalized)
+            },
+            onAuthenticated = { authed ->
+                sessionStore.save(authed)
+                session = authed
+                recentCodes = sessionStore.recentRoomCodes(authed.serverUrl)
+                recentTables = sessionStore.recentTableIds(authed.serverUrl)
+                setBackStack(listOf(AppRoute.Lobby))
+            },
+        )
+
+        AppRoute.Lobby -> LobbyScreen(
+            api = api,
+            session = session,
+            recentCodes = recentCodes,
+            recentTables = recentTables,
+            onAvatarUpdated = { newAvatarId ->
+                sessionStore.saveAvatarId(newAvatarId)
+                session = session.copy(avatarId = newAvatarId)
+            },
+            onOpenTable = { idOrCode, code, tableName, numericTableId ->
+                openTable(idOrCode, code, tableName, numericTableId)
+            },
+            onOpenClubs = { pushRoute(AppRoute.Clubs) },
+            onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
+            onOpenGrievance = { pushRoute(AppRoute.Grievance("Gameplay")) },
+            onOpenHandHistory = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onOpenTableLedger = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onSwitchServer = { targetUrl ->
+                performSignOutAndSwitchServer(targetUrl)
+            },
+            onSignOut = {
+                performSignOutAndSwitchServer(null)
+            },
+        )
+
+        AppRoute.Clubs -> ClubsScreen(
+            api = api,
+            session = session,
+            sessionStore = sessionStore,
+            initialInviteCode = pendingInviteCode,
+            onConsumeInviteCode = onConsumeInviteCode,
+            onSelectClub = { club ->
+                pushRoute(
+                    AppRoute.ClubDetail(
+                        clubId = club.clubId,
+                        clubName = club.name,
+                        role = club.role,
+                        status = club.status,
+                        nickname = club.nickname,
+                    ),
+                )
+            },
+            onOpenClubTable = { tableId, tableName ->
+                openTable(tableId.toString(), null, tableName, tableId)
+            },
+            onOpenClubLedger = { clubId, clubName ->
+                pushRoute(AppRoute.ClubLedger(clubId = clubId, clubName = clubName))
+            },
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.ClubDetail -> ClubDetailScreen(
+            api = api,
+            session = session,
+            club = ClubSummary(
+                clubId = r.clubId,
+                name = r.clubName,
+                role = r.role,
+                nickname = r.nickname,
+                status = r.status,
+            ),
+            onOpenTable = { tableId, tableName ->
+                openTable(tableId.toString(), null, tableName, tableId)
+            },
+            onOpenTableLedger = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onOpenHandHistory = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onOpenClubLedger = { clubId, clubName ->
+                pushRoute(AppRoute.ClubLedger(clubId = clubId, clubName = clubName))
+            },
+            onClubDeleted = {
+                popRoute()
+            },
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.ClubLedger -> ClubLedgerScreen(
+            api = api,
+            session = session,
+            clubId = r.clubId,
+            clubName = r.clubName,
+            onOpenTableLedger = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onOpenHandHistory = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.Table -> {
+            val tableStore = remember(r.instanceId) {
+                tableStores.getOrPut(r.instanceId) { ViewModelStore() }
+            }
+            val tableOwner = remember(tableStore) {
+                object : ViewModelStoreOwner {
+                    override val viewModelStore: ViewModelStore = tableStore
+                }
+            }
+            CompositionLocalProvider(LocalViewModelStoreOwner provides tableOwner) {
+                val vm: TableViewModel = viewModel(
+                    key = "table_${r.instanceId}_${session.userId}",
+                    factory = object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                            TableViewModel(
+                                api = api,
+                                session = session,
+                                tableIdOrCode = r.tableIdOrCode,
+                                roomCode = r.roomCode,
+                                initialTableName = r.tableName,
+                                initialNumericTableId = r.numericTableId,
+                                onResolvedTableInfo = { resolvedId, resolvedName ->
+                                    sessionStore.addRecentTableId(
+                                        tableIdOrCode = r.tableIdOrCode,
+                                        label = resolvedName,
+                                        tableId = resolvedId,
+                                        serverUrl = session.serverUrl,
+                                    )
+                                    recentTables = sessionStore.recentTableIds(session.serverUrl)
+                                },
+                            ) as T
+                    },
+                )
+                TableScreen(
+                    viewModel = vm,
+                    heroDisplayName = session.displayName,
+                    currentAvatarId = session.avatarId,
+                    onSaveAvatar = { chosen ->
+                        api.updateMyAvatar(session.serverUrl, session.accessToken, chosen)
+                            .onSuccess { saved ->
+                                sessionStore.saveAvatarId(saved)
+                                session = session.copy(avatarId = saved)
+                            }
+                    },
+                    onOpenHandHistory = { idOrCode, tableName ->
+                        pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
+                    },
+                    onOpenTableLedger = { idOrCode, tableName ->
+                        pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
+                    },
+                    onOpenGrievance = {
+                        pushRoute(AppRoute.Grievance("Gameplay"))
+                    },
+                    onLeaveTable = { popRoute() },
+                )
+            }
+        }
+
+        is AppRoute.TableHands -> HandHistoryScreen(
+            api = api,
+            session = session,
+            tableIdOrCode = r.tableIdOrCode,
+            tableName = r.tableName,
+            onOpenReplay = { handId ->
+                pushRoute(AppRoute.HandReplay(handId))
+            },
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.TableLedger -> TableLedgerScreen(
+            api = api,
+            session = session,
+            tableIdOrCode = r.tableIdOrCode,
+            initialTableName = r.tableName,
+            onOpenHandHistory = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.HandReplay -> HandReplayScreen(
+            api = api,
+            session = session,
+            handId = r.handId,
+            onBack = { popRoute() },
+        )
+
+        AppRoute.BillingRunway -> BillingRunwayScreen(
+            api = api,
+            session = session,
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.Grievance -> GrievanceScreen(
+            api = api,
+            session = session,
+            initialCategory = r.initialCategory,
+            onBack = { popRoute() },
+        )
+    }
+    }
+}

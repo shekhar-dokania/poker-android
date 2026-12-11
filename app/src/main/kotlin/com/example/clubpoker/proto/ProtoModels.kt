@@ -1,0 +1,312 @@
+package com.example.clubpoker.proto
+
+/**
+ * Strongly typed Kotlin representations of `crates/poker-proto/src/schema.rs`.
+ */
+enum class SignalQuality(val wire: Int) {
+    GOOD(0),
+    FAIR(1),
+    POOR(2);
+
+    companion object {
+        fun fromWire(v: Int): SignalQuality = entries.firstOrNull { it.wire == v } ?: GOOD
+    }
+}
+
+enum class GameVariant(val wire: Int, val label: String) {
+    NLH(0, "NLH"),
+    PLO4(1, "PLO4");
+
+    companion object {
+        fun fromWire(v: Int): GameVariant = entries.firstOrNull { it.wire == v } ?: NLH
+    }
+}
+
+enum class Street(val wire: Int, val label: String) {
+    WAITING(0, "Waiting"),
+    PREFLOP(1, "Preflop"),
+    FLOP(2, "Flop"),
+    TURN(3, "Turn"),
+    RIVER(4, "River"),
+    SHOWDOWN(5, "Showdown"),
+    RIT_CONSENT(6, "Run It Twice");
+
+    companion object {
+        fun fromWire(v: Int): Street = entries.firstOrNull { it.wire == v } ?: WAITING
+    }
+}
+
+enum class SeatStatus(val wire: Int) {
+    EMPTY(0),
+    ACTIVE(1),
+    FOLDED(2),
+    ALL_IN(3),
+    SITTING_OUT(4),
+    DISCONNECTED(5);
+
+    companion object {
+        fun fromWire(v: Int): SeatStatus = entries.firstOrNull { it.wire == v } ?: EMPTY
+    }
+}
+
+enum class ActionKind(val wire: Int) {
+    FOLD(0),
+    CHECK(1),
+    CALL(2),
+    BET(3),
+    RAISE_TO(4),
+    ALL_IN(5),
+    POST_STRADDLE(6);
+
+    companion object {
+        fun fromWire(v: Int): ActionKind = entries.firstOrNull { it.wire == v } ?: FOLD
+    }
+}
+
+enum class ShowMask(val wire: Int) {
+    MUCK(0),
+    FIRST(1),
+    SECOND(2),
+    BOTH(3),
+    CUSTOM(4);
+}
+
+enum class ActionRejectReason(val wire: Int, val label: String) {
+    NONE(0, "OK"),
+    STALE_TURN(1, "Turn expired"),
+    ILLEGAL_ACTION(2, "Illegal action"),
+    INVALID_AMOUNT(3, "Invalid bet amount"),
+    NOT_YOUR_TURN(4, "Not your turn"),
+    TABLE_PAUSED(5, "Table is paused");
+
+    companion object {
+        fun fromWire(v: Int): ActionRejectReason = entries.firstOrNull { it.wire == v } ?: NONE
+    }
+}
+
+/**
+ * Compact 1-byte card (`0..51`) matching `crates/poker-eval/src/card.rs`:
+ * `rank = raw % 13` (`0=2 .. 8=T, 9=J, 10=Q, 11=K, 12=A`)
+ * `suit = raw / 13` (`0=Clubs, 1=Diamonds, 2=Hearts, 3=Spades`)
+ */
+data class PokerCard(val raw: Int) {
+    val rankIndex: Int get() = raw % 13
+    val suitIndex: Int get() = raw / 13
+
+    val rankText: String
+        get() = when (rankIndex) {
+            0 -> "2"
+            1 -> "3"
+            2 -> "4"
+            3 -> "5"
+            4 -> "6"
+            5 -> "7"
+            6 -> "8"
+            7 -> "9"
+            8 -> "10"
+            9 -> "J"
+            10 -> "Q"
+            11 -> "K"
+            12 -> "A"
+            else -> "?"
+        }
+
+    val suitSymbol: String
+        get() = when (suitIndex) {
+            0 -> "♣"
+            1 -> "♦"
+            2 -> "♥"
+            3 -> "♠"
+            else -> "?"
+        }
+
+    val isRed: Boolean get() = suitIndex == 1 || suitIndex == 2
+
+    override fun toString(): String = "$rankText$suitSymbol"
+
+    companion object {
+        fun fromBytes(bytes: ByteArray): List<PokerCard> =
+            bytes.map { it.toInt() and 0xFF }.filter { it in 0..51 }.map { PokerCard(it) }
+    }
+}
+
+data class ServerEnvelope(
+    val serverSeq: Long = 0L,
+    val serverTimeMs: Long = 0L,
+    val payload: ServerPayload? = null,
+)
+
+sealed interface ServerPayload {
+    data class Snapshot(val snapshot: TableSnapshot) : ServerPayload
+    data class Delta(val delta: TableDelta) : ServerPayload
+    data class Ack(val ack: ActionAck) : ServerPayload
+    data class PongPayload(val pong: Pong) : ServerPayload
+    data class SignalUpdate(val update: SignalMapUpdate) : ServerPayload
+    data class Notice(val notice: SessionNotice) : ServerPayload
+}
+
+data class TableSnapshot(
+    val tableId: String = "",
+    val tableName: String = "",
+    val variant: GameVariant = GameVariant.NLH,
+    val maxSeats: Int = 6,
+    val smallBlind: Long = 0L,
+    val bigBlind: Long = 0L,
+    val ante: Long = 0L,
+    val handId: Long = 0L,
+    val street: Street = Street.WAITING,
+    val dealerSeat: Int = 0,
+    val actingSeat: Int? = null,
+    val turnToken: Long = 0L,
+    val turnRemainingMs: Int = 0,
+    val isDisconnectGrace: Boolean = false,
+    val isPaused: Boolean = false,
+    val isDoubleBoard: Boolean = false,
+    val boardA: List<PokerCard> = emptyList(),
+    val boardB: List<PokerCard> = emptyList(),
+    val pots: List<PotView> = emptyList(),
+    val seats: List<SeatView> = emptyList(),
+    val currentBet: Long = 0L,
+    val minRaiseTo: Long = 0L,
+    val waitlistUserIds: List<Long> = emptyList(),
+    val ritOffered: Boolean = false,
+    val ritRemainingMs: Int = 0,
+    val rabbitHuntAvailable: Boolean = false,
+)
+
+data class PotView(
+    val amount: Long = 0L,
+    val eligibleSeats: List<Int> = emptyList(),
+)
+
+data class SeatView(
+    val seat: Int = 0,
+    val userId: Long = 0L,
+    val displayName: String = "",
+    val stack: Long = 0L,
+    val streetBet: Long = 0L,
+    val status: SeatStatus = SeatStatus.EMPTY,
+    val holeCards: List<PokerCard> = emptyList(),
+    val holeCardCount: Int = 0,
+    val signal: SignalQuality = SignalQuality.GOOD,
+    val timebankRemainingMs: Int = 0,
+    val isStraddling: Boolean = false,
+    val avatarId: String = "",
+)
+
+data class TableDelta(
+    val handId: Long = 0L,
+    val kind: TableDeltaKind? = null,
+)
+
+sealed interface TableDeltaKind {
+    data class Action(val event: ActionApplied) : TableDeltaKind
+    data class Deal(val event: DealEvent) : TableDeltaKind
+    data class RitOffer(val event: RitOfferEvent) : TableDeltaKind
+    data class Award(val event: DoubleBoardAwardEvent) : TableDeltaKind
+    data class RabbitHunt(val event: RabbitHuntEvent) : TableDeltaKind
+    data class Chat(val event: ChatEvent) : TableDeltaKind
+}
+
+data class ActionApplied(
+    val seat: Int = 0,
+    val actionKind: ActionKind = ActionKind.FOLD,
+    val amount: Long = 0L,
+    val newStack: Long = 0L,
+    val potTotal: Long = 0L,
+    val nextActorSeat: Int? = null,
+    val turnRemainingMs: Int = 0,
+    val isAutoAction: Boolean = false,
+)
+
+data class DealEvent(
+    val street: Street = Street.PREFLOP,
+    val boardACards: List<PokerCard> = emptyList(),
+    val boardBCards: List<PokerCard> = emptyList(),
+    val viewerHoleCards: List<PokerCard> = emptyList(),
+    val dealerSeat: Int = 0,
+    val nextActorSeat: Int? = null,
+    val turnRemainingMs: Int = 0,
+    val turnToken: Long = 0L,
+    val isBombPot: Boolean = false,
+    val isDoubleBoard: Boolean = false,
+    val potTotal: Long = 0L,
+)
+
+data class RitOfferEvent(
+    val timeoutMs: Int = 0,
+    val eligibleSeats: List<Int> = emptyList(),
+    val isResolved: Boolean = false,
+    val accepted: Boolean = false,
+)
+
+data class DoubleBoardAwardEvent(
+    val awards: List<BoardPotAward> = emptyList(),
+    val revealedHands: List<RevealedHand> = emptyList(),
+)
+
+data class BoardPotAward(
+    val boardIndex: Int = 0,
+    val potIndex: Int = 0,
+    val winnerSeats: List<Int> = emptyList(),
+    val amountEach: Long = 0L,
+    val oddChipSeat: Int? = null,
+    val handDescription: String = "",
+    val winningCards: List<PokerCard> = emptyList(),
+)
+
+data class RevealedHand(
+    val seat: Int = 0,
+    val cards: List<PokerCard> = emptyList(),
+)
+
+data class RabbitHuntEvent(
+    val fromStreet: Street = Street.FLOP,
+    val cards: List<PokerCard> = emptyList(),
+    val notDealt: Boolean = true,
+    val requestedBySeat: Int = 0,
+)
+
+sealed interface ChatContent {
+    data class Text(val text: String) : ChatContent
+    data class PresetReaction(val reactionId: Int) : ChatContent
+}
+
+data class ChatEvent(
+    val senderSeat: Int = 0,
+    val senderUserId: Long = 0L,
+    val senderName: String = "",
+    val content: ChatContent? = null,
+)
+
+data class ActionAck(
+    val clientMsgId: Long = 0L,
+    val handId: Long = 0L,
+    val turnToken: Long = 0L,
+    val accepted: Boolean = false,
+    val duplicate: Boolean = false,
+    val reason: ActionRejectReason = ActionRejectReason.NONE,
+)
+
+data class Pong(
+    val clientTsMs: Long = 0L,
+    val serverTsMs: Long = 0L,
+)
+
+data class SignalMapUpdate(
+    val entries: List<SeatSignal> = emptyList(),
+)
+
+data class SeatSignal(
+    val seat: Int = 0,
+    val quality: SignalQuality = SignalQuality.GOOD,
+    val rttMs: Int = 0,
+)
+
+sealed interface SessionNotice {
+    data class LowCredits(val remainingMinutes: Int, val balanceCentiCredits: Long) : SessionNotice
+    data class TakenOverByNewDevice(val message: String) : SessionNotice
+    data class NeedsSnapshotResync(val expectedSeq: Long) : SessionNotice
+    data class TablePaused(val reason: String, val zeroBalance: Boolean) : SessionNotice
+    data class Moderation(val message: String) : SessionNotice
+}

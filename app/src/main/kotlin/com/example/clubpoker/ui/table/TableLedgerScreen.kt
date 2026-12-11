@@ -1,0 +1,416 @@
+package com.example.clubpoker.ui.table
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.TableLedgerPlayerRow
+import com.example.clubpoker.data.TableLedgerResponse
+import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TableLedgerScreen(
+    api: PokerApiClient,
+    session: UserSession,
+    tableIdOrCode: String,
+    initialTableName: String,
+    onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var ledger by remember { mutableStateOf<TableLedgerResponse?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun loadLedger() {
+        scope.launch {
+            loading = true
+            errorMessage = null
+            api.getTableLedger(session.serverUrl, session.accessToken, tableIdOrCode)
+                .onSuccess { ledger = it }
+                .onFailure { errorMessage = it.message ?: "Failed to load table ledger" }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(tableIdOrCode) {
+        loadLedger()
+    }
+
+    val titleName = ledger?.tableName?.takeIf { it.isNotBlank() } ?: initialTableName
+
+    Scaffold(
+        containerColor = PokerColors.DeepBg,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = PokerColors.SurfaceDark,
+                    titleContentColor = PokerColors.TextPrimary,
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = PokerColors.TextPrimary,
+                        )
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = "$titleName Ledger",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val info = ledger
+                        if (info != null) {
+                            Text(
+                                text = "${info.variant.uppercase()} • ${info.smallBlind}/${info.bigBlind}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            val target = ledger?.tableId?.toString() ?: tableIdOrCode
+                            onOpenHandHistory(target, titleName)
+                        },
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.TextPrimary)
+                    }
+                    if (ledger != null) {
+                        IconButton(
+                            onClick = {
+                                val data = ledger ?: return@IconButton
+                                val shareText = formatTableLedgerShareText(data)
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    putExtra(Intent.EXTRA_SUBJECT, "${data.tableName} Table Ledger")
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                    type = "text/plain"
+                                }
+                                try {
+                                    context.startActivity(Intent.createChooser(intent, "Share Table Ledger"))
+                                } catch (_: ActivityNotFoundException) {
+                                    errorMessage = "No app available to share ledger."
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Ledger", tint = PokerColors.Gold)
+                        }
+                    }
+                    IconButton(onClick = { loadLedger() }, enabled = !loading) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (loading && ledger == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PokerColors.Gold)
+                }
+            } else if (errorMessage != null && ledger == null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(errorMessage.orEmpty(), color = PokerColors.SignalPoor)
+                        TextButton(onClick = { loadLedger() }) {
+                            Text("Retry", color = PokerColors.Gold)
+                        }
+                    }
+                }
+            } else {
+                val data = ledger
+                if (data != null) {
+                    val statusColor = when (data.status.lowercase()) {
+                        "running" -> PokerColors.SignalGood
+                        "terminating" -> PokerColors.Gold
+                        else -> PokerColors.SignalPoor
+                    }
+                    val statusLabel = when (data.status.lowercase()) {
+                        "running" -> "RUNNING • LIVE"
+                        "terminating" -> "CLOSING AFTER HAND"
+                        else -> "TERMINATED • FINAL"
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(statusColor.copy(alpha = 0.18f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                color = statusColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (data.clubId != null) {
+                            Text(
+                                text = "Club #${data.clubId}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PokerColors.Gold,
+                            )
+                        }
+                    }
+
+                    // Summary KPI card
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            LedgerStat("Players", data.rows.size.toString())
+                            LedgerStat("Total Buy-In", data.totalBuyIn.toString())
+                            LedgerStat(
+                                if (data.status.equals("Terminated", ignoreCase = true)) "Total Out" else "Total Stack",
+                                data.totalChipsOut.toString(),
+                            )
+                        }
+                    }
+
+                    if (data.rows.isEmpty()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "No players have bought into this table yet.",
+                                color = PokerColors.TextMuted,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    } else {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(PokerColors.SurfaceElevated)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    HeaderCell("Player", weight = 1.6f, alignEnd = false)
+                                    HeaderCell("Buy-In", weight = 1.0f, alignEnd = true)
+                                    HeaderCell(
+                                        if (data.status.equals("Terminated", ignoreCase = true)) "Out" else "Stack",
+                                        weight = 1.0f,
+                                        alignEnd = true,
+                                    )
+                                    HeaderCell("Net", weight = 1.05f, alignEnd = true)
+                                }
+                                HorizontalDivider(color = Color(0x22FFFFFF))
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    items(data.rows, key = { it.userId }) { row ->
+                                        TableLedgerRowItem(row)
+                                        HorizontalDivider(color = Color(0x14FFFFFF))
+                                    }
+                                    item { Spacer(modifier = Modifier.height(12.dp)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerStat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.Start) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = PokerColors.TextMuted)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = PokerColors.TextPrimary,
+        )
+    }
+}
+
+@Composable
+private fun RowScope.HeaderCell(text: String, weight: Float, alignEnd: Boolean) {
+    Text(
+        text = text,
+        modifier = Modifier.weight(weight),
+        style = MaterialTheme.typography.labelSmall,
+        color = PokerColors.Gold,
+        fontWeight = FontWeight.Bold,
+        textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+    )
+}
+
+@Composable
+private fun TableLedgerRowItem(row: TableLedgerPlayerRow) {
+    val netColor = when {
+        row.netDelta > 0 -> PokerColors.SignalGood
+        row.netDelta < 0 -> PokerColors.SignalPoor
+        else -> PokerColors.TextMuted
+    }
+    val netText = if (row.netDelta > 0) "+${row.netDelta}" else row.netDelta.toString()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1.6f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (row.isSeated) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.SignalGood),
+                )
+            }
+            Column {
+                Text(
+                    text = row.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PokerColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (row.handsPlayed > 0) {
+                    Text(
+                        text = "${row.handsPlayed} hands",
+                        fontSize = 10.sp,
+                        color = PokerColors.TextMuted,
+                    )
+                }
+            }
+        }
+        Text(
+            text = row.chipsIn.toString(),
+            modifier = Modifier.weight(1.0f),
+            style = MaterialTheme.typography.bodySmall,
+            color = PokerColors.TextMuted,
+            textAlign = TextAlign.End,
+        )
+        Text(
+            text = row.chipsOut.toString(),
+            modifier = Modifier.weight(1.0f),
+            style = MaterialTheme.typography.bodySmall,
+            color = PokerColors.TextPrimary,
+            textAlign = TextAlign.End,
+        )
+        Text(
+            text = netText,
+            modifier = Modifier.weight(1.05f),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = netColor,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+private fun formatTableLedgerShareText(data: TableLedgerResponse): String = buildString {
+    appendLine("${data.tableName} — Table Ledger (${data.status})")
+    appendLine("${data.variant.uppercase()} ${data.smallBlind}/${data.bigBlind}")
+    appendLine("Total Buy-In: ${data.totalBuyIn} | Total Out/Stack: ${data.totalChipsOut}")
+    appendLine()
+    appendLine("Player | Buy-In | Out/Stack | Net")
+    data.rows.forEach { r ->
+        val net = if (r.netDelta > 0) "+${r.netDelta}" else r.netDelta.toString()
+        appendLine("${r.displayName} | ${r.chipsIn} | ${r.chipsOut} | $net")
+    }
+}

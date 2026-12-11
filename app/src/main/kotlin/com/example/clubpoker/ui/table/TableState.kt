@@ -1,0 +1,542 @@
+package com.example.clubpoker.ui.table
+
+import com.example.clubpoker.data.WsConnectionState
+import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.BoardPotAward
+import com.example.clubpoker.proto.ChatContent
+import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.proto.PokerCard
+import com.example.clubpoker.proto.PotView
+import com.example.clubpoker.proto.SeatStatus
+import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.ServerEnvelope
+import com.example.clubpoker.proto.ServerPayload
+import com.example.clubpoker.proto.SessionNotice
+import com.example.clubpoker.proto.SignalQuality
+import com.example.clubpoker.proto.Street
+import com.example.clubpoker.proto.TableDeltaKind
+
+data class ChatFeedItem(
+    val id: Long,
+    val senderSeat: Int,
+    val senderName: String,
+    val text: String,
+    val isReaction: Boolean,
+)
+
+enum class PresetReaction(val id: Int, val label: String) {
+    NICE_HAND(1, "Nice hand!"),
+    GG(2, "GG"),
+    FIRE(3, "🔥"),
+    SWEAT(4, "😅"),
+    COOL(5, "😎"),
+    SHIP_IT(6, "Ship it!");
+
+    companion object {
+        fun labelFor(id: Int): String = entries.firstOrNull { it.id == id }?.label ?: "👏"
+    }
+}
+
+data class SeatActionBadge(
+    val label: String,
+    val kind: ActionKind,
+    val seq: Long,
+)
+
+data class TableUiState(
+    val serverUrl: String = "",
+    val tableIdOrCode: String = "",
+    val numericTableId: Long? = null,
+    val roomCode: String? = null,
+    val tableName: String = "Private Table",
+    val ownerId: Long? = null,
+    val clubId: Long? = null,
+    val canTerminate: Boolean = false,
+    val isTerminating: Boolean = false,
+    val tableTerminated: Boolean = false,
+    val minBuyin: Long = 400L,
+    val maxBuyin: Long = 2000L,
+    val variant: GameVariant = GameVariant.NLH,
+    val maxSeats: Int = 6,
+    val smallBlind: Long = 10L,
+    val bigBlind: Long = 20L,
+    val ante: Long = 0L,
+    val handId: Long = 0L,
+    val street: Street = Street.WAITING,
+    val dealerSeat: Int = 0,
+    val actingSeat: Int? = null,
+    val turnToken: Long = 0L,
+    val turnRemainingMs: Int = 0,
+    val turnTotalMs: Int = 20_000,
+    val isDisconnectGrace: Boolean = false,
+    val isPaused: Boolean = false,
+    val pauseReason: String? = null,
+    val isDoubleBoard: Boolean = false,
+    val boardA: List<PokerCard> = emptyList(),
+    val boardB: List<PokerCard> = emptyList(),
+    val pots: List<PotView> = emptyList(),
+    val potTotalOverride: Long? = null,
+    val seats: List<SeatView> = emptyList(),
+    val currentBet: Long = 0L,
+    val minRaiseTo: Long = 0L,
+    val ritOffered: Boolean = false,
+    val ritRemainingMs: Int = 0,
+    val ritEligibleSeats: List<Int> = emptyList(),
+    val rabbitHuntAvailable: Boolean = false,
+    val rabbitHuntCards: List<PokerCard> = emptyList(),
+    val lastAwards: List<BoardPotAward> = emptyList(),
+    val showdownRevealedSeats: Set<Int> = emptySet(),
+    val showMuckChoice: com.example.clubpoker.proto.ShowMask? = null,
+    val showMuckDecidedHandId: Long? = null,
+    val lastActionBanner: String? = null,
+    val noticeBanner: String? = null,
+    val tableLoadError: String? = null,
+    val takenOverByOtherDevice: Boolean = false,
+    val pendingActionMsgId: Long? = null,
+    val connectionState: WsConnectionState = WsConnectionState.DISCONNECTED,
+    val rttMs: Int = 0,
+    val lastServerSeq: Long = 0L,
+    val heroUserId: Long = 0L,
+    val chatMessages: List<ChatFeedItem> = emptyList(),
+    val seatReactions: Map<Int, String> = emptyMap(),
+    val seatActionBadges: Map<Int, SeatActionBadge> = emptyMap(),
+) {
+    val statusBanner: String?
+        get() = noticeBanner
+
+    val potTotal: Long
+        get() = potTotalOverride ?: (pots.sumOf { it.amount } + seats.sumOf { it.streetBet })
+
+    val heroSeat: SeatView?
+        get() = seats.firstOrNull { it.userId == heroUserId && it.status != SeatStatus.EMPTY }
+
+    val isHeroTurn: Boolean
+        get() = heroSeat != null && actingSeat == heroSeat?.seat && !isPaused
+
+    val seatedCount: Int
+        get() = seats.count { it.status != SeatStatus.EMPTY && it.userId > 0L }
+
+    val canDealNextHand: Boolean
+        get() = handId == 0L &&
+            seatedCount >= 2 &&
+            street == Street.WAITING &&
+            !isPaused &&
+            !isTerminating &&
+            !tableTerminated
+
+    val isShowdownWithAwards: Boolean
+        get() = street == Street.SHOWDOWN && lastAwards.isNotEmpty()
+
+    val winningCardsBoardA: Set<Int>
+        get() = if (!isShowdownWithAwards) emptySet()
+        else lastAwards.filter { it.boardIndex == 0 }.flatMap { it.winningCards }.map { it.raw }.toSet()
+
+    val winningCardsBoardB: Set<Int>
+        get() = if (!isShowdownWithAwards) emptySet()
+        else lastAwards.filter { it.boardIndex == 1 }.flatMap { it.winningCards }.map { it.raw }.toSet()
+
+    val winningCardsAll: Set<Int>
+        get() = winningCardsBoardA + winningCardsBoardB
+
+    val winningSeatIndices: Set<Int>
+        get() = if (!isShowdownWithAwards) emptySet()
+        else lastAwards.flatMap { it.winnerSeats }.toSet()
+
+    val winningHandSummary: String?
+        get() {
+            if (!isShowdownWithAwards) return null
+            val descA = lastAwards.firstOrNull { it.boardIndex == 0 && it.handDescription.isNotBlank() }?.handDescription
+            val descB = lastAwards.firstOrNull { it.boardIndex == 1 && it.handDescription.isNotBlank() }?.handDescription
+            return when {
+                descA != null && descB != null -> "R1: $descA • R2: $descB"
+                descA != null -> descA
+                descB != null -> descB
+                else -> null
+            }
+        }
+
+    val signalQuality: SignalQuality
+        get() = when {
+            connectionState != WsConnectionState.CONNECTED -> SignalQuality.POOR
+            rttMs > 300 -> SignalQuality.POOR
+            rttMs >= 120 -> SignalQuality.FAIR
+            else -> SignalQuality.GOOD
+        }
+}
+
+object TableStateReducer {
+    fun reduce(state: TableUiState, env: ServerEnvelope): TableUiState {
+        val nextSeq = maxOf(state.lastServerSeq, env.serverSeq)
+        val payload = env.payload ?: return state.copy(lastServerSeq = nextSeq)
+
+        val reduced = when (payload) {
+            is ServerPayload.Snapshot -> {
+                val s = payload.snapshot
+                val fullSeats = (0 until s.maxSeats.coerceAtLeast(2)).map { idx ->
+                    s.seats.firstOrNull { it.seat == idx } ?: SeatView(seat = idx, status = SeatStatus.EMPTY)
+                }
+                val clearStaleShowdown =
+                    s.handId != state.handId || s.street !in listOf(Street.WAITING, Street.SHOWDOWN)
+                val turnChanged = s.actingSeat != state.actingSeat || s.turnToken != state.turnToken || s.isDisconnectGrace != state.isDisconnectGrace
+                val nextTurnTotal = when {
+                    s.turnRemainingMs <= 0 -> state.turnTotalMs
+                    turnChanged -> s.turnRemainingMs.coerceAtLeast(1_000)
+                    else -> maxOf(state.turnTotalMs, s.turnRemainingMs)
+                }
+                state.copy(
+                    numericTableId = s.tableId.toLongOrNull() ?: state.numericTableId,
+                    tableName = s.tableName.ifBlank { state.tableName },
+                    variant = s.variant,
+                    maxSeats = s.maxSeats.coerceAtLeast(2),
+                    smallBlind = s.smallBlind,
+                    bigBlind = s.bigBlind,
+                    ante = s.ante,
+                    handId = s.handId,
+                    street = s.street,
+                    dealerSeat = s.dealerSeat,
+                    actingSeat = s.actingSeat,
+                    turnToken = s.turnToken,
+                    turnRemainingMs = s.turnRemainingMs,
+                    turnTotalMs = nextTurnTotal,
+                    isDisconnectGrace = s.isDisconnectGrace,
+                    isPaused = s.isPaused,
+                    pauseReason = if (s.isPaused) state.pauseReason else null,
+                    isDoubleBoard = s.isDoubleBoard,
+                    boardA = s.boardA,
+                    boardB = s.boardB,
+                    pots = s.pots,
+                    potTotalOverride = null,
+                    seats = fullSeats,
+                    currentBet = s.currentBet,
+                    minRaiseTo = s.minRaiseTo,
+                    ritOffered = s.ritOffered,
+                    ritRemainingMs = s.ritRemainingMs,
+                    ritEligibleSeats = if (!s.ritOffered) emptyList() else state.ritEligibleSeats,
+                    rabbitHuntAvailable = s.rabbitHuntAvailable,
+                    lastAwards = if (clearStaleShowdown) emptyList() else state.lastAwards,
+                    rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
+                    pendingActionMsgId = null,
+                    lastServerSeq = env.serverSeq,
+                )
+            }
+
+            is ServerPayload.Delta -> {
+                if (env.serverSeq > 0L && env.serverSeq <= state.lastServerSeq) {
+                    return state
+                }
+                reduceDelta(state.copy(lastServerSeq = nextSeq), payload.delta.handId, payload.delta.kind)
+            }
+
+            is ServerPayload.Ack -> {
+                val ack = payload.ack
+                val matchesPending =
+                    state.pendingActionMsgId == null || ack.clientMsgId == state.pendingActionMsgId
+                val nextPending = if (matchesPending) null else state.pendingActionMsgId
+                if (ack.accepted) {
+                    state.copy(pendingActionMsgId = nextPending, lastServerSeq = nextSeq)
+                } else {
+                    state.copy(
+                        pendingActionMsgId = nextPending,
+                        noticeBanner = if (matchesPending) "Action rejected: ${ack.reason.label}" else state.noticeBanner,
+                        lastServerSeq = nextSeq,
+                    )
+                }
+            }
+
+            is ServerPayload.PongPayload -> state.copy(lastServerSeq = nextSeq)
+
+            is ServerPayload.SignalUpdate -> {
+                val sigMap = payload.update.entries.associateBy { it.seat }
+                val updatedSeats = state.seats.map { seat ->
+                    sigMap[seat.seat]?.let { seat.copy(signal = it.quality) } ?: seat
+                }
+                state.copy(seats = updatedSeats, lastServerSeq = nextSeq)
+            }
+
+            is ServerPayload.Notice -> {
+                val n = payload.notice
+                val isTerminatedNotice =
+                    n is SessionNotice.TablePaused && n.reason.contains("terminated", ignoreCase = true)
+                val isClosingNotice =
+                    n is SessionNotice.Moderation && n.message.contains("closing after this hand", ignoreCase = true)
+                val msg = when (n) {
+                    is SessionNotice.LowCredits -> "Low hosting credits: ~${n.remainingMinutes}m remaining"
+                    is SessionNotice.TakenOverByNewDevice -> "Session taken over by another device"
+                    is SessionNotice.NeedsSnapshotResync -> "Resyncing table state..."
+                    is SessionNotice.TablePaused -> if (isTerminatedNotice) n.reason else "Table paused: ${n.reason}"
+                    is SessionNotice.Moderation -> n.message
+                }
+                state.copy(
+                    isPaused = if (n is SessionNotice.TablePaused) true else state.isPaused,
+                    pauseReason = if (n is SessionNotice.TablePaused) n.reason else state.pauseReason,
+                    isTerminating = if (isClosingNotice || isTerminatedNotice) true else state.isTerminating,
+                    tableTerminated = if (isTerminatedNotice) true else state.tableTerminated,
+                    tableLoadError = if (isTerminatedNotice) {
+                        "This table has been closed by the floor. All final stacks have been settled to the table ledger."
+                    } else {
+                        state.tableLoadError
+                    },
+                    lastActionBanner = when {
+                        isTerminatedNotice -> null
+                        isClosingNotice -> "Table closing after this hand"
+                        else -> state.lastActionBanner
+                    },
+                    takenOverByOtherDevice = if (n is SessionNotice.TakenOverByNewDevice) true else state.takenOverByOtherDevice,
+                    noticeBanner = msg,
+                    lastServerSeq = nextSeq,
+                )
+            }
+        }
+        return clearFinishedHandIfPausedOrTerminated(reduced)
+    }
+
+    /**
+     * When a table is paused or terminated and no active hand is in progress (`WAITING` or
+     * `SHOWDOWN`), sweeps the previous hand's cards, board, pots, wagers, and post-hand prompts
+     * off the felt so the paused/terminated table looks clean.
+     */
+    internal fun clearFinishedHandIfPausedOrTerminated(state: TableUiState): TableUiState {
+        val stopped = state.isPaused || state.tableTerminated
+        val handFinished = state.street == Street.WAITING || state.street == Street.SHOWDOWN
+        if (!stopped || !handFinished) return state
+        val cleanedSeats = state.seats.map { seat ->
+            val nextStatus = if (seat.status == SeatStatus.FOLDED || seat.status == SeatStatus.ALL_IN) {
+                SeatStatus.ACTIVE
+            } else {
+                seat.status
+            }
+            seat.copy(
+                status = nextStatus,
+                streetBet = 0L,
+                holeCards = emptyList(),
+                holeCardCount = 0,
+            )
+        }
+        return state.copy(
+            street = Street.WAITING,
+            actingSeat = null,
+            turnRemainingMs = 0,
+            isDisconnectGrace = false,
+            isDoubleBoard = false,
+            boardA = emptyList(),
+            boardB = emptyList(),
+            pots = emptyList(),
+            potTotalOverride = 0L,
+            currentBet = 0L,
+            minRaiseTo = 0L,
+            ritOffered = false,
+            ritRemainingMs = 0,
+            ritEligibleSeats = emptyList(),
+            rabbitHuntAvailable = false,
+            rabbitHuntCards = emptyList(),
+            lastAwards = emptyList(),
+            showdownRevealedSeats = emptySet(),
+            showMuckChoice = null,
+            showMuckDecidedHandId = null,
+            lastActionBanner = null,
+            seatActionBadges = emptyMap(),
+            seatReactions = emptyMap(),
+            seats = cleanedSeats,
+        )
+    }
+
+    private fun reduceDelta(state: TableUiState, handId: Long, kind: TableDeltaKind?): TableUiState {
+        if (kind == null) return state
+        return when (kind) {
+            is TableDeltaKind.Deal -> {
+                val d = kind.event
+                val isNewHand = handId != state.handId || d.street == Street.PREFLOP
+                val updatedSeats = state.seats.map { seat ->
+                    val resetBet = if (isNewHand || d.street != state.street) 0L else seat.streetBet
+                    val cards = if (seat.userId == state.heroUserId && d.viewerHoleCards.isNotEmpty()) {
+                        d.viewerHoleCards
+                    } else if (isNewHand) {
+                        emptyList()
+                    } else {
+                        seat.holeCards
+                    }
+                    val cardCount = if (isNewHand && seat.status != SeatStatus.EMPTY && seat.status != SeatStatus.SITTING_OUT) {
+                        if (state.variant == GameVariant.PLO4) 4 else 2
+                    } else {
+                        seat.holeCardCount
+                    }
+                    val status = if (isNewHand && seat.status == SeatStatus.FOLDED) SeatStatus.ACTIVE else seat.status
+                    seat.copy(
+                        streetBet = resetBet,
+                        holeCards = cards,
+                        holeCardCount = cardCount,
+                        status = status,
+                    )
+                }
+                val newBoardA = if (isNewHand) d.boardACards else (state.boardA + d.boardACards).distinctBy { it.raw }
+                val newBoardB = if (isNewHand) d.boardBCards else (state.boardB + d.boardBCards).distinctBy { it.raw }
+
+                state.copy(
+                    handId = handId,
+                    street = d.street,
+                    dealerSeat = d.dealerSeat,
+                    actingSeat = d.nextActorSeat,
+                    turnToken = if (d.turnToken != 0L) d.turnToken else state.turnToken,
+                    turnRemainingMs = d.turnRemainingMs,
+                    turnTotalMs = if (d.turnRemainingMs > 0) d.turnRemainingMs else state.turnTotalMs,
+                    isDisconnectGrace = false,
+                    isDoubleBoard = d.isDoubleBoard,
+                    boardA = newBoardA,
+                    boardB = newBoardB,
+                    potTotalOverride = d.potTotal,
+                    currentBet = if (d.street == Street.PREFLOP) state.bigBlind else 0L,
+                    minRaiseTo = if (d.street == Street.PREFLOP) state.bigBlind * 2 else state.bigBlind,
+                    seats = updatedSeats,
+                    seatActionBadges = if (isNewHand || d.street != state.street) emptyMap() else state.seatActionBadges,
+                    lastAwards = if (isNewHand) emptyList() else state.lastAwards,
+                    showdownRevealedSeats = if (isNewHand) emptySet() else state.showdownRevealedSeats,
+                    rabbitHuntCards = if (isNewHand) emptyList() else state.rabbitHuntCards,
+                    rabbitHuntAvailable = if (isNewHand) false else state.rabbitHuntAvailable,
+                    showMuckChoice = if (isNewHand) null else state.showMuckChoice,
+                    showMuckDecidedHandId = if (isNewHand) null else state.showMuckDecidedHandId,
+                    ritOffered = false,
+                    ritEligibleSeats = emptyList(),
+                    lastActionBanner = if (d.isBombPot) "Bomb Pot!" else "${d.street.label} dealt",
+                )
+            }
+
+            is TableDeltaKind.Action -> {
+                val a = kind.event
+                val updatedSeats = state.seats.map { seat ->
+                    if (seat.seat == a.seat) {
+                        val nextStatus = when (a.actionKind) {
+                            ActionKind.FOLD -> SeatStatus.FOLDED
+                            ActionKind.ALL_IN -> SeatStatus.ALL_IN
+                            else -> seat.status
+                        }
+                        val nextBet = when (a.actionKind) {
+                            ActionKind.FOLD, ActionKind.CHECK -> seat.streetBet
+                            ActionKind.RAISE_TO, ActionKind.BET -> a.amount
+                            ActionKind.CALL, ActionKind.ALL_IN, ActionKind.POST_STRADDLE -> seat.streetBet + a.amount
+                        }
+                        seat.copy(stack = a.newStack, streetBet = nextBet, status = nextStatus)
+                    } else {
+                        seat
+                    }
+                }
+                val newCurrentBet = maxOf(state.currentBet, updatedSeats.firstOrNull { it.seat == a.seat }?.streetBet ?: 0L)
+                val actorName = state.seats.firstOrNull { it.seat == a.seat }?.displayName?.ifBlank { "Seat ${a.seat + 1}" } ?: "Seat ${a.seat + 1}"
+                val verb = when (a.actionKind) {
+                    ActionKind.FOLD -> "folded"
+                    ActionKind.CHECK -> "checked"
+                    ActionKind.CALL -> "called ${a.amount}"
+                    ActionKind.BET -> "bet ${a.amount}"
+                    ActionKind.RAISE_TO -> "raised to ${a.amount}"
+                    ActionKind.ALL_IN -> "went ALL-IN (${a.amount})"
+                    ActionKind.POST_STRADDLE -> "straddled ${a.amount}"
+                }
+                val badgeLabel = when (a.actionKind) {
+                    ActionKind.FOLD -> if (a.isAutoAction) "AUTO FOLD" else "FOLD"
+                    ActionKind.CHECK -> if (a.isAutoAction) "AUTO CHECK" else "CHECK"
+                    ActionKind.CALL -> "CALL ${a.amount}"
+                    ActionKind.BET -> "BET ${a.amount}"
+                    ActionKind.RAISE_TO -> "RAISE ${a.amount}"
+                    ActionKind.ALL_IN -> "ALL-IN"
+                    ActionKind.POST_STRADDLE -> "STRADDLE"
+                }
+                val badge = SeatActionBadge(label = badgeLabel, kind = a.actionKind, seq = state.lastServerSeq)
+                val nextMinRaiseTo = if (newCurrentBet > state.currentBet) {
+                    val raiseIncrement = (newCurrentBet - state.currentBet).coerceAtLeast(state.bigBlind)
+                    maxOf(newCurrentBet + raiseIncrement, state.minRaiseTo)
+                } else {
+                    state.minRaiseTo.coerceAtLeast(newCurrentBet + state.bigBlind)
+                }
+                state.copy(
+                    seats = updatedSeats,
+                    potTotalOverride = a.potTotal,
+                    currentBet = newCurrentBet,
+                    minRaiseTo = nextMinRaiseTo,
+                    actingSeat = a.nextActorSeat,
+                    turnToken = state.turnToken + 1,
+                    turnRemainingMs = a.turnRemainingMs,
+                    turnTotalMs = if (a.turnRemainingMs > 0) a.turnRemainingMs else state.turnTotalMs,
+                    isDisconnectGrace = false,
+                    pendingActionMsgId = null,
+                    lastActionBanner = "$actorName $verb",
+                    seatActionBadges = state.seatActionBadges + (a.seat to badge),
+                )
+            }
+
+            is TableDeltaKind.RitOffer -> {
+                val r = kind.event
+                state.copy(
+                    ritOffered = !r.isResolved,
+                    ritRemainingMs = r.timeoutMs,
+                    ritEligibleSeats = r.eligibleSeats,
+                    lastActionBanner = if (r.isResolved) {
+                        if (r.accepted) "Run It Twice accepted!" else "Running it once"
+                    } else {
+                        "Run It Twice offered"
+                    },
+                )
+            }
+
+            is TableDeltaKind.Award -> {
+                val ev = kind.event
+                val revealedMap = ev.revealedHands.associate { it.seat to it.cards }
+                val updatedSeats = state.seats.map { seat ->
+                    revealedMap[seat.seat]?.let { seat.copy(holeCards = it) } ?: seat
+                }
+                val topAward = ev.awards.firstOrNull()
+                val boardBAward = ev.awards.firstOrNull { it.boardIndex == 1 }
+                val winnerText = if (topAward != null && boardBAward != null) {
+                    fun seatNames(seats: List<Int>): String = seats.joinToString(", ") { idx ->
+                        state.seats.firstOrNull { it.seat == idx }?.displayName?.ifBlank { "Seat ${idx + 1}" } ?: "Seat ${idx + 1}"
+                    }
+                    "R1: ${seatNames(topAward.winnerSeats)} won ${topAward.amountEach} • R2: ${seatNames(boardBAward.winnerSeats)} won ${boardBAward.amountEach}"
+                } else {
+                    topAward?.let { a ->
+                        val names = a.winnerSeats.joinToString(", ") { idx ->
+                            state.seats.firstOrNull { it.seat == idx }?.displayName?.ifBlank { "Seat ${idx + 1}" } ?: "Seat ${idx + 1}"
+                        }
+                        "$names won ${a.amountEach}"
+                    }
+                }
+                state.copy(
+                    street = Street.SHOWDOWN,
+                    actingSeat = null,
+                    seats = updatedSeats,
+                    lastAwards = ev.awards,
+                    showdownRevealedSeats = state.showdownRevealedSeats + ev.revealedHands.map { it.seat },
+                    lastActionBanner = winnerText ?: "Hand complete",
+                )
+            }
+
+            is TableDeltaKind.RabbitHunt -> {
+                state.copy(
+                    rabbitHuntCards = kind.event.cards,
+                    rabbitHuntAvailable = false,
+                    lastActionBanner = "Rabbit Hunt revealed",
+                )
+            }
+
+            is TableDeltaKind.Chat -> {
+                val c = kind.event
+                val (text, isReaction) = when (val content = c.content) {
+                    is ChatContent.Text -> content.text to false
+                    is ChatContent.PresetReaction -> PresetReaction.labelFor(content.reactionId) to true
+                    null -> return state
+                }
+                val item = ChatFeedItem(
+                    id = System.nanoTime(),
+                    senderSeat = c.senderSeat,
+                    senderName = c.senderName.ifBlank { "Seat ${c.senderSeat + 1}" },
+                    text = text,
+                    isReaction = isReaction,
+                )
+                val updatedFeed = (state.chatMessages + item).takeLast(50)
+                val updatedReactions = if (isReaction) {
+                    state.seatReactions + (c.senderSeat to text)
+                } else {
+                    state.seatReactions
+                }
+                state.copy(chatMessages = updatedFeed, seatReactions = updatedReactions)
+            }
+        }
+    }
+}

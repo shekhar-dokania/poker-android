@@ -1,0 +1,266 @@
+package com.example.clubpoker
+
+import com.example.clubpoker.data.AuthResponse
+import com.example.clubpoker.data.ServerEnvironment
+import com.example.clubpoker.data.ServerPreset
+import com.example.clubpoker.proto.ServerEnvelope
+import com.example.clubpoker.proto.ServerPayload
+import com.example.clubpoker.proto.TableSnapshot
+import com.example.clubpoker.ui.auth.AuthFlowReducer
+import com.example.clubpoker.ui.auth.AuthOutcome
+import com.example.clubpoker.ui.history.HAND_HISTORY_PAGE_SIZE
+import com.example.clubpoker.ui.history.hasMoreHandHistoryPages
+import com.example.clubpoker.ui.lobby.LobbyInputValidator
+import com.example.clubpoker.ui.table.TableStateReducer
+import com.example.clubpoker.ui.table.TableUiState
+import com.example.clubpoker.ui.table.TableViewModel
+import com.example.clubpoker.ui.table.computeBetChipCenter
+import com.example.clubpoker.ui.table.computeSeatRingGeometry
+import com.example.clubpoker.ui.table.formatCompactTableCode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UiLogicAndValidationTest {
+
+    @Test
+    fun formatFriendlyErrorMapsBackendEngineVariants() {
+        assertEquals(
+            "Need at least 2 players to deal.",
+            TableViewModel.formatFriendlyError("HTTP 400 (NotEnoughPlayers): NotEnoughPlayers"),
+        )
+        assertEquals(
+            "Need at least 2 players to deal.",
+            TableViewModel.formatFriendlyError("InsufficientPlayers"),
+        )
+        assertEquals(
+            "Buy-in is outside the table limits.",
+            TableViewModel.formatFriendlyError("HTTP 400 (InvalidBuyin): InvalidBuyin"),
+        )
+        assertEquals(
+            "Buy-in is outside the table limits.",
+            TableViewModel.formatFriendlyError("InvalidBuyIn"),
+        )
+        assertEquals(
+            "You are already seated at this table.",
+            TableViewModel.formatFriendlyError("HTTP 409 (PlayerAlreadySeated): PlayerAlreadySeated"),
+        )
+        assertEquals(
+            "You are already seated at this table.",
+            TableViewModel.formatFriendlyError("AlreadySeated"),
+        )
+        assertEquals(
+            "That seat is already taken.",
+            TableViewModel.formatFriendlyError("SeatOccupied"),
+        )
+        assertEquals(
+            "A hand is already in progress.",
+            TableViewModel.formatFriendlyError("HandInProgress"),
+        )
+        assertEquals(
+            "Unexpected server error",
+            TableViewModel.formatFriendlyError("Unexpected server error"),
+        )
+    }
+
+    @Test
+    fun lobbyValidatorAcceptsRoomCodesAnd13PlusDigitTableIdsUpTo20Chars() {
+        assertEquals("DZ5VHJ", LobbyInputValidator.validateRoomOrTableId("dz5vhj").getOrThrow())
+        assertEquals(
+            "1796931133615",
+            LobbyInputValidator.validateRoomOrTableId("1796931133615").getOrThrow(),
+        )
+        assertEquals(
+            "12345678901234567890",
+            LobbyInputValidator.validateRoomOrTableId("12345678901234567890").getOrThrow(),
+        )
+
+        assertTrue(LobbyInputValidator.validateRoomOrTableId("").isFailure)
+        assertTrue(LobbyInputValidator.validateRoomOrTableId("   ").isFailure)
+        assertTrue(LobbyInputValidator.validateRoomOrTableId("ABC-123").isFailure)
+        assertTrue(LobbyInputValidator.validateRoomOrTableId("123456789012345678901").isFailure)
+
+        assertEquals(
+            "1796931133615",
+            LobbyInputValidator.sanitizeRoomOrTableId(" 179693-1133615 "),
+        )
+        assertEquals(20, LobbyInputValidator.sanitizeRoomOrTableId("a".repeat(30)).length)
+    }
+
+    @Test
+    fun authFlowReducerHandles18PlusAgeGateAndCancelTransitions() {
+        val unverifiedAuth = AuthResponse(
+            accessToken = "jwt-age",
+            userId = 99L,
+            displayName = "Alex",
+            ageVerified = false,
+            isNewUser = true,
+        )
+        val outcome = AuthFlowReducer.handleAuthResponse(ServerEnvironment.LOCAL_URL, unverifiedAuth)
+        assertTrue(outcome is AuthOutcome.RequireAgeGate)
+        val gateState = (outcome as AuthOutcome.RequireAgeGate).state
+        assertNotNull(gateState.pendingAgeSession)
+        assertFalse(gateState.pendingAgeSession!!.ageVerified)
+        assertNull(gateState.ageDialogError)
+
+        val confirming = AuthFlowReducer.startAgeConfirm(gateState)
+        assertTrue(confirming.loading)
+
+        val failed = AuthFlowReducer.failAgeConfirm(confirming, "HTTP 500: temporary failure")
+        assertFalse(failed.loading)
+        assertEquals("HTTP 500: temporary failure", failed.ageDialogError)
+        assertNotNull(failed.pendingAgeSession)
+
+        val (completedState, verifiedSession) = AuthFlowReducer.completeAgeConfirm(failed)
+        assertFalse(completedState.loading)
+        assertNull(completedState.pendingAgeSession)
+        assertNull(completedState.ageDialogError)
+        assertNotNull(verifiedSession)
+        assertTrue(verifiedSession!!.ageVerified)
+        assertEquals(99L, verifiedSession.userId)
+
+        val cancelled = AuthFlowReducer.cancelAgeGate(failed)
+        assertFalse(cancelled.loading)
+        assertNull(cancelled.pendingAgeSession)
+        assertNull(cancelled.ageDialogError)
+
+        val verifiedAuth = unverifiedAuth.copy(ageVerified = true)
+        val directOutcome = AuthFlowReducer.handleAuthResponse(ServerEnvironment.FLY_URL, verifiedAuth)
+        assertTrue(directOutcome is AuthOutcome.Authenticated)
+        assertEquals(ServerEnvironment.FLY_URL, (directOutcome as AuthOutcome.Authenticated).session.serverUrl)
+    }
+
+    @Test
+    fun serverEnvironmentMatchesPresetsAndFormatsShortLabels() {
+        assertEquals(ServerPreset.LOCAL, ServerEnvironment.presetFor("http://127.0.0.1:8443/"))
+        assertEquals(ServerPreset.LOCAL, ServerEnvironment.presetFor("http://localhost:8443"))
+        assertEquals(ServerPreset.FLY, ServerEnvironment.presetFor("https://club-poker-backend.fly.dev/"))
+        assertEquals(ServerPreset.CUSTOM, ServerEnvironment.presetFor("https://poker.example.com:9443"))
+
+        assertEquals("Local :8443", ServerEnvironment.shortLabel("http://127.0.0.1:8443"))
+        assertEquals("Fly.io", ServerEnvironment.shortLabel("https://club-poker-backend.fly.dev"))
+        assertEquals("poker.example.com:9443", ServerEnvironment.shortLabel("https://poker.example.com:9443"))
+    }
+
+    @Test
+    fun tableStateReducerPopulatesNumericTableIdAndCompactTopBarCodeFormatsLongIds() {
+        val initial = TableUiState(tableIdOrCode = "UCTWSR", heroUserId = 1L)
+        assertNull(initial.numericTableId)
+
+        val afterSnap = TableStateReducer.reduce(
+            initial,
+            ServerEnvelope(
+                serverSeq = 1L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(tableId = "1796931133605", tableName = "Audit Table"),
+                ),
+            ),
+        )
+        assertEquals(1796931133605L, afterSnap.numericTableId)
+
+        assertEquals("UCTWSR", formatCompactTableCode("UCTWSR", "1796931133605"))
+        assertEquals("ID …3615", formatCompactTableCode(null, "1796931133615"))
+        assertEquals("42", formatCompactTableCode(null, "42"))
+    }
+
+    @Test
+    fun handHistoryPaginationOnlyShowsLoadMoreOnFullPages() {
+        assertFalse(hasMoreHandHistoryPages(0))
+        assertFalse(hasMoreHandHistoryPages(3))
+        assertFalse(hasMoreHandHistoryPages(HAND_HISTORY_PAGE_SIZE - 1))
+        assertTrue(hasMoreHandHistoryPages(HAND_HISTORY_PAGE_SIZE))
+        assertTrue(hasMoreHandHistoryPages(HAND_HISTORY_PAGE_SIZE + 5))
+    }
+
+    @Test
+    fun nineMaxSeatRingGeometryFitsInsideViewportWithoutHorizontalOrVerticalOverlap() {
+        val viewports = listOf(
+            411f to 340f, // OneHandedActionBar open
+            411f to 560f, // Action bar closed
+        )
+        for ((w, h) in viewports) {
+            val geom = computeSeatRingGeometry(widthDp = w, heightDp = h, totalSeats = 9)
+            assertTrue(geom.compact)
+            assertEquals(9, geom.seats.size)
+
+            // Every seat badge must lie completely inside [0, w] x [0, h]
+            for (seat in geom.seats) {
+                assertTrue("Seat ${seat.visualSlot} left ${seat.left} < 0 on ${w}x$h", seat.left >= 0f)
+                assertTrue("Seat ${seat.visualSlot} right ${seat.right} > $w on ${w}x$h", seat.right <= w)
+                assertTrue("Seat ${seat.visualSlot} top ${seat.top} < 0 on ${w}x$h", seat.top >= 0f)
+                assertTrue("Seat ${seat.visualSlot} bottom ${seat.bottom} > $h on ${w}x$h", seat.bottom <= h)
+            }
+
+            // No two seat bounding boxes may overlap
+            for (i in geom.seats.indices) {
+                for (j in i + 1 until geom.seats.size) {
+                    val a = geom.seats[i]
+                    val b = geom.seats[j]
+                    val xOverlap = a.left < b.right && a.right > b.left
+                    val yOverlap = a.top < b.bottom && a.bottom > b.top
+                    assertFalse(
+                        "Seats $i and $j overlap on ${w}x$h: $a vs $b",
+                        xOverlap && yOverlap,
+                    )
+                }
+            }
+        }
+
+        // Also check 6-max & 2-max stay inside tight viewport bounds with zero overlap
+        for ((w, h) in listOf(380f to 500f, 411f to 340f, 426f to 580f)) {
+            for (seatCount in listOf(2, 6)) {
+                val geom = computeSeatRingGeometry(widthDp = w, heightDp = h, totalSeats = seatCount)
+                assertFalse(geom.compact)
+                for (seat in geom.seats) {
+                    assertTrue(seat.left >= 0f && seat.right <= w)
+                    assertTrue(seat.top >= 0f && seat.bottom <= h)
+                }
+                for (i in geom.seats.indices) {
+                    for (j in i + 1 until geom.seats.size) {
+                        val a = geom.seats[i]
+                        val b = geom.seats[j]
+                        val xOverlap = a.left < b.right && a.right > b.left
+                        val yOverlap = a.top < b.bottom && a.bottom > b.top
+                        assertFalse(
+                            "${seatCount}-max seats $i and $j overlap on ${w}x$h",
+                            xOverlap && yOverlap,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Verify 6-max side seats keep the center board corridor (44%..56% height) completely unobstructed
+        val sixMax = computeSeatRingGeometry(widthDp = 380f, heightDp = 500f, totalSeats = 6)
+        val boardTop = 500f * 0.43f
+        val boardBottom = 500f * 0.57f
+        for (seat in sixMax.seats) {
+            val hitsBoardBand = seat.bottom > boardTop && seat.top < boardBottom
+            assertFalse(
+                "Seat ${seat.visualSlot} intrudes into center community board band ($boardTop..$boardBottom): $seat",
+                hitsBoardBand,
+            )
+        }
+
+        // Verify dynamic wager chip placement NEVER overlaps the center community card keep-out zone
+        for (seatCount in listOf(2, 6, 9)) {
+            val geom = computeSeatRingGeometry(widthDp = 384f, heightDp = 490f, totalSeats = seatCount)
+            val keepOutTop = geom.cy - 70f
+            val keepOutBottom = geom.cy + 56f
+            val keepOutLeft = geom.cx - 122f
+            val keepOutRight = geom.cx + 122f
+            for (seat in geom.seats) {
+                val (bx, by) = computeBetChipCenter(seat, geom)
+                val hitsX = (bx + 39f) > keepOutLeft && (bx - 39f) < keepOutRight
+                val hitsY = (by + 13f) > keepOutTop && (by - 13f) < keepOutBottom
+                assertFalse(
+                    "${seatCount}-max seat ${seat.visualSlot} wager ($bx,$by) overlaps board keep-out zone",
+                    hitsX && hitsY,
+                )
+            }
+        }
+    }
+}

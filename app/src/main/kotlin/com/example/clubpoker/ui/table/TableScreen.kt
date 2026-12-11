@@ -1,0 +1,2956 @@
+package com.example.clubpoker.ui.table
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.BuyInPreference
+import com.example.clubpoker.data.GameplayDisplayPrefs
+import com.example.clubpoker.data.ServerEnvironment
+import com.example.clubpoker.data.TableControlMode
+import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.WsConnectionState
+import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.SeatStatus
+import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.ShowMask
+import com.example.clubpoker.proto.SignalQuality
+import com.example.clubpoker.proto.Street
+import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
+import com.example.clubpoker.ui.common.PokerAvatarBadge
+import com.example.clubpoker.ui.common.PokerAvatarCatalog
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TableScreen(
+    viewModel: TableViewModel,
+    userPrefs: UserPreferencesStore? = null,
+    heroDisplayName: String = "",
+    currentAvatarId: String? = null,
+    onSaveAvatar: (suspend (String?) -> Result<String?>)? = null,
+    onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onOpenGrievance: () -> Unit = {},
+    onLeaveTable: () -> Unit,
+) {
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val effectivePrefs = remember(userPrefs, context) { userPrefs ?: UserPreferencesStore(context) }
+    val feedback = remember(context) { PokerFeedbackEngine(context) }
+    androidx.compose.runtime.DisposableEffect(feedback) {
+        onDispose { feedback.release() }
+    }
+
+    var displayPrefs by remember { mutableStateOf(effectivePrefs.loadDisplayPrefs()) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var avatarPickerOpen by remember { mutableStateOf(false) }
+    var buyInSeatTarget by remember { mutableStateOf<Int?>(null) }
+    var topUpOpen by remember { mutableStateOf(false) }
+    var chatOpen by remember { mutableStateOf(false) }
+    var showTerminateDialog by remember { mutableStateOf(false) }
+    var feltEffects by remember { mutableStateOf<List<FeltEffect>>(emptyList()) }
+    var nextEffectId by remember { mutableStateOf(1L) }
+
+    fun pushFeltEffect(kind: FeltEffectKind) {
+        val id = nextEffectId++
+        feltEffects = (feltEffects + FeltEffect(id, kind)).takeLast(12)
+    }
+
+    fun playQuickButtonFeedback(kind: ActionKind) {
+        val cue = when (kind) {
+            ActionKind.CHECK -> PokerCue.CHECK_KNOCK
+            ActionKind.CALL -> PokerCue.CHIP_CALL
+            ActionKind.BET, ActionKind.RAISE_TO -> PokerCue.CHIP_BET
+            ActionKind.ALL_IN -> PokerCue.ALL_IN
+            ActionKind.FOLD -> PokerCue.FOLD_MUCK
+            else -> PokerCue.CHIP_CALL
+        }
+        feedback.play(cue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
+    }
+
+    // Soft chime + gentle attention pulse when action arrives on Hero
+    androidx.compose.runtime.LaunchedEffect(state.isHeroTurn, state.turnToken) {
+        if (state.isHeroTurn) {
+            feedback.play(
+                cue = PokerCue.YOUR_TURN,
+                playSound = displayPrefs.soundEffectsEnabled,
+                playHaptic = displayPrefs.hapticsEnabled,
+            )
+        }
+    }
+
+    // Card deal flick sound whenever new community cards hit the felt
+    var lastBoardSize by remember(state.handId) { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(state.handId, state.boardA.size) {
+        if (state.boardA.size > lastBoardSize) {
+            feedback.play(
+                cue = PokerCue.CARD_DEAL,
+                playSound = displayPrefs.soundEffectsEnabled,
+                playHaptic = false,
+            )
+        }
+        lastBoardSize = state.boardA.size
+    }
+
+    // Table-wide on-felt action animations & opponent audio cues
+    val heroSeatIdx = state.heroSeat?.seat
+    var prevBadges by remember(state.handId) { mutableStateOf<Map<Int, SeatActionBadge>>(emptyMap()) }
+    androidx.compose.runtime.LaunchedEffect(state.handId, state.seatActionBadges) {
+        state.seatActionBadges.forEach { (seatIdx, badge) ->
+            if (prevBadges[seatIdx] != badge) {
+                val isOpponent = seatIdx != heroSeatIdx
+                when (badge.kind) {
+                    ActionKind.CHECK -> {
+                        pushFeltEffect(FeltEffectKind.CheckKnock(seatIdx))
+                        if (isOpponent) feedback.play(PokerCue.CHECK_KNOCK, displayPrefs.soundEffectsEnabled, false)
+                    }
+                    ActionKind.FOLD -> {
+                        pushFeltEffect(FeltEffectKind.CardMuck(seatIdx))
+                        if (isOpponent) feedback.play(PokerCue.FOLD_MUCK, displayPrefs.soundEffectsEnabled, false)
+                    }
+                    ActionKind.ALL_IN -> {
+                        pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = true))
+                        if (isOpponent) feedback.play(PokerCue.ALL_IN, displayPrefs.soundEffectsEnabled, false)
+                    }
+                    ActionKind.CALL -> {
+                        pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = false))
+                        if (isOpponent) feedback.play(PokerCue.CHIP_CALL, displayPrefs.soundEffectsEnabled, false)
+                    }
+                    ActionKind.BET, ActionKind.RAISE_TO -> {
+                        pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = false))
+                        if (isOpponent) feedback.play(PokerCue.CHIP_BET, displayPrefs.soundEffectsEnabled, false)
+                    }
+                    else -> {}
+                }
+            }
+        }
+        prevBadges = state.seatActionBadges
+    }
+
+    // Pot sweep animation + chip rake celebration when a hand awards chips
+    val heroWonThisHand = remember(state.lastAwards, heroSeatIdx) {
+        heroSeatIdx != null && state.lastAwards.any { heroSeatIdx in it.winnerSeats && it.amountEach > 0L }
+    }
+    var lastAwardedHandId by remember { mutableStateOf(-1L) }
+    androidx.compose.runtime.LaunchedEffect(state.handId, state.lastAwards) {
+        if (state.lastAwards.isNotEmpty() && state.handId != lastAwardedHandId) {
+            lastAwardedHandId = state.handId
+            state.lastAwards.flatMap { it.winnerSeats }.distinct().forEach { wSeat ->
+                pushFeltEffect(FeltEffectKind.PotSweep(wSeat))
+            }
+            feedback.play(
+                cue = PokerCue.POT_WIN,
+                playSound = displayPrefs.soundEffectsEnabled,
+                playHaptic = heroWonThisHand && displayPrefs.hapticsEnabled,
+            )
+        }
+    }
+
+    Scaffold(
+        containerColor = PokerColors.DeepBg,
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 1. Compact Top Bar
+                TableTopBar(
+                    state = state,
+                    menuOpen = menuOpen,
+                    onMenuToggle = { menuOpen = it },
+                    onBack = onLeaveTable,
+                    onOpenChat = { chatOpen = true },
+                    onOpenHandHistory = {
+                        val historyTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
+                        onOpenHandHistory(historyTarget, state.tableName)
+                    },
+                    onOpenTableLedger = {
+                        val ledgerTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
+                        onOpenTableLedger(ledgerTarget, state.tableName)
+                    },
+                    onOpenSettings = { settingsOpen = true },
+                    onOpenGrievance = onOpenGrievance,
+                    onShareCode = {
+                        val code = state.roomCode ?: state.tableIdOrCode
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            putExtra(Intent.EXTRA_TEXT, "Join my Club Poker table! Room code: $code")
+                            type = "text/plain"
+                        }
+                        try {
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Room Code"))
+                        } catch (_: ActivityNotFoundException) {
+                            viewModel.showNotice("No app available to share room code.")
+                        }
+                    },
+                    onStandUp = { viewModel.standUp() },
+                    onOpenTopUp = { topUpOpen = true },
+                    onToggleSitOut = {
+                        val sitting = state.heroSeat?.status == SeatStatus.SITTING_OUT
+                        viewModel.toggleSitOut(!sitting)
+                    },
+                    onTogglePause = { viewModel.togglePause() },
+                    onBombPot = { viewModel.queueBombPot() },
+                    onRequestTerminate = { showTerminateDialog = true },
+                )
+
+                // Reusable Poker Felt Arena + Floating Notice Overlay
+                val tableArenaContent: @Composable () -> Unit = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                    ) {
+                        PortraitPokerFelt(
+                            state = state,
+                            displayPrefs = displayPrefs,
+                            feltEffects = feltEffects,
+                            onEffectFinished = { id -> feltEffects = feltEffects.filterNot { it.id == id } },
+                            onToggleBigBlinds = {
+                                val next = !displayPrefs.displayInBigBlinds
+                                effectivePrefs.setDisplayInBigBlinds(next)
+                                displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
+                            },
+                            onTapEmptySeat = { seatIdx -> buyInSeatTarget = seatIdx },
+                            onTapHeroSeat = { topUpOpen = true },
+                            onDealNextHand = { viewModel.startHand() },
+                            onResumeTable = { viewModel.pauseTable(false) },
+                        )
+
+                        // Floating Notice / Error overlay pill so it never shifts the table down
+                        val notice = state.noticeBanner
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = notice != null,
+                            enter = fadeIn(tween(120)),
+                            exit = fadeOut(tween(120)),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 4.dp, start = 8.dp, end = 8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xEE182620))
+                                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = notice.orEmpty(),
+                                    color = PokerColors.Gold,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(
+                                    onClick = { viewModel.dismissNotice() },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                ) {
+                                    Text("OK", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2, 3 & 4. Table Arena + Controls
+                if (displayPrefs.controlMode == TableControlMode.REAL_WORLD) {
+                    // Pokerrrr-style Split-Screen: Top Table Arena + Gold Rail + Bottom Personal Felt Mat + Radial Betting Wheel
+                    RealWorldSplitTableLayout(
+                        state = state,
+                        displayPrefs = displayPrefs,
+                        feedback = feedback,
+                        onAction = { kind, amt -> viewModel.sendAction(kind, amt) },
+                        onRit = { accept -> viewModel.respondRit(accept) },
+                        onShowCards = { mask -> viewModel.showCards(mask) },
+                        onRabbitHunt = { viewModel.requestRabbitHunt() },
+                        onOpenTopUp = { topUpOpen = true },
+                        onSaveWheelPosition = { nx, ny ->
+                            effectivePrefs.setRadialWheelPosition(nx, ny)
+                            displayPrefs = displayPrefs.copy(radialWheelPosX = nx, radialWheelPosY = ny)
+                        },
+                        tableContent = tableArenaContent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
+                } else {
+                    // Quick Buttons mode: Full Oval Felt + Hero Hole Cards + Fixed-Height One-Handed Action Dock
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        tableArenaContent()
+                    }
+
+                    HeroZone(
+                        state = state,
+                        displayPrefs = displayPrefs,
+                        feedback = feedback,
+                        onRit = { accept -> viewModel.respondRit(accept) },
+                        onShowCards = { mask -> viewModel.showCards(mask) },
+                        onRabbitHunt = { viewModel.requestRabbitHunt() },
+                        onFoldByMuck = { viewModel.sendAction(ActionKind.FOLD, 0L) },
+                        onOpenTopUp = { topUpOpen = true },
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(156.dp),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = state.isHeroTurn,
+                            enter = fadeIn(tween(140)),
+                            exit = fadeOut(tween(110)),
+                        ) {
+                            OneHandedActionBar(
+                                state = state,
+                                displayPrefs = displayPrefs,
+                                onAction = { kind, amt ->
+                                    playQuickButtonFeedback(kind)
+                                    viewModel.sendAction(kind, amt)
+                                },
+                            )
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !state.isHeroTurn,
+                            enter = fadeIn(tween(140)),
+                            exit = fadeOut(tween(100)),
+                        ) {
+                            IdleActionDockFooter(state = state)
+                        }
+                    }
+                }
+            }
+
+            // Takeover / Load Error Blocking Overlay
+            if (state.takenOverByOtherDevice || state.tableLoadError != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xCC040A08))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(20.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = when {
+                                    state.tableTerminated -> "Table Terminated"
+                                    state.takenOverByOtherDevice -> "Session Taken Over"
+                                    else -> "Unable to Load Table"
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PokerColors.Gold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = if (state.takenOverByOtherDevice) {
+                                    "This seat session was opened on another device. Return to the lobby or reconnect here."
+                                } else {
+                                    state.tableLoadError.orEmpty()
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PokerColors.TextPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (state.tableTerminated) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val ledgerTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
+                                            onOpenTableLedger(ledgerTarget, state.tableName)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Text("View Ledger", color = PokerColors.Gold, maxLines = 1)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { viewModel.retryConnection() },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Text(if (state.takenOverByOtherDevice) "Reconnect" else "Retry")
+                                    }
+                                }
+                                Button(
+                                    onClick = onLeaveTable,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PokerColors.Gold,
+                                        contentColor = Color(0xFF1A1304),
+                                    ),
+                                ) {
+                                    Text("Return to Lobby", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Buy-In Modal Sheet
+    val targetSeat = buyInSeatTarget
+    if (targetSeat != null) {
+        val safeMin = state.minBuyin.coerceAtLeast(1L)
+        val safeMax = state.maxBuyin.coerceAtLeast(safeMin)
+        BuyInBottomSheet(
+            seatIndex = targetSeat,
+            minBuyin = safeMin,
+            maxBuyin = safeMax,
+            bigBlind = state.bigBlind.coerceAtLeast(1L),
+            initialBuyIn = effectivePrefs.computeDefaultBuyIn(safeMin, safeMax),
+            initialPref = effectivePrefs.loadBuyInPreference(),
+            onDismiss = { buyInSeatTarget = null },
+            onConfirm = { amount, chosenPref ->
+                chosenPref?.let { effectivePrefs.saveBuyInPreference(it) }
+                buyInSeatTarget = null
+                viewModel.seatAt(targetSeat, amount)
+            },
+        )
+    }
+
+    // Top-Up / Rebuy Modal Sheet
+    val heroForTopUp = state.heroSeat
+    if (topUpOpen && heroForTopUp != null) {
+        val safeMax = state.maxBuyin.coerceAtLeast(state.minBuyin.coerceAtLeast(1L))
+        val isMidHand = state.street !in listOf(Street.WAITING, Street.SHOWDOWN) &&
+            heroForTopUp.status in listOf(SeatStatus.ACTIVE, SeatStatus.ALL_IN, SeatStatus.DISCONNECTED)
+        TopUpBottomSheet(
+            currentStack = heroForTopUp.stack,
+            maxBuyin = safeMax,
+            bigBlind = state.bigBlind.coerceAtLeast(1L),
+            isMidHand = isMidHand,
+            onDismiss = { topUpOpen = false },
+            onConfirm = { addAmount ->
+                topUpOpen = false
+                viewModel.topUp(addAmount)
+            },
+        )
+    }
+
+    // Quick Chat & Preset Reactions Sheet
+    if (chatOpen) {
+        ChatBottomSheet(
+            messages = state.chatMessages,
+            onDismiss = { chatOpen = false },
+            onSendText = { viewModel.sendChatText(it) },
+            onSendReaction = {
+                viewModel.sendChatReaction(it)
+                chatOpen = false
+            },
+        )
+    }
+
+    // Unified Table Settings Sheet
+    if (settingsOpen) {
+        TableSettingsBottomSheet(
+            displayPrefs = displayPrefs,
+            currentAvatarId = currentAvatarId,
+            heroDisplayName = state.heroSeat?.displayName?.ifBlank { heroDisplayName } ?: heroDisplayName,
+            onOpenAvatarPicker = if (onSaveAvatar != null) {
+                {
+                    settingsOpen = false
+                    avatarPickerOpen = true
+                }
+            } else {
+                null
+            },
+            onDismiss = { settingsOpen = false },
+            onSelectControlMode = { mode ->
+                effectivePrefs.setTableControlMode(mode)
+                displayPrefs = displayPrefs.copy(controlMode = mode)
+            },
+            onToggleHideHoleCards = { next ->
+                effectivePrefs.setHideHoleCardsByDefault(next)
+                displayPrefs = displayPrefs.copy(hideHoleCardsByDefault = next)
+            },
+            onToggleFourColor = { next ->
+                effectivePrefs.setFourColorDeck(next)
+                displayPrefs = displayPrefs.copy(fourColorDeck = next)
+            },
+            onToggleBigBlinds = { next ->
+                effectivePrefs.setDisplayInBigBlinds(next)
+                displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
+            },
+            onToggleSound = { next ->
+                effectivePrefs.setSoundEffectsEnabled(next)
+                displayPrefs = displayPrefs.copy(soundEffectsEnabled = next)
+            },
+            onToggleHaptics = { next ->
+                effectivePrefs.setHapticsEnabled(next)
+                displayPrefs = displayPrefs.copy(hapticsEnabled = next)
+            },
+        )
+    }
+
+    if (avatarPickerOpen && onSaveAvatar != null) {
+        AvatarPickerBottomSheet(
+            displayName = state.heroSeat?.displayName?.ifBlank { heroDisplayName } ?: heroDisplayName.ifBlank { "Player" },
+            currentAvatarId = currentAvatarId,
+            onDismiss = { avatarPickerOpen = false },
+            onSaveAvatar = onSaveAvatar,
+        )
+    }
+
+    if (showTerminateDialog) {
+        AlertDialog(
+            onDismissRequest = { showTerminateDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Terminate Table?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "If a hand is currently in progress, \"${state.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately.",
+                    color = PokerColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTerminateDialog = false
+                        viewModel.terminateTable(onTerminated = onLeaveTable)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.CrimsonFold,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("Terminate", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTerminateDialog = false }) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            },
+        )
+    }
+}
+
+internal fun formatCompactTableCode(roomCode: String?, tableIdOrCode: String): String {
+    val raw = roomCode?.takeIf { it.isNotBlank() } ?: tableIdOrCode.trim()
+    return if (roomCode.isNullOrBlank() && raw.length > 8 && raw.all { it.isDigit() }) {
+        "ID …${raw.takeLast(4)}"
+    } else {
+        raw
+    }
+}
+
+@Composable
+private fun TableTopBar(
+    state: TableUiState,
+    menuOpen: Boolean,
+    onMenuToggle: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onOpenChat: () -> Unit,
+    onOpenHandHistory: () -> Unit,
+    onOpenTableLedger: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenGrievance: () -> Unit,
+    onShareCode: () -> Unit,
+    onStandUp: () -> Unit,
+    onOpenTopUp: () -> Unit,
+    onToggleSitOut: () -> Unit,
+    onTogglePause: () -> Unit,
+    onBombPot: () -> Unit,
+    onRequestTerminate: () -> Unit,
+) {
+    val canManage = state.canTerminate || (state.ownerId != null && state.ownerId == state.heroUserId)
+    val displayCode = formatCompactTableCode(state.roomCode, state.tableIdOrCode)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(PokerColors.SurfaceDark)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Leave", tint = PokerColors.TextPrimary)
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = state.tableName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                val sigColor = when {
+                    state.connectionState != WsConnectionState.CONNECTED -> PokerColors.SignalPoor
+                    state.signalQuality == SignalQuality.GOOD -> PokerColors.SignalGood
+                    state.signalQuality == SignalQuality.FAIR -> PokerColors.SignalFair
+                    else -> PokerColors.SignalPoor
+                }
+                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(sigColor))
+                val connSuffix = when (state.connectionState) {
+                    WsConnectionState.CONNECTED -> ""
+                    WsConnectionState.RECONNECTING -> " • Reconnecting..."
+                    else -> " • Offline"
+                }
+                Text(
+                    text = "${state.variant.label} • ${state.smallBlind}/${state.bigBlind}$connSuffix",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.sp,
+                    color = PokerColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        IconButton(onClick = onOpenChat, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
+        }
+
+        IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
+        }
+
+        Box {
+            IconButton(onClick = { onMenuToggle(true) }, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = PokerColors.TextPrimary)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuToggle(false) }) {
+                DropdownMenuItem(
+                    text = { Text("Share Room Code ($displayCode)", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
+                    onClick = { onMenuToggle(false); onShareCode() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Table Settings") },
+                    onClick = { onMenuToggle(false); onOpenSettings() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Table Ledger") },
+                    onClick = { onMenuToggle(false); onOpenTableLedger() },
+                )
+                if (state.heroSeat != null) {
+                    DropdownMenuItem(
+                        text = { Text("Add Chips / Top Up", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
+                        onClick = { onMenuToggle(false); onOpenTopUp() },
+                    )
+                    val isSittingOut = state.heroSeat?.status == SeatStatus.SITTING_OUT
+                    DropdownMenuItem(
+                        text = { Text(if (isSittingOut) "I'm Back" else "Sit Out Next Hand") },
+                        onClick = { onMenuToggle(false); onToggleSitOut() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Stand Up") },
+                        onClick = { onMenuToggle(false); onStandUp() },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Report Issue") },
+                    onClick = { onMenuToggle(false); onOpenGrievance() },
+                )
+                if (canManage) {
+                    HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.2f))
+                    DropdownMenuItem(
+                        text = { Text(if (state.isPaused) "Resume Table (Floor)" else "Pause Table (Floor)") },
+                        onClick = { onMenuToggle(false); onTogglePause() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Queue Bomb Pot (Floor)") },
+                        onClick = { onMenuToggle(false); onBombPot() },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Terminate Table",
+                                color = PokerColors.CrimsonFold,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        onClick = { onMenuToggle(false); onRequestTerminate() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal data class SeatPosition(
+    val visualSlot: Int,
+    val centerX: Float,
+    val centerY: Float,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+internal data class SeatRingGeometry(
+    val cx: Float,
+    val cy: Float,
+    val rx: Float,
+    val ry: Float,
+    val badgeWidth: Float,
+    val badgeHeight: Float,
+    val compact: Boolean,
+    val seats: List<SeatPosition>,
+)
+
+internal fun computeBlindSeats(
+    dealerSeat: Int,
+    activeSeatIndices: List<Int>,
+): Pair<Int?, Int?> {
+    val sorted = activeSeatIndices.distinct().sorted()
+    if (sorted.size < 2) return null to null
+    val dealerIdx = sorted.indexOf(dealerSeat).takeIf { it >= 0 } ?: 0
+    return if (sorted.size == 2) {
+        val sb = sorted[dealerIdx]
+        val bb = sorted[(dealerIdx + 1) % 2]
+        sb to bb
+    } else {
+        val sb = sorted[(dealerIdx + 1) % sorted.size]
+        val bb = sorted[(dealerIdx + 2) % sorted.size]
+        sb to bb
+    }
+}
+
+internal fun computeBetChipCenter(
+    pos: SeatPosition,
+    geom: SeatRingGeometry,
+    heroInDock: Boolean = false,
+    hasDualBoard: Boolean = false,
+): Pair<Float, Float> {
+    val dx = pos.centerX - geom.cx
+    val dy = pos.centerY - geom.cy
+    val pillHalfW = 39f
+    val pillHalfH = 13f
+
+    // Center keep-out zone covering POT pill, 5 community cards (44x62dp), and winner/action banner
+    val keepOutLeft = geom.cx - 122f
+    val keepOutRight = geom.cx + 122f
+    val keepOutTop = geom.cy - 70f
+    val keepOutBottom = geom.cy + if (hasDualBoard) 92f else 56f
+
+    var bx: Float
+    var by: Float
+    when {
+        // Hero bottom seat: place chips cleanly inside the lower felt above Hero's avatar
+        pos.visualSlot == 0 -> {
+            bx = geom.cx
+            by = if (heroInDock) {
+                (pos.centerY - 12f).coerceAtLeast(keepOutBottom + pillHalfH + 6f)
+            } else {
+                (pos.top - pillHalfH - 10f).coerceAtLeast(keepOutBottom + pillHalfH + 4f)
+            }
+        }
+        // Top-center seat: directly beneath the top player's nameplate
+        kotlin.math.abs(dx) < geom.rx * 0.25f && dy < 0f -> {
+            bx = pos.centerX
+            by = (pos.bottom + pillHalfH + 6f).coerceAtMost(keepOutTop - pillHalfH - 4f)
+        }
+        // Upper side seats: inward and slightly below the player
+        dy < 0f -> {
+            bx = geom.cx + dx * 0.56f
+            by = pos.centerY + 30f
+        }
+        // Lower / mid-lower side seats: inward and below the community board
+        else -> {
+            bx = geom.cx + dx * 0.56f
+            by = pos.centerY + 22f
+        }
+    }
+
+    // Dynamic keep-out push: if the wager pill would intersect the POT/board/banner zone,
+    // push it cleanly above (for upper seats) or below (for lower/mid seats) the keep-out band.
+    val hitsX = (bx + pillHalfW) > keepOutLeft && (bx - pillHalfW) < keepOutRight
+    val hitsY = (by + pillHalfH) > keepOutTop && (by - pillHalfH) < keepOutBottom
+    if (hitsX && hitsY) {
+        by = if (pos.centerY < geom.cy) {
+            keepOutTop - pillHalfH - 6f
+        } else {
+            keepOutBottom + pillHalfH + 6f
+        }
+    }
+
+    return bx to by
+}
+
+internal fun computeSeatRingGeometry(
+    widthDp: Float,
+    heightDp: Float,
+    totalSeats: Int,
+    edgeMarginDp: Float = 4f,
+    bottomMarginDp: Float = edgeMarginDp,
+): SeatRingGeometry {
+    val seatCount = totalSeats.coerceAtLeast(2)
+    val compact = seatCount >= 7
+    val badgeW = if (compact) 64f else 84f
+    val badgeH = if (compact) 56f else 78f
+    val halfW = badgeW / 2f
+    val halfH = badgeH / 2f
+
+    val usableHeight = (heightDp - (bottomMarginDp - edgeMarginDp).coerceAtLeast(0f)).coerceAtLeast(badgeH)
+    val cx = widthDp / 2f
+    val cy = usableHeight * 0.50f
+
+    val minX = edgeMarginDp + halfW
+    val maxX = (widthDp - edgeMarginDp - halfW).coerceAtLeast(minX)
+    val minY = edgeMarginDp + halfH
+    val maxY = (heightDp - bottomMarginDp - halfH).coerceAtLeast(minY)
+
+    val rx = ((maxX - minX) / 2f).coerceAtLeast(0f)
+    val ry = ((maxY - minY) / 2f).coerceAtLeast(0f)
+
+    // Hand-tuned normalized portrait anchors that keep the center community-card band (y ≈ 0.40..0.60)
+    // 100% clear of opponent seats on 2-max, 6-max, and 9-max tables.
+    val normalizedAnchors: List<Pair<Float, Float>>? = when (seatCount) {
+        2 -> listOf(
+            0.50f to 0.92f, // Hero (bottom)
+            0.50f to 0.13f, // Opponent (top)
+        )
+        6 -> listOf(
+            0.50f to 0.92f, // Slot 0: Hero (bottom)
+            0.13f to 0.78f, // Slot 1: Lower-Left (below board)
+            0.13f to 0.23f, // Slot 2: Upper-Left (above board)
+            0.50f to 0.10f, // Slot 3: Top-Center
+            0.87f to 0.23f, // Slot 4: Upper-Right (above board)
+            0.87f to 0.78f, // Slot 5: Lower-Right (below board)
+        )
+        9 -> listOf(
+            0.50f to 0.91f, // Slot 0: Hero (bottom)
+            0.11f to 0.78f, // Slot 1: Lower-Left
+            0.10f to 0.56f, // Slot 2: Mid-Left
+            0.11f to 0.34f, // Slot 3: Upper-Left
+            0.32f to 0.12f, // Slot 4: Top-Left
+            0.68f to 0.12f, // Slot 5: Top-Right
+            0.89f to 0.34f, // Slot 6: Upper-Right
+            0.90f to 0.56f, // Slot 7: Mid-Right
+            0.89f to 0.78f, // Slot 8: Lower-Right
+        )
+        else -> null
+    }
+
+    val positions = if (normalizedAnchors != null) {
+        normalizedAnchors.mapIndexed { visualSlot, (nx, ny) ->
+            val x = (widthDp * nx).coerceIn(minX, maxX)
+            val y = (heightDp * ny).coerceIn(minY, maxY)
+            SeatPosition(
+                visualSlot = visualSlot,
+                centerX = x,
+                centerY = y,
+                left = x - halfW,
+                top = y - halfH,
+                right = x + halfW,
+                bottom = y + halfH,
+            )
+        }
+    } else {
+        val ellipseRx = (widthDp * 0.43f).coerceAtMost(rx)
+        val ellipseRy = (usableHeight * 0.40f).coerceAtMost(ry)
+        (0 until seatCount).map { visualSlot ->
+            val angle = (PI / 2.0) + (2.0 * PI * visualSlot / seatCount)
+            val x = (cx + (ellipseRx * cos(angle)).toFloat()).coerceIn(minX, maxX)
+            val y = (cy + (ellipseRy * sin(angle)).toFloat()).coerceIn(minY, maxY)
+            SeatPosition(
+                visualSlot = visualSlot,
+                centerX = x,
+                centerY = y,
+                left = x - halfW,
+                top = y - halfH,
+                right = x + halfW,
+                bottom = y + halfH,
+            )
+        }
+    }
+
+    return SeatRingGeometry(
+        cx = cx,
+        cy = cy,
+        rx = rx,
+        ry = ry,
+        badgeWidth = badgeW,
+        badgeHeight = badgeH,
+        compact = compact,
+        seats = positions,
+    )
+}
+
+@Composable
+private fun PortraitPokerFelt(
+    state: TableUiState,
+    displayPrefs: GameplayDisplayPrefs,
+    feltEffects: List<FeltEffect>,
+    onEffectFinished: (Long) -> Unit,
+    onToggleBigBlinds: () -> Unit,
+    onTapEmptySeat: (Int) -> Unit,
+    onTapHeroSeat: () -> Unit,
+    onDealNextHand: () -> Unit,
+    onResumeTable: () -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wDp = maxWidth.value
+        val hDp = maxHeight.value
+
+        // Draw wider full-bleed portrait stadium oval felt + wood rail
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val padX = size.width * 0.065f
+            val padY = size.height * 0.045f
+            val ovalW = size.width - padX * 2f
+            val ovalH = size.height - padY * 2f
+            val corner = minOf(ovalW, ovalH) * 0.46f
+
+            // Outer rail
+            drawRoundRect(
+                color = PokerColors.RailWood,
+                topLeft = Offset(padX - 14f, padY - 14f),
+                size = Size(ovalW + 28f, ovalH + 28f),
+                cornerRadius = CornerRadius(corner + 14f, corner + 14f),
+            )
+            // Gold trim
+            drawRoundRect(
+                color = PokerColors.GoldSoft,
+                topLeft = Offset(padX - 4f, padY - 4f),
+                size = Size(ovalW + 8f, ovalH + 8f),
+                cornerRadius = CornerRadius(corner + 4f, corner + 4f),
+                style = Stroke(width = 3f),
+            )
+            // Felt radial fill
+            drawRoundRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(PokerColors.FeltCenter, PokerColors.FeltEdge),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = maxOf(ovalW, ovalH) * 0.65f,
+                ),
+                topLeft = Offset(padX, padY),
+                size = Size(ovalW, ovalH),
+                cornerRadius = CornerRadius(corner, corner),
+            )
+            // Subtle inner betting line ring for casino felt depth
+            val inset = 22f
+            if (ovalW > inset * 3f && ovalH > inset * 3f) {
+                drawRoundRect(
+                    color = Color(0x1AD9B25F),
+                    topLeft = Offset(padX + inset, padY + inset),
+                    size = Size(ovalW - inset * 2f, ovalH - inset * 2f),
+                    cornerRadius = CornerRadius((corner - inset).coerceAtLeast(12f), (corner - inset).coerceAtLeast(12f)),
+                    style = Stroke(width = 1.5f),
+                )
+            }
+        }
+
+        // Center Pot + Community Board + Action/Deal Banner
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Pot Pill with spring pulse on pot increase
+            var potPulseTrigger by remember { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(state.potTotal) {
+                if (state.potTotal > 0L) {
+                    potPulseTrigger = true
+                    kotlinx.coroutines.delay(180L)
+                    potPulseTrigger = false
+                }
+            }
+            val potScale by animateFloatAsState(
+                targetValue = if (potPulseTrigger) 1.14f else 1f,
+                animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+                label = "potPulse",
+            )
+            Box(
+                modifier = Modifier
+                    .scale(potScale)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0x99000000))
+                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                    .clickable { onToggleBigBlinds() }
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "POT ${formatChipAmount(state.potTotal, state.bigBlind, displayPrefs.displayInBigBlinds)}",
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
+                )
+            }
+
+            // Board A (up to 5 large casino-legible cards with staggered spring deal-in + showdown combo highlight)
+            val hasDualBoard = state.boardB.isNotEmpty()
+            val boardCardW = if (hasDualBoard) 40.dp else 44.dp
+            val boardCardH = if (hasDualBoard) 56.dp else 62.dp
+            val winCardsA = state.winningCardsBoardA
+            val hasWinComboA = winCardsA.isNotEmpty()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasDualBoard) {
+                    Text(
+                        text = "R1",
+                        color = PokerColors.Gold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.width(15.dp),
+                    )
+                }
+                for (i in 0 until 5) {
+                    val card = state.boardA.getOrNull(i)
+                    val rabbitCard = if (card == null) {
+                        state.rabbitHuntCards.getOrNull(i - state.boardA.size)
+                    } else {
+                        null
+                    }
+                    if (card != null) {
+                        val stagger = if (i < 3) i * 60L else 0L
+                        val inCombo = hasWinComboA && card.raw in winCardsA
+                        val comboDimmed = hasWinComboA && !inCombo
+                        Box(
+                            modifier = Modifier
+                                .offset(y = if (inCombo) (-4).dp else 0.dp)
+                                .alpha(if (comboDimmed) 0.42f else 1f)
+                                .then(
+                                    if (inCombo) {
+                                        Modifier.border(1.5.dp, PokerColors.Gold, RoundedCornerShape(8.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            AnimatedPlayingCard(
+                                card = card,
+                                animKey = "${state.handId}_bA_${i}_${card.raw}",
+                                width = boardCardW,
+                                height = boardCardH,
+                                fourColorDeck = displayPrefs.fourColorDeck,
+                                delayMs = stagger,
+                            )
+                        }
+                    } else if (rabbitCard != null) {
+                        AnimatedPlayingCard(
+                            card = rabbitCard,
+                            animKey = "${state.handId}_rh_${i}_${rabbitCard.raw}",
+                            width = boardCardW,
+                            height = boardCardH,
+                            dimmed = true,
+                            fourColorDeck = displayPrefs.fourColorDeck,
+                            delayMs = (i - state.boardA.size).coerceAtLeast(0) * 55L,
+                        )
+                    } else if (state.street != Street.WAITING) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = boardCardW, height = boardCardH)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp)),
+                        )
+                    }
+                }
+            }
+
+            // Board B (Double Board / RIT) aligned column-for-column with Board A
+            if (hasDualBoard) {
+                val winCardsB = state.winningCardsBoardB
+                val hasWinComboB = winCardsB.isNotEmpty()
+                val boardBOffset = (5 - state.boardB.size).coerceAtLeast(0)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "R2",
+                        color = PokerColors.Gold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.width(15.dp),
+                    )
+                    for (slot in 0 until 5) {
+                        val bIdx = slot - boardBOffset
+                        val card = if (bIdx in state.boardB.indices) state.boardB[bIdx] else null
+                        if (card != null) {
+                            val inCombo = hasWinComboB && card.raw in winCardsB
+                            val comboDimmed = hasWinComboB && !inCombo
+                            Box(
+                                modifier = Modifier
+                                    .offset(y = if (inCombo) (-4).dp else 0.dp)
+                                    .alpha(if (comboDimmed) 0.42f else 1f)
+                                    .then(
+                                        if (inCombo) {
+                                            Modifier.border(1.5.dp, PokerColors.Gold, RoundedCornerShape(8.dp))
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            ) {
+                                AnimatedPlayingCard(
+                                    card = card,
+                                    animKey = "${state.handId}_bB_${slot}_${card.raw}",
+                                    width = boardCardW,
+                                    height = boardCardH,
+                                    fourColorDeck = displayPrefs.fourColorDeck,
+                                    delayMs = if (bIdx < 3) bIdx * 60L else 0L,
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.size(width = boardCardW, height = boardCardH))
+                        }
+                    }
+                }
+            }
+
+            // Rabbit Hunt badge when undealt runout cards are shown on the board
+            if (state.rabbitHuntCards.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "RABBIT HUNT",
+                        color = PokerColors.Gold,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            // Winner summary at showdown only (mid-hand actions are shown visually via chips & felt animations)
+            if (state.street == Street.SHOWDOWN) {
+                state.lastActionBanner?.let { banner ->
+                    Text(
+                        text = banner,
+                        color = Color(0xFFE6F4EE),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                    )
+                }
+            }
+
+            // Showdown winning hand pill (e.g. "Full House, Aces full of Kings")
+            state.winningHandSummary?.let { handDesc ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xCC0D2E20))
+                        .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = handDesc,
+                        color = PokerColors.SignalGood,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Paused Table overlay card OR Deal Next Hand CTA
+            if (state.isPaused && !state.tableTerminated) {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xDD0B1C16))
+                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Table Paused",
+                        color = PokerColors.Gold,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = state.pauseReason?.ifBlank { null } ?: "Paused by floor",
+                        color = PokerColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                    )
+                    Button(
+                        onClick = onResumeTable,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.Gold,
+                            contentColor = Color(0xFF1A1304),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                    ) {
+                        Text("Resume Table", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            } else if (state.canDealNextHand) {
+                Button(
+                    onClick = onDealNextHand,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    Text("Deal Hand", fontWeight = FontWeight.Bold)
+                }
+            } else if (state.seatedCount < 2) {
+                Text(
+                    text = "Tap any '+ Sit' seat • Need 2+ players to deal",
+                    color = PokerColors.TextMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+
+        // Dynamic Seat Ring rotated so Hero is anchored at bottom-center (angle = +90 deg)
+        val totalSeats = state.maxSeats.coerceAtLeast(2)
+        val rotationOffset = state.heroSeat?.seat ?: 0
+        val seatsByIdx = state.seats.associateBy { it.seat }
+        val geom = computeSeatRingGeometry(
+            widthDp = wDp,
+            heightDp = hDp,
+            totalSeats = totalSeats,
+            bottomMarginDp = 24f,
+        )
+
+        val seatWonAmounts = remember(state.lastAwards) {
+            buildMap<Int, Long> {
+                state.lastAwards.forEach { award ->
+                    award.winnerSeats.forEach { wSeat ->
+                        put(wSeat, (get(wSeat) ?: 0L) + award.amountEach)
+                    }
+                }
+            }
+        }
+
+        val activeSeatIndices = remember(state.seats) {
+            state.seats
+                .filter { it.userId > 0L && it.status != SeatStatus.EMPTY && it.status != SeatStatus.SITTING_OUT }
+                .map { it.seat }
+        }
+        val (sbSeat, bbSeat) = remember(state.dealerSeat, activeSeatIndices, state.street) {
+            if (state.street == Street.WAITING) null to null
+            else computeBlindSeats(state.dealerSeat, activeSeatIndices)
+        }
+
+        geom.seats.forEach { pos ->
+            val actualSeatIdx = (pos.visualSlot + rotationOffset) % totalSeats
+            val seat = seatsByIdx[actualSeatIdx] ?: SeatView(seat = actualSeatIdx, status = SeatStatus.EMPTY)
+            val isHeroSeat = seat.userId == state.heroUserId && seat.userId > 0L
+
+            val isLeftSide = pos.centerX < geom.cx - geom.rx * 0.25f
+            val isRightSide = pos.centerX > geom.cx + geom.rx * 0.25f
+
+            Box(
+                modifier = Modifier
+                    .offset(x = pos.left.dp, y = pos.top.dp)
+                    .width(geom.badgeWidth.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                SeatNode(
+                    seat = seat,
+                    isHero = isHeroSeat,
+                    heroAlreadySeated = state.heroSeat != null,
+                    isLeftSide = isLeftSide,
+                    isRightSide = isRightSide,
+                    isDealer = state.dealerSeat == seat.seat && state.street != Street.WAITING,
+                    isSmallBlind = sbSeat == seat.seat && state.street != Street.WAITING,
+                    isBigBlind = bbSeat == seat.seat && state.street != Street.WAITING,
+                    isActing = state.actingSeat == seat.seat,
+                    isDisconnectGrace = state.actingSeat == seat.seat && state.isDisconnectGrace,
+                    turnRemainingMs = if (state.actingSeat == seat.seat) state.turnRemainingMs else 0,
+                    turnProgress = if (state.actingSeat == seat.seat && state.turnTotalMs > 0) {
+                        (state.turnRemainingMs.toFloat() / state.turnTotalMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f,
+                    wonAmount = seatWonAmounts[seat.seat] ?: 0L,
+                    winningCards = if (seat.seat in state.winningSeatIndices) state.winningCardsAll else emptySet(),
+                    bigBlind = state.bigBlind.coerceAtLeast(1L),
+                    displayPrefs = displayPrefs,
+                    reactionText = state.seatReactions[seat.seat],
+                    actionBadge = state.seatActionBadges[seat.seat],
+                    compact = geom.compact,
+                    onTapEmpty = { onTapEmptySeat(seat.seat) },
+                    onTapHero = onTapHeroSeat,
+                )
+            }
+        }
+
+        // Dedicated On-Table Bet Chip Layer: always rendered cleanly in front of each player inside the felt
+        val betPillW = 78f
+        val betPillH = 24f
+        geom.seats.forEach { pos ->
+            val actualSeatIdx = (pos.visualSlot + rotationOffset) % totalSeats
+            val seat = seatsByIdx[actualSeatIdx] ?: return@forEach
+            val (betCx, betCy) = computeBetChipCenter(
+                pos = pos,
+                geom = geom,
+                heroInDock = false,
+                hasDualBoard = state.boardB.isNotEmpty(),
+            )
+            Box(
+                modifier = Modifier
+                    .offset(
+                        x = (betCx - betPillW / 2f).dp,
+                        y = (betCy - betPillH / 2f).dp,
+                    )
+                    .width(betPillW.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedVisibility(
+                    visible = seat.streetBet > 0L && seat.userId > 0L,
+                    enter = scaleIn(initialScale = 0.65f, animationSpec = spring(dampingRatio = 0.6f, stiffness = 480f)) + fadeIn(),
+                    exit = scaleOut(targetScale = 0.75f) + fadeOut(),
+                ) {
+                    PokerBetChipPill(
+                        amount = seat.streetBet,
+                        bigBlind = state.bigBlind.coerceAtLeast(1L),
+                        displayInBigBlinds = displayPrefs.displayInBigBlinds,
+                    )
+                }
+            }
+        }
+
+        // Transient On-Felt Action Effects (Check ripples, Chip flights, All-In shockwaves, Muck cards, Pot sweeps)
+        TableActionEffectsOverlay(
+            effects = feltEffects,
+            geom = geom,
+            rotationOffset = rotationOffset,
+            totalSeats = totalSeats,
+            onEffectFinished = onEffectFinished,
+        )
+    }
+}
+
+@Composable
+private fun SeatNode(
+    seat: SeatView,
+    isHero: Boolean,
+    heroAlreadySeated: Boolean,
+    isLeftSide: Boolean = false,
+    isRightSide: Boolean = false,
+    isDealer: Boolean,
+    isSmallBlind: Boolean,
+    isBigBlind: Boolean,
+    isActing: Boolean,
+    isDisconnectGrace: Boolean,
+    turnRemainingMs: Int,
+    turnProgress: Float,
+    wonAmount: Long,
+    winningCards: Set<Int> = emptySet(),
+    bigBlind: Long,
+    displayPrefs: GameplayDisplayPrefs,
+    reactionText: String?,
+    actionBadge: SeatActionBadge?,
+    compact: Boolean = false,
+    onTapEmpty: () -> Unit,
+    onTapHero: () -> Unit = {},
+) {
+    val isEmpty = seat.status == SeatStatus.EMPTY || seat.userId == 0L
+    val avatarSize = if (compact) 42.dp else 54.dp
+    val countdownSize = avatarSize + 3.dp
+    val dealerSize = if (compact) 18.dp else 21.dp
+    val emptySitSize = if (compact) 44.dp else 54.dp
+    val emptyDotSize = if (compact) 32.dp else 40.dp
+
+    if (isEmpty) {
+        if (heroAlreadySeated) {
+            Box(
+                modifier = Modifier
+                    .size(emptyDotSize)
+                    .clip(CircleShape)
+                    .background(Color(0x33000000))
+                    .border(1.dp, Color(0x339BB8AC), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("•", color = Color(0x559BB8AC), fontSize = if (compact) 12.sp else 14.sp)
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(emptySitSize)
+                    .clip(CircleShape)
+                    .background(Color(0x55000000))
+                    .border(1.dp, Color(0x669BB8AC), CircleShape)
+                    .clickable { onTapEmpty() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+ Sit", color = PokerColors.TextMuted, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        return
+    }
+
+    val timerColor = when {
+        isDisconnectGrace -> PokerColors.SignalFair
+        turnRemainingMs in 1..5_000 -> PokerColors.CrimsonFold
+        turnRemainingMs in 5_001..8_000 -> PokerColors.Gold
+        else -> PokerColors.SignalGood
+    }
+    val borderColor = when {
+        isActing -> Color.Transparent
+        isHero -> PokerColors.EmeraldAction
+        seat.status == SeatStatus.FOLDED -> Color(0x55666666)
+        else -> Color(0x99FFFFFF)
+    }
+
+    // Fixed-origin container: avatar + nameplate stay anchored at (pos.left, pos.top);
+    // opponent hole cards sit cleanly centered above the avatar (in front, never behind or over the board).
+    Box(contentAlignment = Alignment.Center) {
+        // 1. Core Avatar + Nameplate Column (fixed anchor, zero downward shift)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(contentAlignment = Alignment.Center) {
+                if (isActing) {
+                    Canvas(modifier = Modifier.size(countdownSize)) {
+                        drawArc(
+                            color = Color(0x28FFFFFF),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round),
+                        )
+                        drawArc(
+                            color = timerColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * (if (turnRemainingMs > 0) turnProgress else 1f),
+                            useCenter = false,
+                            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(avatarSize)
+                        .then(if (isHero) Modifier.clickable { onTapHero() } else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PokerAvatarBadge(
+                        avatarId = seat.avatarId,
+                        displayName = seat.displayName,
+                        fallbackText = seat.displayName.take(2).uppercase().ifBlank { "P${seat.seat + 1}" },
+                        size = avatarSize,
+                        borderColor = borderColor,
+                        borderWidth = if (isActing) 0.dp else 2.dp,
+                        bgFallback = if (seat.status == SeatStatus.FOLDED) Color(0x88181818) else PokerColors.SurfaceElevated,
+                        initialColor = if (seat.status == SeatStatus.FOLDED) PokerColors.TextMuted else PokerColors.TextPrimary,
+                        modifier = Modifier.alpha(if (seat.status == SeatStatus.FOLDED) 0.48f else 1f),
+                    )
+
+                    if (isDealer) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .offset(x = 9.dp)
+                                .size(dealerSize)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFAF8F2))
+                                .border(1.5.dp, PokerColors.Gold, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "D",
+                                color = Color(0xFF1A1304),
+                                style = TextStyle(
+                                    fontSize = if (compact) 9.sp else 10.sp,
+                                    lineHeight = if (compact) 9.sp else 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    val blindLabel = when {
+                        isSmallBlind -> "SB"
+                        isBigBlind -> "BB"
+                        else -> null
+                    }
+                    if (blindLabel != null) {
+                        val blindBg = if (isSmallBlind) Color(0xFF1D6FA5) else Color(0xFFD97706)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = (-10).dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(blindBg)
+                                .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = blindLabel,
+                                color = Color.White,
+                                style = TextStyle(
+                                    fontSize = if (compact) 8.sp else 9.sp,
+                                    lineHeight = if (compact) 8.sp else 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Crisp Nameplate & Stack overlapping avatar bottom edge slightly for compact casino polish.
+            // Allow nameplate to expand beyond the tight avatar badge width (nudged slightly inward on
+            // left/right rails so full player names like "Shekhar Mac" never clip off screen edges).
+            val nameplateOffsetX = when {
+                isLeftSide -> 10.dp
+                isRightSide -> (-10).dp
+                else -> 0.dp
+            }
+            Column(
+                modifier = Modifier
+                    .wrapContentWidth(unbounded = true)
+                    .widthIn(min = if (compact) 62.dp else 72.dp, max = if (compact) 108.dp else 124.dp)
+                    .offset(x = nameplateOffsetX, y = (-4).dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xE60A1813))
+                    .border(
+                        width = 1.dp,
+                        color = if (wonAmount > 0L) PokerColors.Gold else Color(0x33FFFFFF),
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    .then(if (isHero) Modifier.clickable { onTapHero() } else Modifier)
+                    .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                val tightStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                Text(
+                    text = seat.displayName.ifBlank { "Seat ${seat.seat + 1}" },
+                    color = PokerColors.TextPrimary,
+                    fontSize = if (compact) 10.sp else 11.5.sp,
+                    lineHeight = if (compact) 12.sp else 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = tightStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formatChipAmount(seat.stack, bigBlind, displayPrefs.displayInBigBlinds),
+                    color = if (wonAmount > 0L) PokerColors.SignalGood else PokerColors.Gold,
+                    fontSize = if (compact) 10.sp else 12.sp,
+                    lineHeight = if (compact) 12.sp else 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = tightStyle,
+                    maxLines = 1,
+                )
+            }
+
+            SeatStatusTag(seat = seat, topPad = false)
+        }
+
+        // 3. Floating Overhead Pill (Reactions & Showdown Payout only — no action text banners)
+        val floatingPill: (@Composable () -> Unit)? = when {
+            reactionText != null -> ({
+                Box(
+                    modifier = Modifier
+                        .wrapContentWidth(unbounded = true)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PokerColors.Gold)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(reactionText, color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            })
+            wonAmount > 0L -> ({
+                Box(
+                    modifier = Modifier
+                        .wrapContentWidth(unbounded = true)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(PokerColors.EmeraldAction)
+                        .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "+${formatChipAmount(wonAmount, bigBlind, displayPrefs.displayInBigBlinds)}",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            })
+            else -> null
+        }
+
+        // 2. Opponent hole cards rendered ON TOP of avatar; enlarged at showdown / reveal for crystal-clear reading
+        val hasOpponentCards = !isHero && (seat.holeCards.isNotEmpty() || seat.holeCardCount > 0)
+        val hasRevealedOpponentCards = !isHero && seat.holeCards.isNotEmpty()
+        if (hasOpponentCards) {
+            val isMultiCard = seat.holeCards.size > 2 || seat.holeCardCount > 2
+            val cardSpacing = if (compact || isMultiCard) 2.dp else 3.dp
+            val cardsOffsetX = if (hasRevealedOpponentCards) {
+                when {
+                    isLeftSide -> 12.dp
+                    isRightSide -> (-12).dp
+                    else -> 0.dp
+                }
+            } else {
+                0.dp
+            }
+            val cardsOffsetY = when {
+                hasRevealedOpponentCards -> if (compact) (-34).dp else (-42).dp
+                else -> if (compact) (-22).dp else (-26).dp
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(x = cardsOffsetX, y = cardsOffsetY)
+                    .wrapContentWidth(unbounded = true),
+                horizontalArrangement = Arrangement.spacedBy(cardSpacing),
+            ) {
+                if (hasRevealedOpponentCards) {
+                    val cardW = when {
+                        isMultiCard -> if (compact) 28.dp else 34.dp
+                        compact -> 38.dp
+                        else -> 44.dp
+                    }
+                    val cardH = when {
+                        isMultiCard -> if (compact) 40.dp else 48.dp
+                        compact -> 54.dp
+                        else -> 62.dp
+                    }
+                    val hasWinHighlight = wonAmount > 0L && winningCards.isNotEmpty()
+                    seat.holeCards.forEach { c ->
+                        val inCombo = hasWinHighlight && c.raw in winningCards
+                        val comboDimmed = hasWinHighlight && !inCombo
+                        Box(
+                            modifier = Modifier
+                                .offset(y = if (inCombo) (-4).dp else 0.dp)
+                                .alpha(if (comboDimmed) 0.45f else 1f)
+                                .then(
+                                    if (inCombo) {
+                                        Modifier.border(2.dp, PokerColors.Gold, RoundedCornerShape(7.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            PlayingCardView(
+                                card = c,
+                                width = cardW,
+                                height = cardH,
+                                fourColorDeck = displayPrefs.fourColorDeck,
+                            )
+                        }
+                    }
+                } else {
+                    val backW = if (compact) 22.dp else 26.dp
+                    val backH = if (compact) 30.dp else 36.dp
+                    repeat(seat.holeCardCount.coerceAtMost(4)) {
+                        PlayingCardView(card = null, width = backW, height = backH)
+                    }
+                }
+            }
+        }
+
+        if (floatingPill != null) {
+            val pillOffsetY = when {
+                hasRevealedOpponentCards -> if (compact) (-56).dp else (-64).dp
+                hasOpponentCards -> if (compact) (-40).dp else (-46).dp
+                else -> (-18).dp
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = pillOffsetY),
+                contentAlignment = Alignment.Center,
+            ) {
+                floatingPill()
+            }
+        }
+    }
+}
+
+@Composable
+private fun PokerBetChipPill(
+    amount: Long,
+    bigBlind: Long,
+    displayInBigBlinds: Boolean = false,
+) {
+    val chipColor = when {
+        amount >= bigBlind * 10 -> Color(0xFFD99B26) // Gold high-value chip
+        amount >= bigBlind * 3 -> Color(0xFFC62828)  // Crimson mid-value chip
+        else -> Color(0xFF1E6BB8)                    // Royal blue standard chip
+    }
+    val stacked = amount >= bigBlind * 4
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xD9071310))
+            .border(1.dp, PokerColors.Gold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+            .padding(start = 4.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Canvas(modifier = Modifier.size(width = if (stacked) 18.dp else 15.dp, height = 15.dp)) {
+            val r = size.height / 2f
+            fun drawChip(center: Offset) {
+                // Outer colored body
+                drawCircle(color = chipColor, radius = r, center = center)
+                // White edge dashes (classic casino chip notches)
+                for (i in 0 until 6) {
+                    val a = (i * PI / 3.0)
+                    val sx = center.x + (r * 0.76f * cos(a)).toFloat()
+                    val sy = center.y + (r * 0.76f * sin(a)).toFloat()
+                    val ex = center.x + (r * 0.98f * cos(a)).toFloat()
+                    val ey = center.y + (r * 0.98f * sin(a)).toFloat()
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(sx, sy),
+                        end = Offset(ex, ey),
+                        strokeWidth = 1.6f,
+                    )
+                }
+                // Inner white ring & center dot
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.85f),
+                    radius = r * 0.52f,
+                    center = center,
+                    style = Stroke(width = 1.2f),
+                )
+            }
+            if (stacked) {
+                drawChip(Offset(r, r))
+                drawChip(Offset(r + 3.dp.toPx(), r))
+            } else {
+                drawChip(Offset(r, r))
+            }
+        }
+        Text(
+            text = formatChipAmount(amount, bigBlind, displayInBigBlinds),
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SeatStatusTag(seat: SeatView, topPad: Boolean = false) {
+    if (seat.status in listOf(SeatStatus.FOLDED, SeatStatus.ALL_IN, SeatStatus.SITTING_OUT, SeatStatus.DISCONNECTED)) {
+        val tag = when (seat.status) {
+            SeatStatus.FOLDED -> "FOLD"
+            SeatStatus.ALL_IN -> "ALL-IN"
+            SeatStatus.SITTING_OUT -> "SIT OUT"
+            SeatStatus.DISCONNECTED -> "OFFLINE"
+            else -> ""
+        }
+        Text(
+            text = tag,
+            color = PokerColors.Gold,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(top = if (topPad) 2.dp else 0.dp),
+        )
+    }
+}
+
+@Composable
+private fun HeroZone(
+    state: TableUiState,
+    displayPrefs: GameplayDisplayPrefs,
+    feedback: PokerFeedbackEngine,
+    onRit: (Boolean) -> Unit,
+    onShowCards: (ShowMask) -> Unit,
+    onRabbitHunt: () -> Unit,
+    onFoldByMuck: () -> Unit,
+    onOpenTopUp: () -> Unit,
+) {
+    val hero = state.heroSeat ?: return
+    val isRitEligible = state.ritEligibleSeats.isEmpty() || hero.seat in state.ritEligibleSeats
+    val hasCardsInHand = hero.holeCards.isNotEmpty() || hero.holeCardCount > 0
+
+    val heroAlreadyShown = hero.seat in state.showdownRevealedSeats
+    val showMuckPending = state.street == Street.SHOWDOWN &&
+        hasCardsInHand &&
+        !heroAlreadyShown &&
+        state.showMuckDecidedHandId != state.handId
+    val heroMucked = state.street == Street.SHOWDOWN &&
+        state.showMuckDecidedHandId == state.handId &&
+        state.showMuckChoice == ShowMask.MUCK
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 104.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
+    ) {
+        if (state.ritOffered && isRitEligible) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onRit(true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) { Text("Run It Twice: YES", color = Color.White, fontSize = 12.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onRit(false) },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) { Text("Once", fontSize = 12.sp, maxLines = 1) }
+            }
+        }
+        if (state.rabbitHuntAvailable) {
+            OutlinedButton(
+                onClick = onRabbitHunt,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp),
+            ) {
+                Text("Rabbit Hunt Peek", fontSize = 12.sp)
+            }
+        }
+        if (showMuckPending) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = false,
+                    onClick = { onShowCards(ShowMask.FIRST) },
+                    label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onShowCards(ShowMask.SECOND) },
+                    label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onShowCards(ShowMask.BOTH) },
+                    label = { Text("Show Both", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onShowCards(ShowMask.MUCK) },
+                    label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                )
+            }
+        }
+
+        if (hero.stack == 0L &&
+            !state.isHeroTurn &&
+            !state.isPaused &&
+            !state.tableTerminated &&
+            state.street in listOf(Street.WAITING, Street.SHOWDOWN)
+        ) {
+            Button(
+                onClick = onOpenTopUp,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text("Rebuy Chips", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+
+        if (hero.holeCards.isNotEmpty()) {
+            val heroWinningCards = if (hero.seat in state.winningSeatIndices && state.winningCardsAll.isNotEmpty()) {
+                state.winningCardsAll
+            } else {
+                emptySet()
+            }
+            val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = displayPrefs.hideHoleCardsByDefault,
+                heroAlreadyShown = heroAlreadyShown,
+                showMuckChoice = state.showMuckChoice,
+                decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
+                hasWinningCombo = heroWinningCards.isNotEmpty(),
+            )
+            val toCall = (state.currentBet - hero.streetBet).coerceAtLeast(0L)
+            val canDragToFold = displayPrefs.controlMode == TableControlMode.REAL_WORLD &&
+                state.isHeroTurn &&
+                toCall > 0L &&
+                state.pendingActionMsgId == null
+            PeekableHoleCardTray(
+                cards = hero.holeCards,
+                handId = state.handId,
+                hideByDefault = hideCards,
+                dimmed = heroMucked,
+                fourColorDeck = displayPrefs.fourColorDeck,
+                hapticsEnabled = displayPrefs.hapticsEnabled,
+                soundEnabled = displayPrefs.soundEffectsEnabled,
+                feedback = feedback,
+                canDragToFold = canDragToFold,
+                onFoldByMuck = onFoldByMuck,
+                highlightedCards = heroWinningCards,
+                forcedRevealedIndices = forcedRevealed,
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdleActionDockFooter(state: TableUiState) {
+    val actingPlayerName = state.actingSeat?.let { seatIdx ->
+        state.seats.firstOrNull { it.seat == seatIdx }?.displayName?.ifBlank { "Seat ${seatIdx + 1}" }
+    }
+    val statusText = when {
+        state.tableTerminated -> "Table closed"
+        state.isPaused -> "Table paused"
+        state.heroSeat == null -> "Tap any '+ Sit' seat to join the table"
+        actingPlayerName != null -> "Waiting for $actingPlayerName to act..."
+        state.street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
+        state.seatedCount < 2 -> "Waiting for another player to sit..."
+        else -> "Waiting for next hand..."
+    }
+    val showPulse = actingPlayerName != null && !state.isPaused && !state.tableTerminated
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0x990B1C16))
+                .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(999.dp))
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showPulse) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.Gold),
+                )
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelMedium,
+                color = PokerColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OneHandedActionBar(
+    state: TableUiState,
+    displayPrefs: GameplayDisplayPrefs,
+    onAction: (ActionKind, Long) -> Unit,
+) {
+    val hero = state.heroSeat ?: return
+    val toCall = (state.currentBet - hero.streetBet).coerceAtLeast(0L)
+    val maxStackTotal = hero.stack + hero.streetBet
+    val maxTotal = computeMaxLegalStreetBet(
+        variant = state.variant,
+        currentBet = state.currentBet,
+        playerStreetBet = hero.streetBet,
+        heroStack = hero.stack,
+        potTotal = state.potTotal,
+    )
+    val allowAllIn = maxTotal >= maxStackTotal
+    val minRaise = state.minRaiseTo
+        .coerceAtLeast(state.currentBet + state.bigBlind)
+        .coerceAtMost(maxTotal)
+    val canRaise = maxTotal > state.currentBet
+    val bbStep = state.bigBlind.coerceAtLeast(1L)
+
+    var sliderValue by remember(state.handId, state.turnToken, minRaise, maxTotal) {
+        mutableFloatStateOf(minRaise.toFloat())
+    }
+    val selectedRaise = sliderValue.roundToInt().toLong().coerceIn(minRaise, maxTotal)
+    val presets = remember(
+        state.variant,
+        state.street,
+        state.currentBet,
+        state.potTotal,
+        state.bigBlind,
+        minRaise,
+        maxTotal,
+        allowAllIn,
+        hero.streetBet,
+    ) {
+        computeBetSizingPresets(
+            street = state.street,
+            currentBet = state.currentBet,
+            potTotal = state.potTotal,
+            bigBlind = state.bigBlind,
+            minRaise = minRaise,
+            maxTotal = maxTotal,
+            allowAllIn = allowAllIn,
+            variant = state.variant,
+            playerStreetBet = hero.streetBet,
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (canRaise) {
+                // Context-Aware Quick Bet Sizing Pills (full-size crisp typography, never squished)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    presets.forEach { preset ->
+                        val isSelected = selectedRaise == preset.amount
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) PokerColors.Gold else Color(0xFF132D22))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) PokerColors.Gold else PokerColors.SurfaceElevated,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .clickable { sliderValue = preset.amount.toFloat() }
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = preset.label,
+                                color = if (isSelected) Color(0xFF0A1611) else PokerColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                if (maxTotal > minRaise) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                sliderValue = (selectedRaise - bbStep).coerceIn(minRaise, maxTotal).toFloat()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Text("−", color = PokerColors.Gold, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                        }
+                        Slider(
+                            value = sliderValue.coerceIn(minRaise.toFloat(), maxTotal.toFloat()),
+                            onValueChange = { sliderValue = it },
+                            valueRange = minRaise.toFloat()..maxTotal.toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = PokerColors.Gold,
+                                activeTrackColor = PokerColors.Gold,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                sliderValue = (selectedRaise + bbStep).coerceIn(minRaise, maxTotal).toFloat()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Text("+", color = PokerColors.Gold, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                        }
+                    }
+                }
+            }
+
+            // Primary 3-Button Row (Fold disabled when Hero can Check for free)
+            val canFold = toCall > 0L
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { onAction(ActionKind.FOLD, 0L) },
+                    enabled = canFold && state.pendingActionMsgId == null,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.CrimsonFold,
+                        disabledContainerColor = PokerColors.SurfaceElevated,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                ) {
+                    Text(
+                        text = "Fold",
+                        color = if (canFold) Color.White else PokerColors.TextMuted.copy(alpha = 0.5f),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (toCall == 0L) {
+                            onAction(ActionKind.CHECK, 0L)
+                        } else {
+                            onAction(ActionKind.CALL, toCall.coerceAtMost(hero.stack))
+                        }
+                    },
+                    enabled = state.pendingActionMsgId == null,
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CallSlate),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                ) {
+                    Text(
+                        text = if (toCall == 0L) "Check" else "Call ${toCall.coerceAtMost(hero.stack)}",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (canRaise) {
+                    val isAllIn = selectedRaise >= maxStackTotal
+                    val actionKind = when {
+                        isAllIn -> ActionKind.ALL_IN
+                        state.currentBet == 0L -> ActionKind.BET
+                        else -> ActionKind.RAISE_TO
+                    }
+                    val actionLabel = when {
+                        isAllIn -> "All-In $maxStackTotal"
+                        state.currentBet == 0L -> "Bet $selectedRaise"
+                        else -> "Raise $selectedRaise"
+                    }
+                    Button(
+                        onClick = { onAction(actionKind, selectedRaise) },
+                        enabled = state.pendingActionMsgId == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(50.dp),
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BuyInBottomSheet(
+    seatIndex: Int,
+    minBuyin: Long,
+    maxBuyin: Long,
+    bigBlind: Long,
+    initialBuyIn: Long,
+    initialPref: BuyInPreference,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, BuyInPreference?) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val safeMin = minBuyin.coerceAtLeast(1L)
+    val safeMax = maxBuyin.coerceAtLeast(safeMin)
+    val halfBuyIn = safeMin + (safeMax - safeMin) / 2L
+    var sliderVal by remember(safeMin, safeMax, initialBuyIn) {
+        mutableFloatStateOf(initialBuyIn.coerceIn(safeMin, safeMax).toFloat())
+    }
+    var selectedPref by remember(initialPref) { mutableStateOf<BuyInPreference?>(initialPref) }
+    val amount = sliderVal.roundToInt().toLong().coerceIn(safeMin, safeMax)
+    val bbEquiv = formatChipAmount(amount, bigBlind, displayInBigBlinds = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Sit at Seat ${seatIndex + 1}",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "$amount chips",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "($bbEquiv)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PokerColors.TextMuted,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+            if (safeMax > safeMin) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        Triple("Min", safeMin, BuyInPreference.MIN),
+                        Triple("50%", halfBuyIn, BuyInPreference.HALF),
+                        Triple("Max", safeMax, BuyInPreference.MAX),
+                    ).forEach { (label, target, pref) ->
+                        FilterChip(
+                            selected = amount == target,
+                            onClick = {
+                                sliderVal = target.toFloat()
+                                selectedPref = pref
+                            },
+                            label = { Text("$label ($target)", fontSize = 11.sp, maxLines = 1) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Slider(
+                    value = sliderVal.coerceIn(safeMin.toFloat(), safeMax.toFloat()),
+                    onValueChange = {
+                        sliderVal = it
+                        selectedPref = when (it.roundToInt().toLong()) {
+                            safeMin -> BuyInPreference.MIN
+                            safeMax -> BuyInPreference.MAX
+                            halfBuyIn -> BuyInPreference.HALF
+                            else -> null
+                        }
+                    },
+                    valueRange = safeMin.toFloat()..safeMax.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = PokerColors.Gold,
+                        activeTrackColor = PokerColors.Gold,
+                    ),
+                )
+            }
+            Button(
+                onClick = { onConfirm(amount, selectedPref) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color.Black),
+            ) {
+                Text("Sit Down & Buy In", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+        }
+    }
+}
+
+internal data class TopUpRange(
+    val minAdd: Long,
+    val maxAdd: Long,
+    val quarterAdd: Long,
+    val halfAdd: Long,
+)
+
+internal fun computeTopUpRange(
+    currentStack: Long,
+    maxBuyin: Long,
+    bigBlind: Long,
+): TopUpRange? {
+    val maxAdd = (maxBuyin - currentStack).coerceAtLeast(0L)
+    if (maxAdd <= 0L) return null
+    val safeBb = bigBlind.coerceAtLeast(1L)
+    val minAdd = minOf(safeBb, maxAdd).coerceAtLeast(1L)
+    val quarterAdd = ((maxAdd / 4L).coerceAtLeast(minAdd)).coerceAtMost(maxAdd)
+    val halfAdd = ((maxAdd / 2L).coerceAtLeast(minAdd)).coerceAtMost(maxAdd)
+    return TopUpRange(
+        minAdd = minAdd,
+        maxAdd = maxAdd,
+        quarterAdd = quarterAdd,
+        halfAdd = halfAdd,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TopUpBottomSheet(
+    currentStack: Long,
+    maxBuyin: Long,
+    bigBlind: Long,
+    isMidHand: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val range = remember(currentStack, maxBuyin, bigBlind) {
+        computeTopUpRange(currentStack, maxBuyin, bigBlind)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (currentStack == 0L) "Rebuy Chips" else "Add Chips / Top Up",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                Text(
+                    text = "Current stack: $currentStack • Table max: $maxBuyin",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+
+            if (range == null) {
+                Text(
+                    text = "Your stack is already at or above the table max buy-in ($maxBuyin).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PokerColors.TextMuted,
+                )
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                var sliderVal by remember(range.maxAdd) { mutableFloatStateOf(range.maxAdd.toFloat()) }
+                val amount = sliderVal.roundToInt().toLong().coerceIn(range.minAdd, range.maxAdd)
+                val targetStack = currentStack + amount
+                val bbCount = (amount.toDouble() / bigBlind.coerceAtLeast(1L).toDouble())
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column {
+                        Text(
+                            text = "+$amount chips",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PokerColors.Gold,
+                        )
+                        Text(
+                            text = "New stack: $targetStack (${"%.1f".format(bbCount)} BB added)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                }
+
+                if (isMidHand) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x26D9B25F))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "Hand in progress — added chips will be queued and applied automatically after this hand.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.Gold,
+                        )
+                    }
+                }
+
+                if (range.maxAdd > range.minAdd) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val presets = buildList {
+                            if (range.quarterAdd < range.halfAdd) add("+25%" to range.quarterAdd)
+                            if (range.halfAdd < range.maxAdd) add("+50%" to range.halfAdd)
+                            add("Max" to range.maxAdd)
+                        }
+                        presets.forEach { (label, target) ->
+                            FilterChip(
+                                selected = amount == target,
+                                onClick = { sliderVal = target.toFloat() },
+                                label = { Text("$label (+$target)", fontSize = 11.sp, maxLines = 1) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = sliderVal.coerceIn(range.minAdd.toFloat(), range.maxAdd.toFloat()),
+                        onValueChange = { sliderVal = it },
+                        valueRange = range.minAdd.toFloat()..range.maxAdd.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = PokerColors.Gold,
+                            activeTrackColor = PokerColors.Gold,
+                        ),
+                    )
+                }
+
+                Button(
+                    onClick = { onConfirm(amount) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    Text(
+                        text = if (isMidHand) "Queue +$amount Chips" else "Add +$amount Chips",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatBottomSheet(
+    messages: List<ChatFeedItem>,
+    onDismiss: () -> Unit,
+    onSendText: (String) -> Unit,
+    onSendReaction: (PresetReaction) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draft by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Quick Reactions & Chat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            // Quick 1-tap reaction chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PresetReaction.entries.forEach { r ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSendReaction(r) },
+                        label = { Text(r.label, fontSize = 12.sp, maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        Text("No messages yet. Say hi to the table!", color = PokerColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                } else {
+                    items(messages, key = { it.id }) { m ->
+                        Text(
+                            text = "${m.senderName}: ${m.text}",
+                            color = if (m.isReaction) PokerColors.Gold else PokerColors.TextPrimary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it.take(120) },
+                    placeholder = { Text("Message table...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        if (draft.isNotBlank()) {
+                            onSendText(draft)
+                            draft = ""
+                        }
+                    },
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = PokerColors.Gold)
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TableSettingsBottomSheet(
+    displayPrefs: GameplayDisplayPrefs,
+    currentAvatarId: String? = null,
+    heroDisplayName: String = "",
+    onOpenAvatarPicker: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onSelectControlMode: (TableControlMode) -> Unit,
+    onToggleHideHoleCards: (Boolean) -> Unit,
+    onToggleFourColor: (Boolean) -> Unit,
+    onToggleBigBlinds: (Boolean) -> Unit,
+    onToggleSound: (Boolean) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Table Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                Text(
+                    text = "Saved automatically across all tables",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+
+            if (onOpenAvatarPicker != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0E1B16))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .clickable { onOpenAvatarPicker() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PokerAvatarBadge(
+                            avatarId = currentAvatarId,
+                            displayName = heroDisplayName.ifBlank { "P" },
+                            size = 38.dp,
+                            borderColor = PokerColors.Gold,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Player Avatar",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.TextPrimary,
+                            )
+                            Text(
+                                text = PokerAvatarCatalog.find(currentAvatarId)?.label ?: "Using initials",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Change ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PokerColors.Gold,
+                    )
+                }
+            }
+
+            // 1. Controls Mode
+            Text(
+                text = "CONTROLS",
+                style = MaterialTheme.typography.labelSmall,
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val isRealWorld = displayPrefs.controlMode == TableControlMode.REAL_WORLD
+                TableControlModeOption(
+                    title = "Real-World Felt",
+                    subtitle = "Drag chips, knock, muck",
+                    selected = isRealWorld,
+                    onClick = { onSelectControlMode(TableControlMode.REAL_WORLD) },
+                    modifier = Modifier.weight(1f),
+                )
+                TableControlModeOption(
+                    title = "Quick Buttons",
+                    subtitle = "One-handed action bar",
+                    selected = !isRealWorld,
+                    onClick = { onSelectControlMode(TableControlMode.MOBILE_BUTTONS) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
+
+            // 2. Cards & Display
+            Text(
+                text = "CARDS & DISPLAY",
+                style = MaterialTheme.typography.labelSmall,
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+            )
+            TableSettingSwitchRow(
+                title = "Hide Hole Cards (Peek)",
+                subtitle = "Lift a corner to peek at your cards",
+                checked = displayPrefs.hideHoleCardsByDefault,
+                onCheckedChange = onToggleHideHoleCards,
+            )
+            TableSettingSwitchRow(
+                title = "4-Color Deck",
+                subtitle = "Blue diamonds & green clubs for quick reading",
+                checked = displayPrefs.fourColorDeck,
+                onCheckedChange = onToggleFourColor,
+            )
+            TableSettingSwitchRow(
+                title = "Show Stacks in BB",
+                subtitle = "Display chip counts in Big Blinds",
+                checked = displayPrefs.displayInBigBlinds,
+                onCheckedChange = onToggleBigBlinds,
+            )
+
+            HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
+
+            // 3. Audio & Haptics
+            Text(
+                text = "AUDIO & HAPTICS",
+                style = MaterialTheme.typography.labelSmall,
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+            )
+            TableSettingSwitchRow(
+                title = "Sound Effects",
+                subtitle = "Wood knock, clay chips & felt audio",
+                checked = displayPrefs.soundEffectsEnabled,
+                onCheckedChange = onToggleSound,
+            )
+            TableSettingSwitchRow(
+                title = "Haptic Feedback",
+                subtitle = "Tactile vibration for turns & actions",
+                checked = displayPrefs.hapticsEnabled,
+                onCheckedChange = onToggleHaptics,
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun TableControlModeOption(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val borderColor = if (selected) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.25f)
+    val bgColor = if (selected) PokerColors.Gold.copy(alpha = 0.14f) else Color(0xFF0E1B16)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = PokerColors.TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun TableSettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = PokerColors.TextPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = PokerColors.TextMuted,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF1A1304),
+                checkedTrackColor = PokerColors.Gold,
+                uncheckedThumbColor = PokerColors.TextMuted,
+                uncheckedTrackColor = Color(0xFF1A2A23),
+            ),
+        )
+    }
+}

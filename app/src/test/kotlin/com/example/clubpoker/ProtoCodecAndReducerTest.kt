@@ -1,0 +1,649 @@
+package com.example.clubpoker
+
+import com.example.clubpoker.proto.ActionAck
+import com.example.clubpoker.proto.ActionApplied
+import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.ActionRejectReason
+import com.example.clubpoker.proto.BoardPotAward
+import com.example.clubpoker.proto.ChatContent
+import com.example.clubpoker.proto.ChatEvent
+import com.example.clubpoker.proto.DealEvent
+import com.example.clubpoker.proto.DoubleBoardAwardEvent
+import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.proto.PokerCard
+import com.example.clubpoker.proto.ProtoCodec
+import com.example.clubpoker.proto.RabbitHuntEvent
+import com.example.clubpoker.proto.RevealedHand
+import com.example.clubpoker.proto.RitOfferEvent
+import com.example.clubpoker.proto.SeatStatus
+import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.ServerEnvelope
+import com.example.clubpoker.proto.ServerPayload
+import com.example.clubpoker.proto.SessionNotice
+import com.example.clubpoker.proto.ShowMask
+import com.example.clubpoker.proto.Street
+import com.example.clubpoker.proto.TableDelta
+import com.example.clubpoker.proto.TableDeltaKind
+import com.example.clubpoker.proto.TableSnapshot
+import com.example.clubpoker.ui.table.PresetReaction
+import com.example.clubpoker.ui.table.TableStateReducer
+import com.example.clubpoker.ui.table.TableUiState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+
+class ProtoCodecAndReducerTest {
+
+    @Test
+    fun pokerCardDecodingMatchesBackendCardRs() {
+        // rank = raw % 13 (0=2 .. 12=A), suit = raw / 13 (0=♣, 1=♦, 2=♥, 3=♠)
+        val twoClubs = PokerCard(0)
+        assertEquals("2", twoClubs.rankText)
+        assertEquals("♣", twoClubs.suitSymbol)
+        assertFalse(twoClubs.isRed)
+
+        val aceDiamonds = PokerCard(13 + 12)
+        assertEquals("A", aceDiamonds.rankText)
+        assertEquals("♦", aceDiamonds.suitSymbol)
+        assertTrue(aceDiamonds.isRed)
+
+        val aceSpades = PokerCard(51)
+        assertEquals("A", aceSpades.rankText)
+        assertEquals("♠", aceSpades.suitSymbol)
+        assertFalse(aceSpades.isRed)
+    }
+
+    @Test
+    fun playerActionFrameStaysCompactUnder50Bytes() {
+        val bytes = ProtoCodec.encodePlayerAction(
+            clientMsgId = 42L,
+            handId = 1001L,
+            turnToken = 7L,
+            actionKind = ActionKind.RAISE_TO,
+            amount = 250L,
+        )
+        assertTrue("Expected < 50 bytes, got ${bytes.size}", bytes.size < 50)
+    }
+
+    @Test
+    fun encodeShowCardsSupportsAllShowMaskVariants() {
+        val masks = listOf(
+            ShowMask.MUCK to 0,
+            ShowMask.FIRST to 1,
+            ShowMask.SECOND to 2,
+            ShowMask.BOTH to 3,
+            ShowMask.CUSTOM to 4,
+        )
+        for ((mask, expectedWire) in masks) {
+            val encoded = ProtoCodec.encodeShowCards(
+                clientMsgId = 10L,
+                handId = 55L,
+                mask = mask,
+                customMask = if (mask == ShowMask.CUSTOM) 5 else 0,
+            )
+            // ClientEnvelope: field 1=client_msg_id (0x08, 0x0A), field 5=ShowCardsCmd (tag 0x2A)
+            assertTrue(encoded.isNotEmpty())
+            assertEquals(expectedWire, mask.wire)
+            val showFieldOffset = encoded.indexOf(0x2A.toByte())
+            assertTrue("Expected ShowCardsCmd field tag 0x2A for $mask", showFieldOffset >= 0)
+            val bodyLen = encoded[showFieldOffset + 1].toInt() and 0xFF
+            val body = encoded.copyOfRange(showFieldOffset + 2, showFieldOffset + 2 + bodyLen)
+            if (mask == ShowMask.MUCK) {
+                // Proto3 omits default enum value 0
+                assertFalse(body.contains(0x10.toByte()))
+            } else {
+                val maskTagIdx = body.indexOf(0x10.toByte())
+                assertTrue("Expected mask field tag 0x10 for $mask", maskTagIdx >= 0)
+                assertEquals(expectedWire, body[maskTagIdx + 1].toInt())
+            }
+        }
+    }
+
+    @Test
+    fun decodeServerEnvelopePongAndActionAck() {
+        // Hand-craft ServerEnvelope(seq=9, time=1000, Pong(client=500, server=1000))
+        val pongBody = byteArrayOf(
+            0x08, 0xF4.toByte(), 0x03, // field 1 = 500
+            0x10, 0xE8.toByte(), 0x07, // field 2 = 1000
+        )
+        val envBytes = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0x08, 0x09)) // field 1: server_seq = 9
+            write(byteArrayOf(0x10, 0xE8.toByte(), 0x07)) // field 2: server_time_ms = 1000
+            write(0x32) // field 6 (Pong), wire type 2
+            write(pongBody.size)
+            write(pongBody)
+        }.toByteArray()
+
+        val decoded = ProtoCodec.decodeServerEnvelope(envBytes)
+        assertEquals(9L, decoded.serverSeq)
+        assertEquals(1000L, decoded.serverTimeMs)
+        val pong = (decoded.payload as ServerPayload.PongPayload).pong
+        assertEquals(500L, pong.clientTsMs)
+        assertEquals(1000L, pong.serverTsMs)
+    }
+
+    @Test
+    fun decodeRitOfferRabbitHuntAndDoubleBoardAwardWireFrames() {
+        // RitOfferEvent: timeout_ms=10000 (field 1), eligible_seats=[0,2] packed (field 2), is_resolved=false, accepted=false
+        val ritBody = byteArrayOf(
+            0x08, 0x90.toByte(), 0x4E, // timeout_ms = 10000
+            0x12, 0x02, 0x00, 0x02, // packed eligible_seats = [0, 2]
+        )
+        val deltaRit = byteArrayOf(
+            0x08, 0x0C, // hand_id = 12
+            0x22, ritBody.size.toByte(), // field 4 = RitOffer
+        ) + ritBody
+        val envRit = ProtoCodec.decodeServerEnvelope(
+            byteArrayOf(0x08, 0x01, 0x22, deltaRit.size.toByte()) + deltaRit,
+        )
+        val ritKind = ((envRit.payload as ServerPayload.Delta).delta.kind as TableDeltaKind.RitOffer).event
+        assertEquals(10000, ritKind.timeoutMs)
+        assertEquals(listOf(0, 2), ritKind.eligibleSeats)
+        assertFalse(ritKind.isResolved)
+
+        // RabbitHuntEvent: from_street=FLOP(2), cards=[10, 11], not_dealt=false, requested_by_seat=1
+        val rhBody = byteArrayOf(
+            0x08, 0x02, // from_street = FLOP
+            0x12, 0x02, 0x0A, 0x0B, // cards = [10, 11]
+            0x20, 0x01, // requested_by_seat = 1
+        )
+        val deltaRh = byteArrayOf(0x08, 0x0C, 0x32, rhBody.size.toByte()) + rhBody
+        val envRh = ProtoCodec.decodeServerEnvelope(
+            byteArrayOf(0x08, 0x02, 0x22, deltaRh.size.toByte()) + deltaRh,
+        )
+        val rhKind = ((envRh.payload as ServerPayload.Delta).delta.kind as TableDeltaKind.RabbitHunt).event
+        assertEquals(Street.FLOP, rhKind.fromStreet)
+        assertEquals(listOf(PokerCard(10), PokerCard(11)), rhKind.cards)
+        assertEquals(1, rhKind.requestedBySeat)
+    }
+
+    @Test
+    fun tableStateReducerHydratesSnapshotAndAppliesDeltas() {
+        val initial = TableUiState(tableIdOrCode = "ROOM01", heroUserId = 1L)
+        val snap = TableSnapshot(
+            tableId = "1",
+            tableName = "Friday Night",
+            maxSeats = 6,
+            smallBlind = 10L,
+            bigBlind = 20L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Alice", stack = 1000L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Bob", stack = 1000L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        val afterSnap = TableStateReducer.reduce(
+            initial,
+            ServerEnvelope(serverSeq = 1L, payload = ServerPayload.Snapshot(snap)),
+        )
+        assertEquals("Friday Night", afterSnap.tableName)
+        assertEquals(2, afterSnap.seatedCount)
+        assertTrue(afterSnap.canDealNextHand)
+        assertFalse(afterSnap.copy(handId = 1L, street = Street.SHOWDOWN).canDealNextHand)
+
+        val showdownWithCombo = afterSnap.copy(
+            handId = 1L,
+            street = Street.SHOWDOWN,
+            lastAwards = listOf(
+                BoardPotAward(
+                    boardIndex = 0,
+                    potIndex = 0,
+                    winnerSeats = listOf(0),
+                    amountEach = 400L,
+                    handDescription = "Full House, Aces full of Kings",
+                    winningCards = listOf(12, 25, 38, 11, 24).map { PokerCard(it) },
+                ),
+            ),
+        )
+        assertEquals(setOf(12, 25, 38, 11, 24), showdownWithCombo.winningCardsBoardA)
+        assertEquals("Full House, Aces full of Kings", showdownWithCombo.winningHandSummary)
+        assertEquals(setOf(0), showdownWithCombo.winningSeatIndices)
+
+        val deal = DealEvent(
+            street = Street.PREFLOP,
+            viewerHoleCards = listOf(PokerCard(51), PokerCard(38)), // As, Ah
+            dealerSeat = 0,
+            nextActorSeat = 0,
+            turnRemainingMs = 20_000,
+            turnToken = 5L,
+            potTotal = 30L,
+        )
+        val afterDeal = TableStateReducer.reduce(
+            afterSnap,
+            ServerEnvelope(serverSeq = 2L, payload = ServerPayload.Delta(TableDelta(handId = 10L, kind = TableDeltaKind.Deal(deal)))),
+        )
+        assertEquals(Street.PREFLOP, afterDeal.street)
+        assertTrue(afterDeal.isHeroTurn)
+        assertEquals(2, afterDeal.heroSeat?.holeCards?.size)
+        assertEquals(30L, afterDeal.potTotal)
+
+        val action = ActionApplied(
+            seat = 0,
+            actionKind = ActionKind.RAISE_TO,
+            amount = 60L,
+            newStack = 940L,
+            potTotal = 80L,
+            nextActorSeat = 1,
+            turnRemainingMs = 20_000,
+        )
+        val afterAct = TableStateReducer.reduce(
+            afterDeal,
+            ServerEnvelope(serverSeq = 3L, payload = ServerPayload.Delta(TableDelta(handId = 10L, kind = TableDeltaKind.Action(action)))),
+        )
+        assertFalse(afterAct.isHeroTurn)
+        assertEquals(1, afterAct.actingSeat)
+        assertEquals(940L, afterAct.heroSeat?.stack)
+        assertEquals(80L, afterAct.potTotal)
+    }
+
+    @Test
+    fun ritOfferPopulatesAndClearsEligibleSeatsAcrossDealAndSnapshot() {
+        val base = TableUiState(
+            tableIdOrCode = "ROOM01",
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.FLOP,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Alice", stack = 1000L, status = SeatStatus.ALL_IN),
+                SeatView(seat = 1, userId = 2L, displayName = "Bob", stack = 1000L, status = SeatStatus.ALL_IN),
+                SeatView(seat = 2, userId = 3L, displayName = "Carol", stack = 500L, status = SeatStatus.FOLDED),
+            ),
+        )
+
+        val afterOffer = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 4L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.RitOffer(
+                            RitOfferEvent(
+                                timeoutMs = 8_000,
+                                eligibleSeats = listOf(0, 1),
+                                isResolved = false,
+                                accepted = false,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(afterOffer.ritOffered)
+        assertEquals(8_000, afterOffer.ritRemainingMs)
+        assertEquals(listOf(0, 1), afterOffer.ritEligibleSeats)
+
+        // Snapshot with ritOffered=false clears ritEligibleSeats
+        val afterSnapNoRit = TableStateReducer.reduce(
+            afterOffer,
+            ServerEnvelope(
+                serverSeq = 5L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(handId = 10L, street = Street.TURN, ritOffered = false, seats = base.seats),
+                ),
+            ),
+        )
+        assertFalse(afterSnapNoRit.ritOffered)
+        assertTrue(afterSnapNoRit.ritEligibleSeats.isEmpty())
+
+        // Deal also clears ritEligibleSeats
+        val afterDeal = TableStateReducer.reduce(
+            afterOffer,
+            ServerEnvelope(
+                serverSeq = 6L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Deal(DealEvent(street = Street.TURN)),
+                    ),
+                ),
+            ),
+        )
+        assertFalse(afterDeal.ritOffered)
+        assertTrue(afterDeal.ritEligibleSeats.isEmpty())
+    }
+
+    @Test
+    fun doubleBoardAwardRabbitHuntAndSnapshotStaleAwardClearing() {
+        val base = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.RIVER,
+            rabbitHuntAvailable = true,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Alice", stack = 1000L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Bob", stack = 1000L, status = SeatStatus.ACTIVE),
+            ),
+        )
+
+        val awardEvent = DoubleBoardAwardEvent(
+            awards = listOf(
+                BoardPotAward(
+                    boardIndex = 0,
+                    potIndex = 0,
+                    winnerSeats = listOf(0),
+                    amountEach = 500L,
+                    handDescription = "Flush, Ace high",
+                ),
+                BoardPotAward(
+                    boardIndex = 1,
+                    potIndex = 0,
+                    winnerSeats = listOf(1),
+                    amountEach = 500L,
+                    handDescription = "Two Pair",
+                ),
+            ),
+            revealedHands = listOf(
+                RevealedHand(seat = 1, cards = listOf(PokerCard(12), PokerCard(25))),
+            ),
+        )
+
+        val afterAward = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 7L,
+                payload = ServerPayload.Delta(TableDelta(handId = 10L, kind = TableDeltaKind.Award(awardEvent))),
+            ),
+        )
+        assertEquals(Street.SHOWDOWN, afterAward.street)
+        assertNull(afterAward.actingSeat)
+        assertEquals(2, afterAward.lastAwards.size)
+        assertEquals(listOf(PokerCard(12), PokerCard(25)), afterAward.seats.first { it.seat == 1 }.holeCards)
+        assertTrue(afterAward.lastActionBanner.orEmpty().contains("Alice won 500"))
+
+        val afterRabbit = TableStateReducer.reduce(
+            afterAward,
+            ServerEnvelope(
+                serverSeq = 8L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.RabbitHunt(
+                            RabbitHuntEvent(
+                                fromStreet = Street.TURN,
+                                cards = listOf(PokerCard(40), PokerCard(41)),
+                                notDealt = false,
+                                requestedBySeat = 0,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf(PokerCard(40), PokerCard(41)), afterRabbit.rabbitHuntCards)
+        assertFalse(afterRabbit.rabbitHuntAvailable)
+
+        // Same handId on SHOWDOWN preserves awards & rabbit hunt
+        val sameHandSnap = TableStateReducer.reduce(
+            afterRabbit,
+            ServerEnvelope(
+                serverSeq = 9L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(handId = 10L, street = Street.SHOWDOWN, seats = afterRabbit.seats),
+                ),
+            ),
+        )
+        assertEquals(2, sameHandSnap.lastAwards.size)
+        assertEquals(2, sameHandSnap.rabbitHuntCards.size)
+
+        // New handId snapshot clears stale awards & rabbit hunt
+        val newHandSnap = TableStateReducer.reduce(
+            afterRabbit,
+            ServerEnvelope(
+                serverSeq = 10L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(handId = 11L, street = Street.PREFLOP, seats = afterRabbit.seats),
+                ),
+            ),
+        )
+        assertTrue(newHandSnap.lastAwards.isEmpty())
+        assertTrue(newHandSnap.rabbitHuntCards.isEmpty())
+    }
+
+    @Test
+    fun chatTextAndPresetReactionUpdateFeedAndSeatReactions() {
+        val base = TableUiState(tableIdOrCode = "1", heroUserId = 1L)
+
+        val afterText = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 1L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 2,
+                                senderUserId = 3L,
+                                senderName = "Carol",
+                                content = ChatContent.Text("Nice call!"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, afterText.chatMessages.size)
+        assertFalse(afterText.chatMessages[0].isReaction)
+        assertEquals("Nice call!", afterText.chatMessages[0].text)
+        assertTrue(afterText.seatReactions.isEmpty())
+
+        val afterReaction = TableStateReducer.reduce(
+            afterText,
+            ServerEnvelope(
+                serverSeq = 2L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 1,
+                                senderUserId = 2L,
+                                senderName = "Bob",
+                                content = ChatContent.PresetReaction(PresetReaction.FIRE.id),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(2, afterReaction.chatMessages.size)
+        assertTrue(afterReaction.chatMessages[1].isReaction)
+        assertEquals(PresetReaction.FIRE.label, afterReaction.seatReactions[1])
+    }
+
+    @Test
+    fun actionAckRejectionAndSessionNoticesUpdateStateProperly() {
+        val base = TableUiState(tableIdOrCode = "1", heroUserId = 1L, pendingActionMsgId = 99L)
+
+        val afterReject = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 1L,
+                payload = ServerPayload.Ack(
+                    ActionAck(
+                        clientMsgId = 99L,
+                        handId = 10L,
+                        turnToken = 3L,
+                        accepted = false,
+                        reason = ActionRejectReason.STALE_TURN,
+                    ),
+                ),
+            ),
+        )
+        assertNull(afterReject.pendingActionMsgId)
+        assertEquals("Action rejected: Turn expired", afterReject.noticeBanner)
+
+        val afterPaused = TableStateReducer.reduce(
+            afterReject,
+            ServerEnvelope(
+                serverSeq = 2L,
+                payload = ServerPayload.Notice(SessionNotice.TablePaused("Out of hosting credits", zeroBalance = true)),
+            ),
+        )
+        assertTrue(afterPaused.isPaused)
+        assertEquals("Table paused: Out of hosting credits", afterPaused.noticeBanner)
+
+        val afterResync = TableStateReducer.reduce(
+            afterPaused,
+            ServerEnvelope(
+                serverSeq = 3L,
+                payload = ServerPayload.Notice(SessionNotice.NeedsSnapshotResync(expectedSeq = 1L)),
+            ),
+        )
+        assertEquals("Resyncing table state...", afterResync.noticeBanner)
+
+        // Decode TakenOverByNewDevice from wire bytes and verify reducer state
+        val msg = "Replaced by new login".toByteArray()
+        val takeOverBody = byteArrayOf(0x0A, msg.size.toByte()) + msg
+        val noticeBody = byteArrayOf(0x12, takeOverBody.size.toByte()) + takeOverBody
+        val wireEnv = byteArrayOf(0x08, 0x04, 0x42, noticeBody.size.toByte()) + noticeBody
+        val decodedTakeOver = ProtoCodec.decodeServerEnvelope(wireEnv)
+        assertNotNull(decodedTakeOver.payload)
+
+        val afterTakeOver = TableStateReducer.reduce(afterResync, decodedTakeOver)
+        assertTrue(afterTakeOver.takenOverByOtherDevice)
+        assertEquals("Session taken over by another device", afterTakeOver.noticeBanner)
+        assertEquals("Session taken over by another device", afterTakeOver.statusBanner)
+    }
+
+    @Test
+    fun protoCodecBoundaryValuesPlo4UnknownFieldsAndActionAckRejections() {
+        // Test PLO4 4 hole cards, max Long / u64::MAX varints, empty strings, DoubleBoardAward with oddChipSeat=0,
+        // ActionAck rejection reasons, and unknown wire fields (varint, 64-bit, length-delimited, 32-bit) skipping.
+        val seatBytes = ByteArrayOutputStream().apply {
+            // unknown varint field 99 = 123 (tag (99 << 3) | 0 = 792 = [0x98, 0x06])
+            write(byteArrayOf(0x98.toByte(), 0x06, 0x7B))
+            // field 1: seat = 0 (omitted)
+            // field 2: user_id = Long.MAX_VALUE
+            write(byteArrayOf(0x10, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F))
+            // field 3: display_name = "" (empty string)
+            write(byteArrayOf(0x1A, 0x00))
+            // field 7: hole_cards = 4 PLO4 cards [0, 13, 26, 51]
+            write(byteArrayOf(0x3A, 0x04, 0x00, 0x0D, 0x1A, 0x33))
+            // field 8: hole_card_count = 4
+            write(byteArrayOf(0x40, 0x04))
+        }.toByteArray()
+
+        val snapBytes = ByteArrayOutputStream().apply {
+            // unknown 64-bit fixed field 98 (wire type 1)
+            write(byteArrayOf(0x89.toByte(), 0x06, 1, 2, 3, 4, 5, 6, 7, 8))
+            // unknown 32-bit fixed field 97 (wire type 5)
+            write(byteArrayOf(0x8D.toByte(), 0x06, 1, 2, 3, 4))
+            // field 1: table_id = ""
+            write(byteArrayOf(0x0A, 0x00))
+            // field 3: variant = PLO4 (1)
+            write(byteArrayOf(0x18, 0x01))
+            // field 4: max_seats = 9
+            write(byteArrayOf(0x20, 0x09))
+            // field 8: hand_id = u64::MAX (-1L)
+            write(byteArrayOf(0x40, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x01))
+            // field 20: seat
+            write(byteArrayOf(0xA2.toByte(), 0x01, seatBytes.size.toByte()))
+            write(seatBytes)
+        }.toByteArray()
+
+        val envBytes = ByteArrayOutputStream().apply {
+            // unknown length-delimited field 99
+            write(byteArrayOf(0x9A.toByte(), 0x06, 0x03, 0x41, 0x42, 0x43))
+            // field 1: server_seq = 42
+            write(byteArrayOf(0x08, 0x2A))
+            // field 3: Snapshot
+            write(byteArrayOf(0x1A, snapBytes.size.toByte()))
+            write(snapBytes)
+        }.toByteArray()
+
+        val decoded = ProtoCodec.decodeServerEnvelope(envBytes)
+        assertEquals(42L, decoded.serverSeq)
+        val snap = (decoded.payload as ServerPayload.Snapshot).snapshot
+        assertEquals("", snap.tableId)
+        assertEquals(GameVariant.PLO4, snap.variant)
+        assertEquals(9, snap.maxSeats)
+        assertEquals(-1L, snap.handId)
+        assertEquals(1, snap.seats.size)
+        assertEquals(Long.MAX_VALUE, snap.seats[0].userId)
+        assertEquals("", snap.seats[0].displayName)
+        assertEquals(4, snap.seats[0].holeCardCount)
+        assertEquals(listOf(PokerCard(0), PokerCard(13), PokerCard(26), PokerCard(51)), snap.seats[0].holeCards)
+
+        // Verify ActionAck rejected decode with TABLE_PAUSED (5)
+        val ackBody = byteArrayOf(0x08, 0x07, 0x30, 0x05)
+        val ackEnv = ProtoCodec.decodeServerEnvelope(byteArrayOf(0x08, 0x2B, 0x2A, ackBody.size.toByte()) + ackBody)
+        val ack = (ackEnv.payload as ServerPayload.Ack).ack
+        assertEquals(7L, ack.clientMsgId)
+        assertFalse(ack.accepted)
+        assertEquals(ActionRejectReason.TABLE_PAUSED, ack.reason)
+    }
+
+    @Test
+    fun decodeRabbitHuntRespectsProto3DefaultFalseAndWaiting() {
+        // In Proto3, RabbitHuntEvent { from_street: Waiting (0), cards: [10], not_dealt: false, requested_by_seat: 1 }
+        // omits from_street (0) and not_dealt (false) on the wire.
+        val rhBody = byteArrayOf(
+            0x12, 0x01, 0x0A, // field 2: cards = [10]
+            0x20, 0x01, // field 4: requested_by_seat = 1
+        )
+        val deltaRh = byteArrayOf(0x08, 0x0C, 0x32, rhBody.size.toByte()) + rhBody
+        val envRh = ProtoCodec.decodeServerEnvelope(
+            byteArrayOf(0x08, 0x02, 0x22, deltaRh.size.toByte()) + deltaRh,
+        )
+        val rh = ((envRh.payload as ServerPayload.Delta).delta.kind as TableDeltaKind.RabbitHunt).event
+        assertEquals(Street.WAITING, rh.fromStreet)
+        assertFalse("Proto3 omitted boolean field 3 must decode as false", rh.notDealt)
+        assertEquals(listOf(PokerCard(10)), rh.cards)
+    }
+
+    @Test
+    fun tableStateReducerIgnoresStaleOutOfOrderDeltaAndMismatchedActionAck() {
+        val current = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = 20L,
+            street = Street.TURN,
+            potTotalOverride = 500L,
+            actingSeat = 1,
+            pendingActionMsgId = 100L,
+            lastServerSeq = 10L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Alice", stack = 750L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Bob", stack = 750L, status = SeatStatus.ACTIVE),
+            ),
+        )
+
+        // Late ActionAck for an older timed-out msgId (99L) must not clear current pendingActionMsgId (100L).
+        val afterMismatchedAck = TableStateReducer.reduce(
+            current,
+            ServerEnvelope(
+                serverSeq = 10L,
+                payload = ServerPayload.Ack(
+                    ActionAck(clientMsgId = 99L, handId = 20L, turnToken = 1L, accepted = true),
+                ),
+            ),
+        )
+        assertEquals(100L, afterMismatchedAck.pendingActionMsgId)
+
+        // Out-of-order / stale TableDelta with serverSeq=5 (< lastServerSeq=10) must be ignored.
+        val afterStaleDelta = TableStateReducer.reduce(
+            current,
+            ServerEnvelope(
+                serverSeq = 5L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 19L,
+                        kind = TableDeltaKind.Deal(
+                            DealEvent(street = Street.PREFLOP, potTotal = 30L, nextActorSeat = 0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(20L, afterStaleDelta.handId)
+        assertEquals(Street.TURN, afterStaleDelta.street)
+        assertEquals(500L, afterStaleDelta.potTotal)
+        assertEquals(1, afterStaleDelta.actingSeat)
+    }
+}
