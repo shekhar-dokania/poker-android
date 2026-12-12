@@ -88,10 +88,11 @@ import com.example.clubpoker.data.RecentTableEntry
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.TableCreationDefaults
+import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.TerminatedTableSummary
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
-import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.ui.billing.formatCredits
 import com.example.clubpoker.ui.common.ActiveServerPill
 import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
@@ -1024,7 +1025,6 @@ private fun CreateTableBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
-    var tableName by remember { mutableStateOf("${session.displayName}'s Table") }
     var variant by remember { mutableStateOf(saved.variant) }
     var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
     var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
@@ -1033,11 +1033,13 @@ private fun CreateTableBottomSheet(
     var maxBuyinText by remember { mutableStateOf(saved.maxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
     var timebankInitialMs by remember { mutableLongStateOf(saved.timebankInitialMs) }
+    var timebankMaxChips by remember { mutableIntStateOf(saved.timebankMaxChips.coerceIn(1, 10)) }
     var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
     var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
     var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
     var allowUtgStraddle by remember { mutableStateOf(saved.allowUtgStraddle) }
     var allowMissStraddle by remember { mutableStateOf(saved.allowMississippiStraddle) }
+    var requireBuyinApproval by remember { mutableStateOf(saved.requireBuyinApproval) }
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -1055,17 +1057,6 @@ private fun CreateTableBottomSheet(
         ) {
             Text("Create Private Table", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-            OutlinedTextField(
-                value = tableName,
-                onValueChange = {
-                    tableName = it.take(64)
-                    error = null
-                },
-                label = { Text("Table Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
             // Variant selector
             Row(
                 modifier = Modifier
@@ -1073,13 +1064,13 @@ private fun CreateTableBottomSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GameVariant.entries.forEach { v ->
+                TableVariantOption.entries.forEach { v ->
                     FilterChip(
                         selected = variant == v,
                         onClick = { variant = v },
                         label = {
                             Text(
-                                text = if (v == GameVariant.NLH) "Texas Hold'em (NLH)" else "Omaha (PLO4)",
+                                text = v.displayLabel,
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -1175,7 +1166,7 @@ private fun CreateTableBottomSheet(
             }
 
             if (actionClockMs != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1190,6 +1181,24 @@ private fun CreateTableBottomSheet(
                                 onClick = { timebankInitialMs = ms },
                                 label = { Text(label, maxLines = 1, softWrap = false) },
                             )
+                        }
+                    }
+                    if (timebankInitialMs > 0L) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("TB Chips:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                            listOf(1, 2, 3, 5).forEach { chips ->
+                                FilterChip(
+                                    selected = timebankMaxChips == chips,
+                                    onClick = { timebankMaxChips = chips },
+                                    label = { Text("$chips×", maxLines = 1, softWrap = false) },
+                                )
+                            }
                         }
                     }
                     Text(
@@ -1254,20 +1263,24 @@ private fun CreateTableBottomSheet(
                 Switch(checked = allowMissStraddle, onCheckedChange = { allowMissStraddle = it })
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = requireBuyinApproval, onCheckedChange = { requireBuyinApproval = it })
+            }
+
             if (error != null) {
                 Text(error.orEmpty(), color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
             }
 
             Button(
                 onClick = {
-                    val trimmedName = tableName.trim()
                     val minBuyin = minBuyinText.toLongOrNull()
                     val maxBuyin = maxBuyinText.toLongOrNull()
                     when {
-                        trimmedName.isEmpty() -> {
-                            error = "Table name cannot be empty"
-                            return@Button
-                        }
                         smallBlind <= 0L || smallBlind >= bigBlind -> {
                             error = "Small blind must be positive and less than big blind"
                             return@Button
@@ -1286,12 +1299,16 @@ private fun CreateTableBottomSheet(
                         }
                     }
 
+                    val autoName = formatAutoTableName(variant.wireValue, smallBlind, bigBlind)
+                    val resolvedTbMs = if (actionClockMs != null) timebankInitialMs else 0L
+                    val resolvedTbChips = if (resolvedTbMs > 0L) timebankMaxChips else 0
+
                     scope.launch {
                         creating = true
                         error = null
                         val params = CreateTableParams(
-                            tableName = trimmedName,
-                            variant = variant,
+                            tableName = autoName,
+                            variant = variant.wireValue,
                             maxSeats = maxSeats,
                             smallBlind = smallBlind,
                             bigBlind = bigBlind,
@@ -1303,8 +1320,10 @@ private fun CreateTableBottomSheet(
                             allowRabbitHunt = allowRabbit,
                             allowUtgStraddle = allowUtgStraddle,
                             allowMississippiStraddle = allowMissStraddle,
-                            timebankInitialMs = if (actionClockMs != null) timebankInitialMs else 0L,
+                            timebankInitialMs = resolvedTbMs,
+                            timebankMaxChips = resolvedTbChips,
                             timebankReplenishHands = 10,
+                            requireBuyinApproval = requireBuyinApproval,
                         )
                         api.createStandaloneTable(session.serverUrl, session.accessToken, params)
                             .onSuccess {
@@ -1323,9 +1342,11 @@ private fun CreateTableBottomSheet(
                                         allowUtgStraddle = allowUtgStraddle,
                                         allowMississippiStraddle = allowMissStraddle,
                                         timebankInitialMs = timebankInitialMs,
+                                        timebankMaxChips = timebankMaxChips,
+                                        requireBuyinApproval = requireBuyinApproval,
                                     ),
                                 )
-                                onCreated(it, trimmedName)
+                                onCreated(it, autoName)
                             }
                             .onFailure {
                                 creating = false

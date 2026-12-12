@@ -89,7 +89,8 @@ import kotlin.math.roundToInt
 fun HandReplayScreen(
     api: PokerApiClient,
     session: UserSession,
-    handId: Long,
+    handId: Long = 0L,
+    shareSlug: String? = null,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -101,9 +102,9 @@ fun HandReplayScreen(
     var showShareSheet by remember { mutableStateOf(false) }
     var showTextLog by remember { mutableStateOf(false) }
 
-    var stepIndex by remember(handId) { mutableIntStateOf(0) }
-    var isPlaying by remember(handId) { mutableStateOf(false) }
-    var fastSpeed by remember(handId) { mutableStateOf(false) }
+    var stepIndex by remember(handId, shareSlug) { mutableIntStateOf(0) }
+    var isPlaying by remember(handId, shareSlug) { mutableStateOf(false) }
+    var fastSpeed by remember(handId, shareSlug) { mutableStateOf(false) }
 
     val totalSteps = replay?.timeline?.size ?: 0
 
@@ -126,7 +127,12 @@ fun HandReplayScreen(
         scope.launch {
             loading = true
             errorMessage = null
-            api.getHandReplay(session.serverUrl, session.accessToken, handId)
+            val result = if (!shareSlug.isNullOrBlank()) {
+                api.getSharedHandReplay(session.serverUrl, shareSlug)
+            } else {
+                api.getHandReplay(session.serverUrl, session.accessToken, handId)
+            }
+            result
                 .onSuccess { loaded ->
                     replay = loaded
                     stepIndex = 0
@@ -139,7 +145,7 @@ fun HandReplayScreen(
         }
     }
 
-    LaunchedEffect(handId, session.accessToken, session.serverUrl) {
+    LaunchedEffect(handId, shareSlug, session.accessToken, session.serverUrl) {
         loadReplay()
     }
 
@@ -159,8 +165,9 @@ fun HandReplayScreen(
                 },
                 title = {
                     Column {
+                        val displayHandId = replay?.handId?.takeIf { it > 0L } ?: handId
                         Text(
-                            text = "Hand #$handId Replay",
+                            text = if (displayHandId > 0L) "Hand #$displayHandId Replay" else "Shared Hand Replay",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -673,12 +680,15 @@ fun HandReplayScreen(
     }
 
     if (showShareSheet) {
-        ShareHandBottomSheet(
-            api = api,
-            session = session,
-            handId = handId,
-            onDismiss = { showShareSheet = false },
-        )
+        val shareHandId = replay?.handId?.takeIf { it > 0L } ?: handId
+        if (shareHandId > 0L) {
+            ShareHandBottomSheet(
+                api = api,
+                session = session,
+                handId = shareHandId,
+                onDismiss = { showShareSheet = false },
+            )
+        }
     }
 }
 
@@ -950,8 +960,9 @@ private fun ShareHandBottomSheet(
                             anonymizeNames = anonymizeNames,
                             showSharerHoleCards = showSharerHoleCards,
                         ).onSuccess { resp ->
-                            val cleanPath = if (resp.path.startsWith("/")) resp.path else "/${resp.path}"
-                            shareUrl = "${session.serverUrl.trimEnd('/')}$cleanPath"
+                            val cleanBase = session.serverUrl.trim().trimEnd('/')
+                            val cleanPath = if (resp.path.startsWith("/")) resp.path else "/h/${resp.slug}"
+                            shareUrl = "$cleanBase$cleanPath"
                         }.onFailure { err ->
                             error = err.message ?: "Failed to create share link"
                         }

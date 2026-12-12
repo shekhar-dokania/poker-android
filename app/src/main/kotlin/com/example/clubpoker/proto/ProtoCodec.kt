@@ -417,6 +417,10 @@ object ProtoCodec {
         var isAllInRunout = false
         var postHandRemainingMs = 0
         var isTimebankActive = false
+        var isRoe = false
+        var requireBuyinApproval = false
+        var pendingBuyinRequestCount = 0
+        var timebankChipMs = 0
 
         r.forEachField { field, wire ->
             when (field) {
@@ -452,6 +456,10 @@ object ProtoCodec {
                 30 -> { isAllInRunout = r.readVarint() != 0L; true }
                 31 -> { postHandRemainingMs = r.readVarint().toInt(); true }
                 32 -> { isTimebankActive = r.readVarint() != 0L; true }
+                33 -> { isRoe = r.readVarint() != 0L; true }
+                34 -> { requireBuyinApproval = r.readVarint() != 0L; true }
+                35 -> { pendingBuyinRequestCount = r.readVarint().toInt(); true }
+                36 -> { timebankChipMs = r.readVarint().toInt(); true }
                 else -> false
             }
         }
@@ -488,6 +496,10 @@ object ProtoCodec {
             isAllInRunout = isAllInRunout,
             postHandRemainingMs = postHandRemainingMs,
             isTimebankActive = isTimebankActive,
+            isRoe = isRoe,
+            requireBuyinApproval = requireBuyinApproval,
+            pendingBuyinRequestCount = pendingBuyinRequestCount,
+            timebankChipMs = timebankChipMs,
         )
     }
 
@@ -518,6 +530,7 @@ object ProtoCodec {
         var isStraddling = false
         var avatarId = ""
         var equityBps: Int? = null
+        var timebankChips = 0
 
         r.forEachField { field, _ ->
             when (field) {
@@ -534,6 +547,7 @@ object ProtoCodec {
                 11 -> { isStraddling = r.readVarint() != 0L; true }
                 12 -> { avatarId = r.readString(); true }
                 13 -> { equityBps = r.readVarint().toInt(); true }
+                14 -> { timebankChips = r.readVarint().toInt(); true }
                 else -> false
             }
         }
@@ -551,6 +565,7 @@ object ProtoCodec {
             isStraddling = isStraddling,
             avatarId = avatarId,
             equityBps = equityBps,
+            timebankChips = timebankChips,
         )
     }
 

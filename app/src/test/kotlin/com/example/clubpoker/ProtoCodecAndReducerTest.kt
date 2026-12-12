@@ -2,6 +2,7 @@ package com.example.clubpoker
 
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.TableCreationDefaults
+import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.proto.ActionAck
 import com.example.clubpoker.proto.ActionApplied
@@ -31,6 +32,7 @@ import com.example.clubpoker.proto.TableDeltaKind
 import com.example.clubpoker.proto.TableSnapshot
 import com.example.clubpoker.ui.table.LowCreditsAlert
 import com.example.clubpoker.ui.table.PresetReaction
+import com.example.clubpoker.ui.table.SeatActionBadge
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
 import org.junit.Assert.assertEquals
@@ -1206,5 +1208,174 @@ class ProtoCodecAndReducerTest {
 
         store.saveTableCreationDefaults(TableCreationDefaults(timebankInitialMs = 60_000L))
         assertEquals(60_000L, store.loadTableCreationDefaults().timebankInitialMs)
+
+        store.saveTableCreationDefaults(
+            TableCreationDefaults(
+                variant = TableVariantOption.ROE,
+                timebankInitialMs = 30_000L,
+                timebankMaxChips = 5,
+                requireBuyinApproval = true,
+            ),
+        )
+        val reloaded = store.loadTableCreationDefaults()
+        assertEquals(TableVariantOption.ROE, reloaded.variant)
+        assertEquals(5, reloaded.timebankMaxChips)
+        assertTrue(reloaded.requireBuyinApproval)
+    }
+
+    @Test
+    fun decodeTableSnapshotFields33To36AndSeatViewField14AndPropagateToUiState() {
+        fun ByteArrayOutputStream.writeVarint(value: Long) {
+            var v = value
+            while ((v and 0x7FL.inv()) != 0L) {
+                write(((v and 0x7F) or 0x80).toInt())
+                v = v ushr 7
+            }
+            write((v and 0x7F).toInt())
+        }
+        fun ByteArrayOutputStream.writeTagVarint(field: Int, value: Long) {
+            writeVarint((field shl 3).toLong())
+            writeVarint(value)
+        }
+
+        val seatBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 2L) // seat = 2
+            writeTagVarint(2, 77L) // userId = 77
+            writeTagVarint(6, SeatStatus.ACTIVE.wire.toLong())
+            writeTagVarint(14, 3L) // timebank_chips = 3
+        }.toByteArray()
+
+        val snapBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(3, GameVariant.PLO4.wire.toLong())
+            writeTagVarint(8, 42L) // handId
+            // field 20 (wire type 2) = SeatView
+            writeVarint(((20 shl 3) or 2).toLong())
+            writeVarint(seatBytes.size.toLong())
+            write(seatBytes)
+            writeTagVarint(33, 1L) // is_roe = true
+            writeTagVarint(34, 1L) // require_buyin_approval = true
+            writeTagVarint(35, 4L) // pending_buyin_request_count = 4
+            writeTagVarint(36, 30_000L) // timebank_chip_ms = 30_000
+        }.toByteArray()
+
+        val envBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 9L)
+            writeVarint(((3 shl 3) or 2).toLong())
+            writeVarint(snapBytes.size.toLong())
+            write(snapBytes)
+        }.toByteArray()
+
+        val env = ProtoCodec.decodeServerEnvelope(envBytes)
+        val snap = (env.payload as ServerPayload.Snapshot).snapshot
+        assertEquals(GameVariant.PLO4, snap.variant)
+        assertTrue(snap.isRoe)
+        assertTrue(snap.requireBuyinApproval)
+        assertEquals(4, snap.pendingBuyinRequestCount)
+        assertEquals(30_000, snap.timebankChipMs)
+        assertEquals(3, snap.seats.first { it.seat == 2 }.timebankChips)
+
+        val state = TableStateReducer.reduce(TableUiState(tableIdOrCode = "1", heroUserId = 77L), env)
+        assertTrue(state.isRoe)
+        assertTrue(state.requireBuyinApproval)
+        assertEquals(4, state.pendingBuyinRequestCount)
+        assertEquals(30_000, state.timebankChipMs)
+        assertEquals(3, state.heroSeat?.timebankChips)
+    }
+
+    @Test
+    fun cleanIdleSnapshotClearsStaleShowdownBannerRevealedHandsAndHeroCards() {
+        val dirtyState = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.SHOWDOWN,
+            seats = listOf(
+                SeatView(
+                    seat = 0,
+                    userId = 1L,
+                    displayName = "Alice",
+                    stack = 1200L,
+                    status = SeatStatus.ACTIVE,
+                    holeCards = listOf(PokerCard(51), PokerCard(38)),
+                    holeCardCount = 2,
+                ),
+                SeatView(
+                    seat = 1,
+                    userId = 2L,
+                    displayName = "Bob",
+                    stack = 800L,
+                    status = SeatStatus.ACTIVE,
+                    holeCards = listOf(PokerCard(12), PokerCard(25)),
+                    holeCardCount = 2,
+                ),
+            ),
+            lastAwards = listOf(
+                BoardPotAward(
+                    boardIndex = 0,
+                    potIndex = 0,
+                    winnerSeats = listOf(0),
+                    amountEach = 400L,
+                    handDescription = "Pair of Aces",
+                ),
+            ),
+            showdownRevealedSeats = setOf(0, 1),
+            showMuckChoice = ShowMask.BOTH,
+            showMuckCustomMask = 3,
+            showMuckDecidedHandId = 10L,
+            lastActionBanner = "Alice won 400",
+            seatActionBadges = mapOf(0 to SeatActionBadge("BET 100", ActionKind.BET, 5L)),
+        )
+
+        // 1. Snapshot with handId == 0L clears everything
+        val afterZeroHand = TableStateReducer.reduce(
+            dirtyState,
+            ServerEnvelope(
+                serverSeq = 10L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(
+                        handId = 0L,
+                        street = Street.WAITING,
+                        seats = listOf(
+                            SeatView(seat = 0, userId = 1L, status = SeatStatus.ACTIVE, stack = 1200L),
+                            SeatView(seat = 1, userId = 2L, status = SeatStatus.ACTIVE, stack = 800L),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(afterZeroHand.lastAwards.isEmpty())
+        assertTrue(afterZeroHand.showdownRevealedSeats.isEmpty())
+        assertNull(afterZeroHand.showMuckChoice)
+        assertEquals(0, afterZeroHand.showMuckCustomMask)
+        assertNull(afterZeroHand.showMuckDecidedHandId)
+        assertNull(afterZeroHand.lastActionBanner)
+        assertTrue(afterZeroHand.seatActionBadges.isEmpty())
+        assertTrue(afterZeroHand.heroSeat?.holeCards.orEmpty().isEmpty())
+
+        // 2. Same handId snapshot with empty boardA, empty holeCards & holeCardCount == 0, actingSeat == null
+        val afterCleanIdleSameHand = TableStateReducer.reduce(
+            dirtyState,
+            ServerEnvelope(
+                serverSeq = 11L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(
+                        handId = 10L,
+                        street = Street.WAITING,
+                        boardA = emptyList(),
+                        actingSeat = null,
+                        seats = listOf(
+                            SeatView(seat = 0, userId = 1L, status = SeatStatus.ACTIVE, stack = 1200L),
+                            SeatView(seat = 1, userId = 2L, status = SeatStatus.ACTIVE, stack = 800L),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(afterCleanIdleSameHand.lastAwards.isEmpty())
+        assertTrue(afterCleanIdleSameHand.showdownRevealedSeats.isEmpty())
+        assertNull(afterCleanIdleSameHand.showMuckChoice)
+        assertNull(afterCleanIdleSameHand.showMuckDecidedHandId)
+        assertNull(afterCleanIdleSameHand.lastActionBanner)
+        assertTrue(afterCleanIdleSameHand.heroSeat?.holeCards.orEmpty().isEmpty())
     }
 }

@@ -313,12 +313,16 @@ class TableViewModel(
         viewModelScope.launch {
             api.seatPlayer(
                 baseUrl = session.serverUrl,
-                authJwt = session.accessToken,
+                authJwt = currentToken(),
                 tableIdOrCode = _uiState.value.tableIdOrCode,
                 seat = seatIndex,
                 buyin = buyin,
                 displayName = session.displayName,
-            ).onFailure { err ->
+            ).onSuccess { res ->
+                if (res.pendingApproval) {
+                    showTransientNotice("Buy-in request sent to host for approval")
+                }
+            }.onFailure { err ->
                 showTransientNotice(err.message ?: "Failed to sit down")
             }
         }
@@ -337,14 +341,14 @@ class TableViewModel(
         viewModelScope.launch {
             api.topUpAtTable(
                 baseUrl = session.serverUrl,
-                authJwt = session.accessToken,
+                authJwt = currentToken(),
                 tableIdOrCode = _uiState.value.tableIdOrCode,
                 amount = amount,
             ).onSuccess { res ->
-                val msg = if (res.pending) {
-                    "Queued +${res.amount} chips (added after this hand)"
-                } else {
-                    "Added +${res.amount} chips to your stack"
+                val msg = when {
+                    res.pendingApproval -> "Reload request sent to host for approval"
+                    res.pending -> "Queued +${res.amount} chips (added after this hand)"
+                    else -> "Added +${res.amount} chips to your stack"
                 }
                 showTransientNotice(msg)
             }.onFailure { err ->
@@ -392,7 +396,7 @@ class TableViewModel(
     fun activateTimebank() {
         val st = _uiState.value
         val hero = st.heroSeat ?: return
-        if (!st.isHeroTurn || st.isTimebankActive || st.isDisconnectGrace || hero.timebankRemainingMs <= 0) {
+        if (!st.isHeroTurn || st.isDisconnectGrace || hero.timebankChips <= 0) {
             return
         }
         val msgId = ws.sendActivateTimebank(st.handId, st.turnToken)
@@ -757,6 +761,73 @@ class TableViewModel(
             showTransientNotice("Not connected — buy-in decision not sent")
         } else {
             showTransientNotice(if (approved) "Buy-in approved" else "Buy-in rejected")
+        }
+    }
+
+    fun loadBuyinRequests() {
+        val st = _uiState.value
+        if (!st.canManageTable) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(buyinRequestsLoading = true, buyinRequestsError = null) }
+            api.listBuyinRequests(
+                baseUrl = session.serverUrl,
+                authJwt = currentToken(),
+                tableIdOrCode = st.tableIdOrCode,
+            ).onSuccess { list ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        buyinRequests = list,
+                        pendingBuyinRequestCount = list.size,
+                        buyinRequestsLoading = false,
+                        buyinRequestsError = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        buyinRequestsLoading = false,
+                        buyinRequestsError = err.message ?: "Unable to load buy-in requests",
+                    )
+                }
+            }
+        }
+    }
+
+    fun decideBuyinRequest(requestId: Long, approve: Boolean) {
+        val st = _uiState.value
+        if (!st.canManageTable || requestId in st.decidingBuyinRequestIds) return
+        viewModelScope.launch {
+            _uiState.update { cur ->
+                cur.copy(decidingBuyinRequestIds = cur.decidingBuyinRequestIds + requestId)
+            }
+            api.decideBuyinRequest(
+                baseUrl = session.serverUrl,
+                authJwt = currentToken(),
+                tableIdOrCode = st.tableIdOrCode,
+                requestId = requestId,
+                approve = approve,
+            ).onSuccess { res ->
+                _uiState.update { cur ->
+                    val remaining = cur.buyinRequests.filterNot { it.requestId == requestId }
+                    cur.copy(
+                        buyinRequests = remaining,
+                        pendingBuyinRequestCount = if (cur.buyinRequests.any { it.requestId == requestId }) {
+                            remaining.size
+                        } else {
+                            (cur.pendingBuyinRequestCount - 1).coerceAtLeast(0)
+                        },
+                        decidingBuyinRequestIds = cur.decidingBuyinRequestIds - requestId,
+                    )
+                }
+                val actionLabel = if (res.approved) "Approved" else "Declined"
+                val kindLabel = if (res.kind.equals("reload", ignoreCase = true)) "reload" else "buy-in"
+                showTransientNotice("$actionLabel $kindLabel (${res.amount} chips)")
+            }.onFailure { err ->
+                _uiState.update { cur ->
+                    cur.copy(decidingBuyinRequestIds = cur.decidingBuyinRequestIds - requestId)
+                }
+                showTransientNotice(err.message ?: "Failed to process request")
+            }
         }
     }
 

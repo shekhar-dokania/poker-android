@@ -3,6 +3,7 @@ package com.example.clubpoker.ui.table
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.TableControlMode
 import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.proto.PotView
 import com.example.clubpoker.proto.SeatStatus
@@ -486,6 +487,47 @@ class RealWorldActionTrayTest {
                 actingPlayerName = null,
                 seatedCount = 2,
             ),
+        )
+    }
+
+    @Test
+    fun continuousArcDragFractionClampsOverflowEndsSmoothly() {
+        assertEquals(0f, computeContinuousArcDragFraction(205f), 1e-4f)
+        assertEquals(0.5f, computeContinuousArcDragFraction(270f), 1e-4f)
+        assertEquals(1f, computeContinuousArcDragFraction(335f), 1e-4f)
+        // Left overflow clamps to 0f (min raise)
+        assertEquals(0f, computeContinuousArcDragFraction(180f), 1e-4f)
+        assertEquals(0f, computeContinuousArcDragFraction(120f), 1e-4f)
+        assertEquals(0f, computeContinuousArcDragFraction(90f), 1e-4f)
+        // Right overflow clamps to 1f (max/all-in)
+        assertEquals(1f, computeContinuousArcDragFraction(350f), 1e-4f)
+        assertEquals(1f, computeContinuousArcDragFraction(-10f), 1e-4f)
+        assertEquals(1f, computeContinuousArcDragFraction(0f), 1e-4f)
+        assertEquals(1f, computeContinuousArcDragFraction(45f), 1e-4f)
+        assertEquals(1f, computeContinuousArcDragFraction(89.9f), 1e-4f)
+    }
+
+    @Test
+    fun timebankChipLabelsRoeHeaderAndShareMessageFormatCorrectly() {
+        assertEquals(
+            "+TB 30s ×3",
+            formatTimebankActionChipLabel(timebankChipMs = 30_000, timebankRemainingMs = 90_000, timebankChips = 3),
+        )
+        assertEquals(
+            "+TB 15s ×1",
+            formatTimebankActionChipLabel(timebankChipMs = 0, timebankRemainingMs = 15_000, timebankChips = 1),
+        )
+        assertEquals("TB ×3", formatSeatTimebankChipBadge(3))
+        assertNull(formatSeatTimebankChipBadge(0))
+
+        assertEquals("ROE • NLH", formatTableHeaderVariant(isRoe = true, variant = GameVariant.NLH))
+        assertEquals("ROE • PLO4", formatTableHeaderVariant(isRoe = true, variant = GameVariant.PLO4))
+        assertEquals("NLH", formatTableHeaderVariant(isRoe = false, variant = GameVariant.NLH))
+        assertEquals("PLO4", formatTableHeaderVariant(isRoe = false, variant = GameVariant.PLO4))
+
+        assertEquals(
+            "Join my Club Poker table: https://club-poker-backend.fly.dev/t/XYZ789",
+            formatShareTableMessage("https://club-poker-backend.fly.dev/", "XYZ789"),
         )
     }
 }

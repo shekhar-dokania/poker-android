@@ -178,6 +178,10 @@ data class TableSnapshot(
     val isAllInRunout: Boolean = false,
     val postHandRemainingMs: Int = 0,
     val isTimebankActive: Boolean = false,
+    val isRoe: Boolean = false,
+    val requireBuyinApproval: Boolean = false,
+    val pendingBuyinRequestCount: Int = 0,
+    val timebankChipMs: Int = 0,
 )
 
 data class PotView(
@@ -199,6 +203,7 @@ data class SeatView(
     val isStraddling: Boolean = false,
     val avatarId: String = "",
     val equityBps: Int? = null,
+    val timebankChips: Int = 0,
 )
 
 data class TableDelta(

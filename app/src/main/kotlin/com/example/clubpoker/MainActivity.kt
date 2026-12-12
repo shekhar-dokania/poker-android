@@ -50,6 +50,7 @@ import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
+import com.example.clubpoker.data.extractTableRoomCode
 import com.example.clubpoker.data.optBool
 import com.example.clubpoker.data.optLongOrNull
 import com.example.clubpoker.data.optStringOrNull
@@ -95,7 +96,7 @@ internal sealed interface AppRoute {
     ) : AppRoute
     data class TableHands(val tableIdOrCode: String, val tableName: String) : AppRoute
     data class TableLedger(val tableIdOrCode: String, val tableName: String) : AppRoute
-    data class HandReplay(val handId: Long) : AppRoute
+    data class HandReplay(val handId: Long = 0L, val shareSlug: String? = null) : AppRoute
     data object BillingRunway : AppRoute
     data class Grievance(val initialCategory: String = "Gameplay") : AppRoute
 }
@@ -140,10 +141,12 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     "tableIdOrCode" to r.tableIdOrCode,
                     "tableName" to r.tableName,
                 )
-                is AppRoute.HandReplay -> MiniJson.objOf(
+                is AppRoute.HandReplay -> linkedMapOf<String, Any?>(
                     "type" to "HandReplay",
                     "handId" to r.handId,
-                )
+                ).apply {
+                    if (r.shareSlug != null) this["shareSlug"] = r.shareSlug
+                }
                 AppRoute.BillingRunway -> MiniJson.objOf("type" to "BillingRunway")
                 is AppRoute.Grievance -> MiniJson.objOf(
                     "type" to "Grievance",
@@ -188,9 +191,12 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                         tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
                         tableName = obj.optStringOrNull("tableName") ?: "Table",
                     )
-                    "HandReplay" -> AppRoute.HandReplay(
-                        handId = obj.optLongOrNull("handId") ?: return@mapNotNull null,
-                    )
+                    "HandReplay" -> {
+                        val hid = obj.optLongOrNull("handId") ?: 0L
+                        val slug = obj.optStringOrNull("shareSlug")
+                        if (hid <= 0L && slug.isNullOrBlank()) return@mapNotNull null
+                        AppRoute.HandReplay(handId = hid, shareSlug = slug)
+                    }
                     "BillingRunway" -> AppRoute.BillingRunway
                     "Grievance" -> AppRoute.Grievance(
                         initialCategory = obj.optStringOrNull("initialCategory") ?: "Gameplay",
@@ -204,7 +210,9 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
 
 class MainActivity : ComponentActivity() {
     private var pendingInviteCodeState = mutableStateOf<String?>(null)
+    private var pendingTableCodeState = mutableStateOf<String?>(null)
     private var pendingHandReplayIdState = mutableStateOf<Long?>(null)
+    private var pendingHandShareSlugState = mutableStateOf<String?>(null)
     private var pendingNotifLinkState = mutableStateOf<NotificationDeepLinkTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -220,8 +228,12 @@ class MainActivity : ComponentActivity() {
                 ClubPokerRoot(
                     pendingInviteCode = pendingInviteCodeState.value,
                     onConsumeInviteCode = { pendingInviteCodeState.value = null },
+                    pendingTableCode = pendingTableCodeState.value,
+                    onConsumeTableCode = { pendingTableCodeState.value = null },
                     pendingHandReplayId = pendingHandReplayIdState.value,
                     onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
+                    pendingHandShareSlug = pendingHandShareSlugState.value,
+                    onConsumeHandShareSlug = { pendingHandShareSlugState.value = null },
                     pendingNotifLink = pendingNotifLinkState.value,
                     onConsumeNotifLink = { pendingNotifLinkState.value = null },
                 )
@@ -258,37 +270,24 @@ class MainActivity : ComponentActivity() {
             SocialAuthCallbackBus.shared.dispatchUri(uriText)
             return
         }
+        val shareSlug = extractSharedHandSlug(uriText)
+        if (!shareSlug.isNullOrBlank()) {
+            pendingHandShareSlugState.value = shareSlug
+            return
+        }
         val handId = extractSharedHandId(uriText)
         if (handId != null) {
             pendingHandReplayIdState.value = handId
             return
         }
-        if (extractSharedHandSlug(uriText) != null &&
-            (dataUri.scheme.equals("https", ignoreCase = true) || dataUri.scheme.equals("http", ignoreCase = true))
-        ) {
-            openInExternalBrowser(dataUri)
+        val tableCode = extractTableRoomCode(uriText)
+        if (!tableCode.isNullOrBlank()) {
+            pendingTableCodeState.value = tableCode
             return
         }
         val code = extractClubInviteCode(uriText)
         if (!code.isNullOrBlank()) {
             pendingInviteCodeState.value = code
-        }
-    }
-
-    private fun openInExternalBrowser(uri: android.net.Uri) {
-        runCatching {
-            val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
-                .addCategory(Intent.CATEGORY_BROWSABLE)
-            val browserPkg = packageManager.queryIntentActivities(probe, 0)
-                .mapNotNull { it.activityInfo?.packageName }
-                .firstOrNull { it != packageName }
-            if (browserPkg != null) {
-                startActivity(
-                    Intent(Intent.ACTION_VIEW, uri)
-                        .addCategory(Intent.CATEGORY_BROWSABLE)
-                        .setPackage(browserPkg),
-                )
-            }
         }
     }
 }
@@ -297,8 +296,12 @@ class MainActivity : ComponentActivity() {
 private fun ClubPokerRoot(
     pendingInviteCode: String? = null,
     onConsumeInviteCode: () -> Unit = {},
+    pendingTableCode: String? = null,
+    onConsumeTableCode: () -> Unit = {},
     pendingHandReplayId: Long? = null,
     onConsumeHandReplayId: () -> Unit = {},
+    pendingHandShareSlug: String? = null,
+    onConsumeHandShareSlug: () -> Unit = {},
     pendingNotifLink: NotificationDeepLinkTarget? = null,
     onConsumeNotifLink: () -> Unit = {},
 ) {
@@ -581,11 +584,31 @@ private fun ClubPokerRoot(
         }
     }
 
+    LaunchedEffect(pendingTableCode, session.isSignedIn, session.ageVerified) {
+        val targetCode = pendingTableCode
+        if (!targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+            onConsumeTableCode()
+            openTable(
+                idOrCode = targetCode,
+                roomCode = targetCode,
+                tableName = null,
+            )
+        }
+    }
+
     LaunchedEffect(pendingHandReplayId, session.isSignedIn, session.ageVerified) {
         val targetHandId = pendingHandReplayId
         if (targetHandId != null && session.isSignedIn && session.ageVerified) {
             onConsumeHandReplayId()
-            pushRoute(AppRoute.HandReplay(targetHandId))
+            pushRoute(AppRoute.HandReplay(handId = targetHandId))
+        }
+    }
+
+    LaunchedEffect(pendingHandShareSlug, session.isSignedIn, session.ageVerified) {
+        val targetSlug = pendingHandShareSlug
+        if (!targetSlug.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+            onConsumeHandShareSlug()
+            pushRoute(AppRoute.HandReplay(shareSlug = targetSlug))
         }
     }
 
@@ -813,6 +836,7 @@ private fun ClubPokerRoot(
             api = api,
             session = session,
             handId = r.handId,
+            shareSlug = r.shareSlug,
             onBack = { popRoute() },
         )
 

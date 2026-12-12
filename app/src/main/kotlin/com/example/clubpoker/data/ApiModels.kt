@@ -1,5 +1,9 @@
 package com.example.clubpoker.data
 
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 data class GoogleProviderConfig(
     val enabled: Boolean = false,
     val clientId: String? = null,
@@ -138,7 +142,10 @@ fun resolveNotificationDeepLink(
     clubId: Long?,
     tableId: Long?,
 ): NotificationDeepLinkTarget = when (kind) {
-    "CLUB_TABLE_STARTED" -> if (tableId != null && tableId > 0L) {
+    "CLUB_TABLE_STARTED",
+    "TABLE_RESUMED",
+    "TABLE_BUYIN_REQUEST",
+    "TABLE_BUYIN_DECISION", -> if (tableId != null && tableId > 0L) {
         NotificationDeepLinkTarget.OpenTable(tableId)
     } else if (clubId != null && clubId > 0L) {
         NotificationDeepLinkTarget.OpenClubDetail(clubId)
@@ -186,18 +193,20 @@ fun extractClubInviteCode(raw: String): String? {
     }
 }
 
+private val SHARED_HAND_LINK_REGEX = Regex(
+    pattern = """^(?:clubpoker://h/|https?://[^?#]+/h/)([A-Za-z0-9_-]{1,64})/?(?:[?#].*)?$""",
+    option = RegexOption.IGNORE_CASE,
+)
+
 /**
- * Extracts a shared hand slug from a `/h/{slug}` deep link URL (e.g. `https://club-poker-backend.fly.dev/h/abc123`).
+ * Extracts a shared hand slug from a `/h/{slug}` deep link URL
+ * (`clubpoker://h/<slug>` or `https?://.../h/<slug>`).
  */
 fun extractSharedHandSlug(raw: String): String? {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty() || !trimmed.contains("/h/", ignoreCase = true)) return null
-    val slug = trimmed
-        .substringAfterLast("/h/")
-        .substringBefore('?')
-        .substringBefore('#')
-        .trim('/')
-    return slug.takeIf { it.isNotEmpty() && it.length <= 64 && it.all { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' } }
+    if (trimmed.isEmpty()) return null
+    val match = SHARED_HAND_LINK_REGEX.matchEntire(trimmed) ?: return null
+    return match.groupValues[1].takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -205,6 +214,61 @@ fun extractSharedHandSlug(raw: String): String? {
  */
 fun extractSharedHandId(raw: String): Long? =
     extractSharedHandSlug(raw)?.toLongOrNull()?.takeIf { it > 0L }
+
+private val TABLE_DEEP_LINK_REGEX = Regex(
+    pattern = """^(?:clubpoker://(?:t|table)/|https?://[^?#]+/t/)([A-Za-z0-9_-]{1,32})/?(?:[?#].*)?$""",
+    option = RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Extracts a table room code or table ID from a table deep link
+ * (`https://<host>/t/<CODE>`, `clubpoker://t/<CODE>`, `clubpoker://table/<CODE>`).
+ */
+fun extractTableRoomCode(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val match = TABLE_DEEP_LINK_REGEX.matchEntire(trimmed) ?: return null
+    val candidate = match.groupValues[1].trim()
+    return candidate.takeIf { it.isNotEmpty() && it.all { ch -> ch.isLetterOrDigit() } }?.uppercase()
+        ?: candidate.takeIf { it.isNotEmpty() }
+}
+
+data class SeatPlayerResult(
+    val pendingApproval: Boolean = false,
+    val requestId: Long? = null,
+)
+
+data class BuyinRequestItem(
+    val requestId: Long,
+    val kind: String,
+    val userId: Long,
+    val displayName: String,
+    val seat: Int,
+    val amount: Long,
+    val createdAtMs: Long,
+)
+
+data class BuyinRequestDecisionResult(
+    val requestId: Long,
+    val approved: Boolean,
+    val kind: String,
+    val userId: Long,
+    val amount: Long,
+)
+
+/**
+ * Formats an automatic table name from the chosen variant, blinds, and current local time
+ * (e.g. `"NLH 10/20 • 12:43 AM"`).
+ */
+fun formatAutoTableName(
+    variant: String,
+    smallBlind: Long,
+    bigBlind: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+): String {
+    val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(nowMillis))
+    return "${variant.trim().uppercase()} $smallBlind/$bigBlind • $time"
+}
 
 data class CreatedClub(
     val clubId: Long,

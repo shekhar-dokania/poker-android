@@ -2,7 +2,6 @@ package com.example.clubpoker.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.example.clubpoker.proto.GameVariant
 
 enum class BuyInPreference(val key: String) {
     MIN("min"),
@@ -16,8 +15,27 @@ enum class BuyInPreference(val key: String) {
     }
 }
 
+enum class TableVariantOption(
+    val wireValue: String,
+    val shortLabel: String,
+    val displayLabel: String,
+) {
+    NLH("NLH", "NLH", "Texas Hold'em (NLH)"),
+    PLO4("PLO4", "PLO4", "Omaha (PLO4)"),
+    ROE("ROE", "ROE", "ROE (NLH / PLO4)"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): TableVariantOption = when (raw?.trim()?.uppercase()) {
+            "PLO4" -> PLO4
+            "ROE" -> ROE
+            else -> NLH
+        }
+    }
+}
+
 data class TableCreationDefaults(
-    val variant: GameVariant = GameVariant.NLH,
+    val variant: TableVariantOption = TableVariantOption.NLH,
     val maxSeats: Int = 6,
     val smallBlind: Long = 10L,
     val bigBlind: Long = 20L,
@@ -30,6 +48,8 @@ data class TableCreationDefaults(
     val allowUtgStraddle: Boolean = false,
     val allowMississippiStraddle: Boolean = false,
     val timebankInitialMs: Long = 30_000L,
+    val timebankMaxChips: Int = 3,
+    val requireBuyinApproval: Boolean = false,
 )
 
 enum class TableControlMode(val key: String) {
@@ -142,10 +162,14 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
     }
 
     fun loadTableCreationDefaults(): TableCreationDefaults {
-        val variantStr = prefs.getString(KEY_TBL_VARIANT, GameVariant.NLH.name)
-        val variant = if (variantStr == GameVariant.PLO4.name) GameVariant.PLO4 else GameVariant.NLH
+        val variantStr = prefs.getString(KEY_TBL_VARIANT, TableVariantOption.NLH.wireValue)
+        val variant = TableVariantOption.fromWire(variantStr)
         val clockRaw = prefs.getLong(KEY_TBL_ACTION_CLOCK_MS, 20_000L)
         val actionClockMs = if (clockRaw <= 0L) null else clockRaw
+        val timebankInitialMs = prefs.getLong(KEY_TBL_TIMEBANK_INITIAL_MS, 30_000L).coerceIn(0L, 120_000L)
+        val defaultChips = if (timebankInitialMs > 0L) 3 else 0
+        val storedChips = prefs.getInt(KEY_TBL_TIMEBANK_MAX_CHIPS, defaultChips).coerceIn(0, 10)
+        val resolvedChips = if (timebankInitialMs > 0L && storedChips == 0) 3 else storedChips
         return TableCreationDefaults(
             variant = variant,
             maxSeats = prefs.getInt(KEY_TBL_MAX_SEATS, 6).coerceIn(2, 9),
@@ -159,13 +183,17 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             allowRabbitHunt = prefs.getBoolean(KEY_TBL_RABBIT, true),
             allowUtgStraddle = prefs.getBoolean(KEY_TBL_UTG_STRADDLE, false),
             allowMississippiStraddle = prefs.getBoolean(KEY_TBL_MISS_STRADDLE, false),
-            timebankInitialMs = prefs.getLong(KEY_TBL_TIMEBANK_INITIAL_MS, 30_000L).coerceIn(0L, 120_000L),
+            timebankInitialMs = timebankInitialMs,
+            timebankMaxChips = resolvedChips,
+            requireBuyinApproval = prefs.getBoolean(KEY_TBL_REQUIRE_BUYIN_APPROVAL, false),
         )
     }
 
     fun saveTableCreationDefaults(defaults: TableCreationDefaults) {
+        val clampedInitialMs = defaults.timebankInitialMs.coerceIn(0L, 120_000L)
+        val clampedChips = defaults.timebankMaxChips.coerceIn(0, 10)
         prefs.edit()
-            .putString(KEY_TBL_VARIANT, defaults.variant.name)
+            .putString(KEY_TBL_VARIANT, defaults.variant.wireValue)
             .putInt(KEY_TBL_MAX_SEATS, defaults.maxSeats)
             .putLong(KEY_TBL_SB, defaults.smallBlind)
             .putLong(KEY_TBL_BB, defaults.bigBlind)
@@ -177,7 +205,9 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             .putBoolean(KEY_TBL_RABBIT, defaults.allowRabbitHunt)
             .putBoolean(KEY_TBL_UTG_STRADDLE, defaults.allowUtgStraddle)
             .putBoolean(KEY_TBL_MISS_STRADDLE, defaults.allowMississippiStraddle)
-            .putLong(KEY_TBL_TIMEBANK_INITIAL_MS, defaults.timebankInitialMs.coerceIn(0L, 120_000L))
+            .putLong(KEY_TBL_TIMEBANK_INITIAL_MS, clampedInitialMs)
+            .putInt(KEY_TBL_TIMEBANK_MAX_CHIPS, clampedChips)
+            .putBoolean(KEY_TBL_REQUIRE_BUYIN_APPROVAL, defaults.requireBuyinApproval)
             .apply()
     }
 
@@ -208,5 +238,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_TBL_UTG_STRADDLE = "tbl_utg_straddle"
         private const val KEY_TBL_MISS_STRADDLE = "tbl_miss_straddle"
         private const val KEY_TBL_TIMEBANK_INITIAL_MS = "tbl_timebank_initial_ms"
+        private const val KEY_TBL_TIMEBANK_MAX_CHIPS = "tbl_timebank_max_chips"
+        private const val KEY_TBL_REQUIRE_BUYIN_APPROVAL = "tbl_require_buyin_approval"
     }
 }

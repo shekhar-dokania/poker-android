@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.table
 
+import com.example.clubpoker.data.BuyinRequestItem
 import com.example.clubpoker.data.CreditCatalogResponse
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.proto.ActionKind
@@ -81,6 +82,14 @@ data class TableUiState(
     val turnTotalMs: Int = 20_000,
     val isDisconnectGrace: Boolean = false,
     val isTimebankActive: Boolean = false,
+    val timebankChipMs: Int = 0,
+    val isRoe: Boolean = false,
+    val requireBuyinApproval: Boolean = false,
+    val pendingBuyinRequestCount: Int = 0,
+    val buyinRequests: List<BuyinRequestItem> = emptyList(),
+    val buyinRequestsLoading: Boolean = false,
+    val buyinRequestsError: String? = null,
+    val decidingBuyinRequestIds: Set<Long> = emptySet(),
     val isPaused: Boolean = false,
     val pauseReason: String? = null,
     val pausedZeroBalance: Boolean = false,
@@ -164,6 +173,9 @@ data class TableUiState(
     val isFundingOwner: Boolean
         get() = ownerId != null && ownerId == heroUserId
 
+    val canManageTable: Boolean
+        get() = canTerminate || isFundingOwner
+
     val showLowCreditsAlertPill: Boolean
         get() = isFundingOwner &&
             lowCreditsAlert?.let { !it.dismissed } == true &&
@@ -218,8 +230,23 @@ object TableStateReducer {
                 val fullSeats = (0 until s.maxSeats.coerceAtLeast(2)).map { idx ->
                     s.seats.firstOrNull { it.seat == idx } ?: SeatView(seat = idx, status = SeatStatus.EMPTY)
                 }
+                val resolvedSeats = if (s.handId == 0L) {
+                    fullSeats.map {
+                        it.copy(
+                            streetBet = 0L,
+                            holeCards = emptyList(),
+                            holeCardCount = 0,
+                            equityBps = null,
+                        )
+                    }
+                } else {
+                    fullSeats
+                }
+                val isCleanIdle = s.handId == 0L ||
+                    (s.boardA.isEmpty() && s.seats.all { it.holeCards.isEmpty() && it.holeCardCount == 0 } && s.actingSeat == null)
                 val clearStaleShowdown =
-                    s.handId != state.handId || s.street !in listOf(Street.WAITING, Street.SHOWDOWN)
+                    s.handId != state.handId || s.street !in listOf(Street.WAITING, Street.SHOWDOWN) || isCleanIdle
+                val clearBannerAndBadges = isCleanIdle || s.handId != state.handId
                 val turnChanged = s.actingSeat != state.actingSeat || s.turnToken != state.turnToken || s.isDisconnectGrace != state.isDisconnectGrace
                 val nextTurnTotal = when {
                     s.turnRemainingMs <= 0 -> state.turnTotalMs
@@ -243,6 +270,10 @@ object TableStateReducer {
                     turnTotalMs = nextTurnTotal,
                     isDisconnectGrace = s.isDisconnectGrace,
                     isTimebankActive = s.isTimebankActive,
+                    timebankChipMs = s.timebankChipMs,
+                    isRoe = s.isRoe,
+                    requireBuyinApproval = s.requireBuyinApproval,
+                    pendingBuyinRequestCount = s.pendingBuyinRequestCount,
                     isPaused = s.isPaused,
                     pauseReason = if (s.isPaused) state.pauseReason else null,
                     pausedZeroBalance = if (s.isPaused) state.pausedZeroBalance else false,
@@ -251,7 +282,7 @@ object TableStateReducer {
                     boardB = s.boardB,
                     pots = s.pots,
                     potTotalOverride = null,
-                    seats = fullSeats,
+                    seats = resolvedSeats,
                     currentBet = s.currentBet,
                     minRaiseTo = s.minRaiseTo,
                     ritOffered = s.ritOffered,
@@ -265,6 +296,12 @@ object TableStateReducer {
                     postHandRemainingMs = s.postHandRemainingMs,
                     postHandTotalMs = if (s.postHandRemainingMs > 0) maxOf(state.postHandTotalMs, s.postHandRemainingMs) else 0,
                     lastAwards = if (clearStaleShowdown) emptyList() else state.lastAwards,
+                    showdownRevealedSeats = if (clearStaleShowdown) emptySet() else state.showdownRevealedSeats,
+                    showMuckChoice = if (clearStaleShowdown) null else state.showMuckChoice,
+                    showMuckCustomMask = if (clearStaleShowdown) 0 else state.showMuckCustomMask,
+                    showMuckDecidedHandId = if (clearStaleShowdown) null else state.showMuckDecidedHandId,
+                    lastActionBanner = if (clearBannerAndBadges) null else state.lastActionBanner,
+                    seatActionBadges = if (clearBannerAndBadges) emptyMap() else state.seatActionBadges,
                     rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
                     pendingActionMsgId = null,
                     lastServerSeq = env.serverSeq,

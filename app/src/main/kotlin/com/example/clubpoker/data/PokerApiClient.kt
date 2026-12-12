@@ -43,6 +43,8 @@ data class TopUpResult(
     val pending: Boolean,
     val stack: Long,
     val pendingTopup: Long,
+    val pendingApproval: Boolean = false,
+    val requestId: Long? = null,
 )
 
 data class ActiveTableSummary(
@@ -63,7 +65,7 @@ data class ActiveTableSummary(
 
 data class CreateTableParams(
     val tableName: String,
-    val variant: GameVariant = GameVariant.NLH,
+    val variant: String = "NLH",
     val maxSeats: Int = 6,
     val smallBlind: Long = 10,
     val bigBlind: Long = 20,
@@ -76,7 +78,9 @@ data class CreateTableParams(
     val allowUtgStraddle: Boolean = false,
     val allowMississippiStraddle: Boolean = false,
     val timebankInitialMs: Long = 30_000L,
+    val timebankMaxChips: Int = 3,
     val timebankReplenishHands: Int = 10,
+    val requireBuyinApproval: Boolean = false,
 )
 
 class PokerApiClient(
@@ -1230,6 +1234,12 @@ class PokerApiClient(
         status = obj.optStringOrNull("status") ?: "Active",
     )
 
+    private fun normalizeLaunchVariant(raw: String): String = when (raw.trim().uppercase()) {
+        "PLO4" -> "PLO4"
+        "ROE" -> "ROE"
+        else -> "NLH"
+    }
+
     suspend fun createStandaloneTable(
         baseUrl: String,
         authJwt: String,
@@ -1238,9 +1248,11 @@ class PokerApiClient(
         baseUrl = baseUrl,
         passedJwt = authJwt,
         buildRequest = { root, jwt ->
+            val resolvedTimebankMs = params.timebankInitialMs.coerceAtLeast(0L)
+            val resolvedMaxChips = if (resolvedTimebankMs > 0L) params.timebankMaxChips.coerceIn(0, 10) else 0
             val payloadMap = linkedMapOf<String, Any?>(
                 "table_name" to params.tableName.trim().ifBlank { "Private Table" },
-                "variant" to if (params.variant == GameVariant.PLO4) "plo4" else "nlh",
+                "variant" to normalizeLaunchVariant(params.variant),
                 "max_seats" to params.maxSeats,
                 "small_blind" to params.smallBlind,
                 "big_blind" to params.bigBlind,
@@ -1251,7 +1263,9 @@ class PokerApiClient(
                 "allow_rabbit_hunt" to params.allowRabbitHunt,
                 "allow_utg_straddle" to params.allowUtgStraddle,
                 "allow_mississippi_straddle" to params.allowMississippiStraddle,
-                "timebank_initial_ms" to params.timebankInitialMs,
+                "require_buyin_approval" to params.requireBuyinApproval,
+                "timebank_initial_ms" to resolvedTimebankMs,
+                "timebank_max_chips" to resolvedMaxChips,
                 "timebank_replenish_hands" to params.timebankReplenishHands,
             )
             if (params.actionClockMs != null) {
@@ -1292,13 +1306,15 @@ class PokerApiClient(
         allowMississippiStraddle: Boolean = false,
         proTier: Boolean = false,
         timebankInitialMs: Long = 30_000L,
+        timebankMaxChips: Int = if (timebankInitialMs > 0L) 3 else 0,
         timebankReplenishHands: Int = 10,
+        requireBuyinApproval: Boolean = false,
     ): Result<CreatedClubTable> = createClubTable(
         serverUrl = serverUrl,
         token = token,
         clubId = clubId,
         tableName = tableName,
-        variant = if (variant == GameVariant.PLO4) "plo4" else "nlh",
+        variant = if (variant == GameVariant.PLO4) "PLO4" else "NLH",
         maxSeats = maxSeats,
         smallBlind = smallBlind,
         bigBlind = bigBlind,
@@ -1312,7 +1328,9 @@ class PokerApiClient(
         allowMississippiStraddle = allowMississippiStraddle,
         proTier = proTier,
         timebankInitialMs = timebankInitialMs,
+        timebankMaxChips = timebankMaxChips,
         timebankReplenishHands = timebankReplenishHands,
+        requireBuyinApproval = requireBuyinApproval,
     )
 
     suspend fun createClubTable(
@@ -1334,12 +1352,16 @@ class PokerApiClient(
         allowMississippiStraddle: Boolean = false,
         proTier: Boolean = false,
         timebankInitialMs: Long = 30_000L,
+        timebankMaxChips: Int = if (timebankInitialMs > 0L) 3 else 0,
         timebankReplenishHands: Int = 10,
+        requireBuyinApproval: Boolean = false,
     ): Result<CreatedClubTable> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
         buildRequest = { root, jwt ->
-            val normalizedVariant = if (variant.equals("plo4", ignoreCase = true)) "plo4" else "nlh"
+            val normalizedVariant = normalizeLaunchVariant(variant)
+            val resolvedTimebankMs = timebankInitialMs.coerceAtLeast(0L)
+            val resolvedMaxChips = if (resolvedTimebankMs > 0L) timebankMaxChips.coerceIn(0, 10) else 0
             val payloadMap = linkedMapOf<String, Any?>(
                 "club_id" to clubId,
                 "table_name" to tableName.trim().ifBlank { "Club Table" },
@@ -1355,7 +1377,9 @@ class PokerApiClient(
                 "allow_utg_straddle" to allowUtgStraddle,
                 "allow_mississippi_straddle" to allowMississippiStraddle,
                 "pro_tier" to proTier,
-                "timebank_initial_ms" to timebankInitialMs,
+                "require_buyin_approval" to requireBuyinApproval,
+                "timebank_initial_ms" to resolvedTimebankMs,
+                "timebank_max_chips" to resolvedMaxChips,
                 "timebank_replenish_hands" to timebankReplenishHands,
             )
             if (actionClockMs != null) {
@@ -1559,7 +1583,7 @@ class PokerApiClient(
         seat: Int,
         buyin: Long,
         displayName: String,
-    ): Result<Unit> = executeAuthenticated(
+    ): Result<SeatPlayerResult> = executeAuthenticated(
         baseUrl = baseUrl,
         passedJwt = authJwt,
         buildRequest = { root, jwt ->
@@ -1576,7 +1600,17 @@ class PokerApiClient(
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
         },
-        parseResponse = { _, _ -> Unit },
+        parseResponse = { _, body ->
+            val obj = if (body.isBlank()) {
+                emptyMap()
+            } else {
+                runCatching { MiniJson.parseObject(body) }.getOrDefault(emptyMap())
+            }
+            SeatPlayerResult(
+                pendingApproval = obj.optBool("pending_approval", false),
+                requestId = obj.optLongOrNull("request_id"),
+            )
+        },
     )
 
     suspend fun standUp(baseUrl: String, authJwt: String, tableIdOrCode: String): Result<Unit> =
@@ -1623,6 +1657,68 @@ class PokerApiClient(
                 pending = obj.optBool("pending", false),
                 stack = obj.optLongOrNull("stack") ?: 0L,
                 pendingTopup = obj.optLongOrNull("pending_topup") ?: 0L,
+                pendingApproval = obj.optBool("pending_approval", false),
+                requestId = obj.optLongOrNull("request_id"),
+            )
+        },
+    )
+
+    suspend fun listBuyinRequests(
+        baseUrl: String,
+        authJwt: String,
+        tableIdOrCode: String,
+    ): Result<List<BuyinRequestItem>> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/buyin-requests")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optObjList("requests").map { r ->
+                val userId = r.optLongOrNull("user_id") ?: 0L
+                BuyinRequestItem(
+                    requestId = r.reqLong("request_id"),
+                    kind = r.optStringOrNull("kind") ?: "buy_in",
+                    userId = userId,
+                    displayName = r.optStringOrNull("display_name") ?: "Player #$userId",
+                    seat = r.optIntOrNull("seat") ?: 0,
+                    amount = r.optLongOrNull("amount") ?: 0L,
+                    createdAtMs = r.optLongOrNull("created_at_ms") ?: 0L,
+                )
+            }
+        },
+    )
+
+    suspend fun decideBuyinRequest(
+        baseUrl: String,
+        authJwt: String,
+        tableIdOrCode: String,
+        requestId: Long,
+        approve: Boolean,
+    ): Result<BuyinRequestDecisionResult> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(MiniJson.objOf("approve" to approve))
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/buyin-requests/$requestId/decision")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            BuyinRequestDecisionResult(
+                requestId = obj.optLongOrNull("request_id") ?: requestId,
+                approved = obj.optBool("approved", approve),
+                kind = obj.optStringOrNull("kind") ?: "buy_in",
+                userId = obj.optLongOrNull("user_id") ?: 0L,
+                amount = obj.optLongOrNull("amount") ?: 0L,
             )
         },
     )
@@ -1692,6 +1788,58 @@ class PokerApiClient(
         },
     )
 
+    private fun parseHandReplayView(body: String): HandReplayView {
+        val obj = MiniJson.parseObject(body)
+        val participants = obj.optObjList("participants").map { p ->
+            ReplayParticipant(
+                seat = p.optIntOrNull("seat") ?: 0,
+                userId = p.optLongOrNull("user_id"),
+                displayName = p.optStringOrNull("display_name") ?: "Player",
+                avatarId = p.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+                startingStack = p.optLongOrNull("starting_stack") ?: 0L,
+                endingStack = p.optLongOrNull("ending_stack") ?: 0L,
+                netDelta = p.optLongOrNull("net_delta") ?: 0L,
+                holeCards = p.optNullableIntList("hole_cards"),
+                revealedMask = p.optIntOrNull("revealed_mask") ?: 0,
+            )
+        }
+        val timeline = obj.optObjList("timeline").map { ev ->
+            ReplayTimelineEvent(
+                street = ev.optStringOrNull("street") ?: "Preflop",
+                kind = ev.optStringOrNull("kind") ?: "",
+                seat = ev.optIntOrNull("seat"),
+                amount = ev.optLongOrNull("amount") ?: 0L,
+                boardIndex = ev.optIntOrNull("board_index") ?: 0,
+                cards = ev.optIntList("cards"),
+                category = ev.optStringOrNull("category"),
+                label = ev.optStringOrNull("label") ?: "",
+            )
+        }
+        return HandReplayView(
+            handId = obj.reqLong("hand_id"),
+            tableId = obj.optLongOrNull("table_id") ?: 0L,
+            variant = obj.optStringOrNull("variant") ?: "Nlh",
+            smallBlind = obj.optLongOrNull("small_blind") ?: 0L,
+            bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
+            dealerSeat = obj.optIntOrNull("dealer_seat") ?: 0,
+            totalPot = obj.optLongOrNull("total_pot") ?: 0L,
+            winnerNames = obj.optStringList("winner_names"),
+            boardAWinnerNames = obj.optStringList("board_a_winner_names"),
+            boardBWinnerNames = obj.optStringList("board_b_winner_names"),
+            winningHand = obj.optStringOrNull("winning_hand") ?: "",
+            winningCards = obj.optIntList("winning_cards"),
+            winningHandB = obj.optStringOrNull("winning_hand_b")?.takeIf { it.isNotBlank() },
+            winningCardsB = obj.optIntList("winning_cards_b"),
+            boardA = obj.optIntList("board_a"),
+            boardB = obj.optNullableIntListOrNull("board_b"),
+            rabbitHuntCards = obj.optIntList("rabbit_hunt_cards"),
+            participants = participants,
+            timeline = timeline,
+            anonymized = obj.optBool("anonymized", false),
+            textSummary = obj.optStringOrNull("text_summary").orEmpty(),
+        )
+    }
+
     suspend fun getHandReplay(
         serverUrl: String,
         token: String,
@@ -1706,58 +1854,28 @@ class PokerApiClient(
                 .get()
                 .build()
         },
-        parseResponse = { _, body ->
-            val obj = MiniJson.parseObject(body)
-            val participants = obj.optObjList("participants").map { p ->
-                ReplayParticipant(
-                    seat = p.optIntOrNull("seat") ?: 0,
-                    userId = p.optLongOrNull("user_id"),
-                    displayName = p.optStringOrNull("display_name") ?: "Player",
-                    avatarId = p.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
-                    startingStack = p.optLongOrNull("starting_stack") ?: 0L,
-                    endingStack = p.optLongOrNull("ending_stack") ?: 0L,
-                    netDelta = p.optLongOrNull("net_delta") ?: 0L,
-                    holeCards = p.optNullableIntList("hole_cards"),
-                    revealedMask = p.optIntOrNull("revealed_mask") ?: 0,
-                )
-            }
-            val timeline = obj.optObjList("timeline").map { ev ->
-                ReplayTimelineEvent(
-                    street = ev.optStringOrNull("street") ?: "Preflop",
-                    kind = ev.optStringOrNull("kind") ?: "",
-                    seat = ev.optIntOrNull("seat"),
-                    amount = ev.optLongOrNull("amount") ?: 0L,
-                    boardIndex = ev.optIntOrNull("board_index") ?: 0,
-                    cards = ev.optIntList("cards"),
-                    category = ev.optStringOrNull("category"),
-                    label = ev.optStringOrNull("label") ?: "",
-                )
-            }
-            HandReplayView(
-                handId = obj.reqLong("hand_id"),
-                tableId = obj.optLongOrNull("table_id") ?: 0L,
-                variant = obj.optStringOrNull("variant") ?: "Nlh",
-                smallBlind = obj.optLongOrNull("small_blind") ?: 0L,
-                bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
-                dealerSeat = obj.optIntOrNull("dealer_seat") ?: 0,
-                totalPot = obj.optLongOrNull("total_pot") ?: 0L,
-                winnerNames = obj.optStringList("winner_names"),
-                boardAWinnerNames = obj.optStringList("board_a_winner_names"),
-                boardBWinnerNames = obj.optStringList("board_b_winner_names"),
-                winningHand = obj.optStringOrNull("winning_hand") ?: "",
-                winningCards = obj.optIntList("winning_cards"),
-                winningHandB = obj.optStringOrNull("winning_hand_b")?.takeIf { it.isNotBlank() },
-                winningCardsB = obj.optIntList("winning_cards_b"),
-                boardA = obj.optIntList("board_a"),
-                boardB = obj.optNullableIntListOrNull("board_b"),
-                rabbitHuntCards = obj.optIntList("rabbit_hunt_cards"),
-                participants = participants,
-                timeline = timeline,
-                anonymized = obj.optBool("anonymized", false),
-                textSummary = obj.optStringOrNull("text_summary").orEmpty(),
-            )
-        },
+        parseResponse = { _, body -> parseHandReplayView(body) },
     )
+
+    suspend fun getSharedHandReplay(
+        serverUrl: String,
+        slug: String,
+    ): Result<HandReplayView> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = resolveBaseUrl(serverUrl)
+            val cleanSlug = slug.trim()
+            require(cleanSlug.isNotEmpty()) { "Share slug cannot be empty" }
+            val req = Request.Builder()
+                .url("$root/v1/hands/shared/${encodeSegment(cleanSlug)}/replay")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                parseHandReplayView(body)
+            }
+        }
+    }
 
     suspend fun shareHand(
         serverUrl: String,

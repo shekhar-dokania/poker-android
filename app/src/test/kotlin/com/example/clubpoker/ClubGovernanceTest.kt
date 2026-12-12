@@ -7,7 +7,12 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
+import com.example.clubpoker.data.extractTableRoomCode
+import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.data.resolveNotificationDeepLink
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,10 +35,13 @@ class ClubGovernanceTest {
     @Test
     fun extractSharedHandSlugAndIdParsesFlyAndLocalLinks() {
         assertEquals("abc123", extractSharedHandSlug("https://club-poker-backend.fly.dev/h/abc123"))
+        assertEquals("abc", extractSharedHandSlug("clubpoker://h/abc"))
+        assertEquals("abc_123-xy", extractSharedHandSlug("clubpoker://h/abc_123-xy?src=share#top"))
         assertEquals("abc_123-xy", extractSharedHandSlug("https://club-poker-backend.fly.dev/h/abc_123-xy?src=share#top"))
         assertEquals("98765", extractSharedHandSlug("http://127.0.0.1:8443/h/98765/"))
         assertNull(extractSharedHandSlug("https://club-poker-backend.fly.dev/join/XY78ZQ99"))
         assertNull(extractSharedHandSlug("https://club-poker-backend.fly.dev/h/"))
+        assertNull(extractSharedHandSlug("clubpoker://h/"))
 
         assertEquals(98765L, extractSharedHandId("https://club-poker-backend.fly.dev/h/98765"))
         assertEquals(42L, extractSharedHandId("http://127.0.0.1:8443/h/42?ref=wa"))
@@ -139,5 +147,40 @@ class ClubGovernanceTest {
             NotificationDeepLinkTarget.OpenClubs,
             resolveNotificationDeepLink("CLUB_MEMBER_REMOVED", 7L, null),
         )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTable(99L),
+            resolveNotificationDeepLink("TABLE_RESUMED", 7L, 99L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTable(99L),
+            resolveNotificationDeepLink("TABLE_BUYIN_REQUEST", 7L, 99L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTable(99L),
+            resolveNotificationDeepLink("TABLE_BUYIN_DECISION", 7L, 99L),
+        )
+    }
+
+    @Test
+    fun extractTableRoomCodeParsesCustomSchemeAndHttpsTableLinks() {
+        assertEquals("XYZ789", extractTableRoomCode("https://club-poker-backend.fly.dev/t/xyz789"))
+        assertEquals("XYZ789", extractTableRoomCode("https://club-poker-backend.fly.dev/t/XYZ789?src=wa#top"))
+        assertEquals("501", extractTableRoomCode("http://127.0.0.1:8443/t/501/"))
+        assertEquals("ABC123", extractTableRoomCode("clubpoker://t/abc123"))
+        assertEquals("ABC123", extractTableRoomCode("clubpoker://table/ABC123?ref=share"))
+        assertNull(extractTableRoomCode("https://club-poker-backend.fly.dev/join/XY78ZQ99"))
+        assertNull(extractTableRoomCode("https://club-poker-backend.fly.dev/h/123"))
+        assertNull(extractTableRoomCode("https://club-poker-backend.fly.dev/t/"))
+        assertNull(extractTableRoomCode("clubpoker://t/"))
+        assertNull(extractTableRoomCode(""))
+    }
+
+    @Test
+    fun formatAutoTableNameFormatsVariantBlindsAndLocalTime() {
+        val sampleMillis = 1_700_000_000_000L
+        val expectedTime = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(sampleMillis))
+        assertEquals("NLH 10/20 • $expectedTime", formatAutoTableName("nlh", 10L, 20L, sampleMillis))
+        assertEquals("PLO4 25/50 • $expectedTime", formatAutoTableName("PLO4", 25L, 50L, sampleMillis))
+        assertEquals("ROE 10/20 • $expectedTime", formatAutoTableName("roe", 10L, 20L, sampleMillis))
     }
 }

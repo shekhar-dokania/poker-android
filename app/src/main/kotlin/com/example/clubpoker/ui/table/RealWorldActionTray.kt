@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +110,33 @@ internal fun isCardMuckCommitted(dragY: Float, thresholdPx: Float): Boolean =
  */
 internal fun formatCountdownSeconds(ms: Int): Int =
     if (ms <= 0) 0 else ceil(ms / 1000.0).toInt()
+
+/**
+ * Formats the Hero turn timebank action button label (e.g. `"+TB 30s ×3"`).
+ */
+internal fun formatTimebankActionChipLabel(
+    timebankChipMs: Int,
+    timebankRemainingMs: Int,
+    timebankChips: Int,
+): String {
+    val chipMs = if (timebankChipMs > 0) timebankChipMs else timebankRemainingMs
+    val secs = formatCountdownSeconds(chipMs)
+    return if (secs > 0) "+TB ${secs}s ×$timebankChips" else "+TB ×$timebankChips"
+}
+
+/**
+ * Formats the Hero seat timebank chip badge shown between turns (e.g. `"TB ×3"`), or `null` if none.
+ */
+internal fun formatSeatTimebankChipBadge(timebankChips: Int): String? =
+    if (timebankChips > 0) "TB ×$timebankChips" else null
+
+/**
+ * Formats the table top-bar variant label (`"ROE • NLH"` / `"ROE • PLO4"` when [isRoe] is true).
+ */
+internal fun formatTableHeaderVariant(
+    isRoe: Boolean,
+    variant: com.example.clubpoker.proto.GameVariant,
+): String = if (isRoe) "ROE • ${variant.label}" else variant.label
 
 /**
  * Pure helper: Hero can drag/flick their hole cards upward to fold whenever it is Hero's turn
@@ -463,6 +491,20 @@ internal fun computeArcFractionFromAngle(angleDeg: Float): Float? {
     if (norm < 185f || norm > 355f) return null
     val clamped = norm.coerceIn(RADIAL_ARC_START_DEG, RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG)
     return ((clamped - RADIAL_ARC_START_DEG) / RADIAL_ARC_SWEEP_DEG).coerceIn(0f, 1f)
+}
+
+/**
+ * Pure helper for continuous arc-slider dragging: maps `205f..335f` -> `0f..1f`, clamping left
+ * overflow (`90f..205f`) -> `0f` and right overflow (`335f..360f`, `0f..90f`) -> `1f`, so dragging
+ * past either arc end smoothly holds min or max.
+ */
+internal fun computeContinuousArcDragFraction(angleDeg: Float): Float {
+    val norm = ((angleDeg % 360f) + 360f) % 360f
+    return when {
+        norm in 90f..RADIAL_ARC_START_DEG -> 0f
+        norm >= (RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG) || norm < 90f -> 1f
+        else -> ((norm - RADIAL_ARC_START_DEG) / RADIAL_ARC_SWEEP_DEG).coerceIn(0f, 1f)
+    }
 }
 
 /**
@@ -858,7 +900,13 @@ fun RealWorldSplitTableLayout(
                                             maxLines = 1,
                                         )
                                     }
-                                    if (!state.isTimebankActive && !state.isDisconnectGrace && tbMs > 0) {
+                                    val tbChips = hero?.timebankChips ?: 0
+                                    if (!state.isDisconnectGrace && tbChips > 0) {
+                                        val tbLabel = formatTimebankActionChipLabel(
+                                            timebankChipMs = state.timebankChipMs,
+                                            timebankRemainingMs = tbMs,
+                                            timebankChips = tbChips,
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
@@ -868,7 +916,7 @@ fun RealWorldSplitTableLayout(
                                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                                         ) {
                                             Text(
-                                                text = "+TB ${tbSecs}s",
+                                                text = tbLabel,
                                                 color = PokerColors.Gold,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -1431,19 +1479,35 @@ internal fun RadialBettingWheel(
     val scope = rememberCoroutineScope()
     val centerScale = remember { Animatable(1f) }
     var lastHapticBucket by remember { mutableStateOf(-1) }
+    var activeDragFraction by remember { mutableStateOf<Float?>(null) }
+    val displayFraction = (activeDragFraction ?: sliderFraction).coerceIn(0f, 1f)
+    val isKnobDragging = activeDragFraction != null
     val quickTapSlopPx = with(density) { 14.dp.toPx() }
+    val knobHitRadiusPx = with(density) { 28.dp.toPx() }
+
+    val currentWedges by rememberUpdatedState(wedges)
+    val currentSliderFraction by rememberUpdatedState(sliderFraction)
+    val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val currentFeedback by rememberUpdatedState(feedback)
+    val currentOnSliderFractionChange by rememberUpdatedState(onSliderFractionChange)
+    val currentOnStepDown by rememberUpdatedState(onStepDown)
+    val currentOnStepUp by rememberUpdatedState(onStepUp)
+    val currentOnSelectWedge by rememberUpdatedState(onSelectWedge)
+    val currentOnCenterDragMove by rememberUpdatedState(onCenterDragMove)
+    val currentOnCenterDragEnd by rememberUpdatedState(onCenterDragEnd)
 
     Box(
         modifier = Modifier
             .size(wheelSize)
             .shadow(14.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(CircleShape)
-            .pointerInput(enabled, canRaise, wedges, raiseMode, selectedRaise, spec.title, spec.amountLabel) {
+            .pointerInput(enabled, canRaise) {
                 if (!enabled) return@pointerInput
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val outerR = size.width / 2f
                 val innerR = outerR * 0.44f
+                val trackR = outerR * 0.74f
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1455,6 +1519,12 @@ internal fun RadialBettingWheel(
                     val dy0 = startPos.y - cy
                     val r0 = hypot(dx0.toDouble(), dy0.toDouble()).toFloat()
                     val angle0 = ((Math.toDegrees(atan2(dy0.toDouble(), dx0.toDouble())).toFloat()) + 360f) % 360f
+
+                    val baseFrac = (activeDragFraction ?: currentSliderFraction).coerceIn(0f, 1f)
+                    val knobAngleRad = Math.toRadians((RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG * baseFrac).toDouble())
+                    val kx = cx + (cos(knobAngleRad) * trackR).toFloat()
+                    val ky = cy + (sin(knobAngleRad) * trackR).toFloat()
+                    val hitKnob = canRaise && hypot((startPos.x - kx).toDouble(), (startPos.y - ky).toDouble()).toFloat() <= knobHitRadiusPx
 
                     if (r0 <= innerR) {
                         // Center chip: quick tap commits; flick up or drag onto table bets; slow drag repositions!
@@ -1484,7 +1554,7 @@ internal fun RadialBettingWheel(
                                     moving = true
                                 }
                                 if (moving) {
-                                    onCenterDragMove(curDx, curDy, true)
+                                    currentOnCenterDragMove(curDx, curDy, true)
                                 }
                             }
                         } finally {
@@ -1494,33 +1564,35 @@ internal fun RadialBettingWheel(
                             val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
                             val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
                             val upwardVel = -velocityTracker.calculateVelocity().y
-                            onCenterDragEnd(curDx, curDy, upwardVel, wasQuickTap)
+                            currentOnCenterDragEnd(curDx, curDy, upwardVel, wasQuickTap)
                         }
-                    } else if (canRaise && computeArcFractionFromAngle(angle0) != null) {
-                        // Top curved arc slider drag
-                        val initFrac = computeArcFractionFromAngle(angle0)
-                        if (initFrac != null) {
-                            onSliderFractionChange(initFrac)
-                            lastHapticBucket = (initFrac * 12).roundToInt()
-                        }
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            if (change == null || !change.pressed) break
-                            change.consume()
-                            val dx = change.position.x - cx
-                            val dy = change.position.y - cy
-                            val a = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()) + 360f) % 360f
-                            val frac = computeArcFractionFromAngle(a)
-                            if (frac != null) {
-                                onSliderFractionChange(frac)
+                    } else if (hitKnob || (canRaise && computeArcFractionFromAngle(angle0) != null)) {
+                        // Top curved arc slider drag (continuous across endpoints + 28dp knob grab priority)
+                        val initFrac = if (hitKnob) baseFrac else computeContinuousArcDragFraction(angle0)
+                        activeDragFraction = initFrac
+                        currentOnSliderFractionChange(initFrac)
+                        lastHapticBucket = (initFrac * 12).roundToInt()
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val dx = change.position.x - cx
+                                val dy = change.position.y - cy
+                                val a = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()) + 360f) % 360f
+                                val frac = computeContinuousArcDragFraction(a)
+                                activeDragFraction = frac
+                                currentOnSliderFractionChange(frac)
                                 val bucket = (frac * 12).roundToInt()
                                 if (bucket != lastHapticBucket) {
                                     lastHapticBucket = bucket
-                                    feedback?.play(PokerCue.DRAG_THRESHOLD, false, hapticsEnabled)
+                                    currentFeedback?.play(PokerCue.DRAG_THRESHOLD, false, currentHapticsEnabled)
                                 }
                             }
+                        } finally {
+                            activeDragFraction = null
                         }
                     } else {
                         // Side (− / +) or Bottom preset wedges (commit on release inside ring)
@@ -1538,11 +1610,12 @@ internal fun RadialBettingWheel(
                         val r = hypot(dx.toDouble(), dy.toDouble()).toFloat()
                         if (r in (innerR * 0.85f)..(outerR * 1.15f)) {
                             val a = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()) + 360f) % 360f
-                            val wedgeIdx = computeRadialWedgeIndex(a, wedges.size)
+                            val wedgeList = currentWedges
+                            val wedgeIdx = computeRadialWedgeIndex(a, wedgeList.size)
                             when {
-                                wedgeIdx in wedges.indices -> onSelectWedge(wedges[wedgeIdx])
-                                a in 154f..205f -> onStepDown()
-                                a <= 26f || a >= 335f -> onStepUp()
+                                wedgeIdx in wedgeList.indices -> currentOnSelectWedge(wedgeList[wedgeIdx])
+                                a in 154f..205f -> currentOnStepDown()
+                                a <= 26f || a >= 335f -> currentOnStepUp()
                             }
                         }
                     }
@@ -1645,11 +1718,11 @@ internal fun RadialBettingWheel(
                 size = trackSize,
                 style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round),
             )
-            if (canRaise && sliderFraction > 0.01f) {
+            if (canRaise && displayFraction > 0.01f) {
                 drawArc(
                     color = PokerColors.Gold,
                     startAngle = RADIAL_ARC_START_DEG,
-                    sweepAngle = RADIAL_ARC_SWEEP_DEG * sliderFraction,
+                    sweepAngle = RADIAL_ARC_SWEEP_DEG * displayFraction,
                     useCenter = false,
                     topLeft = trackTopLeft,
                     size = trackSize,
@@ -1657,26 +1730,34 @@ internal fun RadialBettingWheel(
                 )
             }
             if (canRaise) {
-                val knobAngleRad = Math.toRadians((RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG * sliderFraction).toDouble())
+                val knobAngleRad = Math.toRadians((RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG * displayFraction).toDouble())
                 val kx = cx + (cos(knobAngleRad) * trackR).toFloat()
                 val ky = cy + (sin(knobAngleRad) * trackR).toFloat()
+                val knobRadius = 9.5.dp.toPx() * (if (isKnobDragging) 1.18f else 1f)
+                if (isKnobDragging) {
+                    drawCircle(
+                        color = PokerColors.Gold.copy(alpha = 0.28f),
+                        radius = knobRadius * 1.65f,
+                        center = Offset(kx, ky),
+                    )
+                }
                 drawCircle(
                     color = Color(0x88000000),
-                    radius = 10.5.dp.toPx(),
+                    radius = knobRadius + 1.dp.toPx(),
                     center = Offset(kx, ky + 1.5.dp.toPx()),
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color(0xFFFFF4CC), PokerColors.Gold, Color(0xFF9C7224)),
                         center = Offset(kx - 2.dp.toPx(), ky - 2.dp.toPx()),
-                        radius = 11.dp.toPx(),
+                        radius = knobRadius + 1.5.dp.toPx(),
                     ),
-                    radius = 9.5.dp.toPx(),
+                    radius = knobRadius,
                     center = Offset(kx, ky),
                 )
                 drawCircle(
                     color = Color(0xFF0A1A13),
-                    radius = 9.5.dp.toPx(),
+                    radius = knobRadius,
                     center = Offset(kx, ky),
                     style = Stroke(width = 1.2.dp.toPx()),
                 )

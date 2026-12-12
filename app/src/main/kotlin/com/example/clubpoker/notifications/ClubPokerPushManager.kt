@@ -105,8 +105,8 @@ object ClubPokerPushManager {
     }
 
     fun channelIdForKind(kind: String?): String = when (kind) {
-        "CLUB_TABLE_STARTED" -> CHANNEL_CLUB_GAMES
-        "CLUB_JOIN_REQUEST", "CLUB_JOIN_DECISION" -> CHANNEL_CLUB_REQUESTS
+        "CLUB_TABLE_STARTED", "TABLE_RESUMED" -> CHANNEL_CLUB_GAMES
+        "CLUB_JOIN_REQUEST", "CLUB_JOIN_DECISION", "TABLE_BUYIN_REQUEST", "TABLE_BUYIN_DECISION" -> CHANNEL_CLUB_REQUESTS
         else -> CHANNEL_CLUB_UPDATES
     }
 }

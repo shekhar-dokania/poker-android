@@ -908,6 +908,104 @@ class ApiAndWsContractTest {
             reloaded.recentTableIds(),
         )
     }
+
+    @Test
+    fun roeTableLaunchBuyinApprovalAndSharedHandReplayContracts() = runBlocking {
+        val recorded = CopyOnWriteArrayList<RecordedHttpRequest>()
+        val server = LoopbackHttpStub { req ->
+            recorded += req
+            when {
+                req.method == "POST" && req.path == "/v1/tables/standalone" ->
+                    StubHttpResponse(201, "application/json", """{"table_id":601,"room_code":"ROE601"}""".toByteArray())
+                req.method == "POST" && req.path == "/v1/tables/club" ->
+                    StubHttpResponse(201, "application/json", """{"table_id":602,"club_id":99}""".toByteArray())
+                req.method == "POST" && req.path == "/v1/tables/ROE601/seat" ->
+                    StubHttpResponse(200, "application/json", """{"pending_approval":true,"request_id":11}""".toByteArray())
+                req.method == "POST" && req.path == "/v1/tables/ROE601/topup" ->
+                    StubHttpResponse(200, "application/json", """{"table_id":601,"amount":500,"pending":false,"stack":1000,"pending_topup":0,"pending_approval":true,"request_id":12}""".toByteArray())
+                req.method == "GET" && req.path == "/v1/tables/ROE601/buyin-requests" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"requests":[{"request_id":11,"kind":"buy_in","user_id":8,"display_name":"Bob","seat":1,"amount":1000,"created_at_ms":1700000000000}]}""".toByteArray(),
+                    )
+                req.method == "POST" && req.path == "/v1/tables/ROE601/buyin-requests/11/decision" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"request_id":11,"approved":true,"kind":"buy_in","user_id":8,"amount":1000}""".toByteArray(),
+                    )
+                req.method == "GET" && req.path == "/v1/hands/shared/abc123/replay" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"hand_id":88,"table_id":601,"variant":"Nlh","small_blind":10,"big_blind":20,"total_pot":300,"board_a":[0,1,2,3,4],"board_b":null,"rabbit_hunt_cards":[],"participants":[],"anonymized":false,"text_summary":"Shared Hand #88"}""".toByteArray(),
+                    )
+                else ->
+                    StubHttpResponse(404, "application/json", """{"error":"not_found"}""".toByteArray())
+            }
+        }
+        try {
+            val api = PokerApiClient()
+            val base = server.baseUrl
+            val tok = "tok"
+
+            api.createStandaloneTable(
+                base,
+                tok,
+                CreateTableParams(
+                    tableName = "ROE 10/20",
+                    variant = "ROE",
+                    timebankInitialMs = 30_000L,
+                    timebankMaxChips = 5,
+                    requireBuyinApproval = true,
+                ),
+            ).getOrThrow()
+            val standaloneBody = MiniJson.parseObject(recorded.last { it.path == "/v1/tables/standalone" }.body)
+            assertEquals("ROE", standaloneBody["variant"])
+            assertEquals(true, standaloneBody["require_buyin_approval"])
+            assertEquals(30_000L, (standaloneBody["timebank_initial_ms"] as Number).toLong())
+            assertEquals(5, (standaloneBody["timebank_max_chips"] as Number).toInt())
+
+            api.createClubTable(
+                serverUrl = base,
+                token = tok,
+                clubId = 99L,
+                tableName = "ROE Club",
+                variant = "ROE",
+                timebankInitialMs = 0L,
+                timebankMaxChips = 3,
+                requireBuyinApproval = true,
+            ).getOrThrow()
+            val clubBody = MiniJson.parseObject(recorded.last { it.path == "/v1/tables/club" }.body)
+            assertEquals("ROE", clubBody["variant"])
+            assertEquals(true, clubBody["require_buyin_approval"])
+            assertEquals(0, (clubBody["timebank_max_chips"] as Number).toInt())
+
+            val seatRes = api.seatPlayer(base, tok, "ROE601", 1, 1000L, "Bob").getOrThrow()
+            assertTrue(seatRes.pendingApproval)
+            assertEquals(11L, seatRes.requestId)
+
+            val topupRes = api.topUpAtTable(base, tok, "ROE601", 500L).getOrThrow()
+            assertTrue(topupRes.pendingApproval)
+            assertEquals(12L, topupRes.requestId)
+
+            val reqs = api.listBuyinRequests(base, tok, "ROE601").getOrThrow()
+            assertEquals(1, reqs.size)
+            assertEquals("buy_in", reqs[0].kind)
+            assertEquals("Bob", reqs[0].displayName)
+
+            val decision = api.decideBuyinRequest(base, tok, "ROE601", 11L, approve = true).getOrThrow()
+            assertTrue(decision.approved)
+            assertEquals(1000L, decision.amount)
+
+            val sharedReplay = api.getSharedHandReplay(base, "abc123").getOrThrow()
+            assertEquals(88L, sharedReplay.handId)
+            assertEquals("Shared Hand #88", sharedReplay.textSummary)
+        } finally {
+            server.close()
+        }
+    }
 }
 
 private data class RecordedHttpRequest(

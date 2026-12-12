@@ -127,6 +127,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.clubpoker.billing.StoreProductInfo
 import com.example.clubpoker.data.BuyInPreference
+import com.example.clubpoker.data.BuyinRequestItem
 import com.example.clubpoker.data.CreditCatalogResponse
 import com.example.clubpoker.data.CreditPackItem
 import com.example.clubpoker.data.GameplayDisplayPrefs
@@ -210,6 +211,7 @@ fun TableScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var floorControlsOpen by remember { mutableStateOf(false) }
+    var buyinRequestsOpen by remember { mutableStateOf(false) }
     var selectedManageSeat by remember { mutableStateOf<SeatView?>(null) }
     var kickConfirmTarget by remember { mutableStateOf<SeatView?>(null) }
     var showRealFeltGuide by remember { mutableStateOf(false) }
@@ -218,7 +220,18 @@ fun TableScreen(
     var buyInSeatTarget by remember { mutableStateOf<Int?>(null) }
     var topUpOpen by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
-    val canManage = state.canTerminate || (state.ownerId != null && state.ownerId == state.heroUserId)
+    val canManage = state.canManageTable
+
+    androidx.compose.runtime.LaunchedEffect(
+        floorControlsOpen,
+        buyinRequestsOpen,
+        state.pendingBuyinRequestCount,
+        canManage,
+    ) {
+        if ((floorControlsOpen || buyinRequestsOpen) && canManage) {
+            viewModel.loadBuyinRequests()
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(displayPrefs.controlMode, displayPrefs.hasSeenRealFeltGuide) {
         if (displayPrefs.controlMode == TableControlMode.REAL_WORLD && !displayPrefs.hasSeenRealFeltGuide) {
@@ -390,13 +403,13 @@ fun TableScreen(
                     onShareCode = {
                         val code = state.roomCode ?: state.tableIdOrCode
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            putExtra(Intent.EXTRA_TEXT, "Join my Club Poker table! Room code: $code")
+                            putExtra(Intent.EXTRA_TEXT, formatShareTableMessage(state.serverUrl, code))
                             type = "text/plain"
                         }
                         try {
-                            context.startActivity(Intent.createChooser(sendIntent, "Share Room Code"))
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Table Link"))
                         } catch (_: ActivityNotFoundException) {
-                            viewModel.showNotice("No app available to share room code.")
+                            viewModel.showNotice("No app available to share table link.")
                         }
                     },
                     onStandUp = { viewModel.standUp() },
@@ -409,6 +422,7 @@ fun TableScreen(
                     onBombPot = { viewModel.queueBombPot() },
                     onToggleStraddle = { viewModel.toggleStraddle(!state.heroStraddleOptIn) },
                     onOpenRefill = { viewModel.openRefillSheet() },
+                    onOpenBuyinRequests = { buyinRequestsOpen = true },
                     onOpenFloorControls = { floorControlsOpen = true },
                     onRequestTerminate = { showTerminateDialog = true },
                 )
@@ -721,6 +735,7 @@ fun TableScreen(
             bigBlind = state.bigBlind.coerceAtLeast(1L),
             initialBuyIn = effectivePrefs.computeDefaultBuyIn(safeMin, safeMax),
             initialPref = effectivePrefs.loadBuyInPreference(),
+            requireApproval = state.requireBuyinApproval && !state.canManageTable,
             onDismiss = { buyInSeatTarget = null },
             onConfirm = { amount, chosenPref ->
                 chosenPref?.let { effectivePrefs.saveBuyInPreference(it) }
@@ -741,6 +756,7 @@ fun TableScreen(
             maxBuyin = safeMax,
             bigBlind = state.bigBlind.coerceAtLeast(1L),
             isMidHand = isMidHand,
+            requireApproval = state.requireBuyinApproval && !state.canManageTable,
             onDismiss = { topUpOpen = false },
             onConfirm = { addAmount ->
                 topUpOpen = false
@@ -842,6 +858,15 @@ fun TableScreen(
         )
     }
 
+    if (buyinRequestsOpen && canManage) {
+        BuyinRequestsBottomSheet(
+            state = state,
+            onRefresh = { viewModel.loadBuyinRequests() },
+            onDecide = { requestId, approve -> viewModel.decideBuyinRequest(requestId, approve) },
+            onDismiss = { buyinRequestsOpen = false },
+        )
+    }
+
     if (floorControlsOpen && canManage) {
         FloorControlsSheet(
             state = state,
@@ -853,6 +878,8 @@ fun TableScreen(
             },
             onForceSitOut = { userId, seat -> viewModel.forceSitOut(userId, seat) },
             onAdjustStack = { seat, delta, reason -> viewModel.adjustStack(seat, delta, reason) },
+            onRefreshBuyinRequests = { viewModel.loadBuyinRequests() },
+            onDecideBuyinRequest = { requestId, approve -> viewModel.decideBuyinRequest(requestId, approve) },
             onApproveBuyIn = { reqId, userId, amt, approved ->
                 viewModel.approveBuyIn(reqId, userId, amt, approved)
             },
@@ -1345,6 +1372,11 @@ internal fun formatCompactTableCode(roomCode: String?, tableIdOrCode: String): S
     }
 }
 
+internal fun formatShareTableMessage(serverUrl: String, code: String): String {
+    val baseUrl = serverUrl.trim().trimEnd('/').ifEmpty { "https://club-poker-backend.fly.dev" }
+    return "Join my Club Poker table: $baseUrl/t/$code"
+}
+
 @Composable
 private fun TableTopBar(
     state: TableUiState,
@@ -1363,10 +1395,11 @@ private fun TableTopBar(
     onBombPot: () -> Unit,
     onToggleStraddle: () -> Unit,
     onOpenRefill: () -> Unit,
+    onOpenBuyinRequests: () -> Unit,
     onOpenFloorControls: () -> Unit,
     onRequestTerminate: () -> Unit,
 ) {
-    val canManage = state.canTerminate || (state.ownerId != null && state.ownerId == state.heroUserId)
+    val canManage = state.canManageTable
     val displayCode = formatCompactTableCode(state.roomCode, state.tableIdOrCode)
 
     Row(
@@ -1408,13 +1441,36 @@ private fun TableTopBar(
                     WsConnectionState.RECONNECTING -> " • Reconnecting..."
                     else -> " • Offline"
                 }
+                val variantText = formatTableHeaderVariant(state.isRoe, state.variant)
                 Text(
-                    text = "${state.variant.label} • ${state.smallBlind}/${state.bigBlind}$connSuffix",
+                    text = "$variantText • ${state.smallBlind}/${state.bigBlind}$connSuffix",
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 11.sp,
                     color = PokerColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (canManage && state.pendingBuyinRequestCount > 0) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF7C2D12))
+                    .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                    .clickable { onOpenBuyinRequests() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Requests (${state.pendingBuyinRequestCount})",
+                    color = PokerColors.Gold,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -1455,7 +1511,7 @@ private fun TableTopBar(
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuToggle(false) }) {
                 DropdownMenuItem(
-                    text = { Text("Share Room Code ($displayCode)", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
+                    text = { Text("Share Table Link ($displayCode)", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
                     onClick = { onMenuToggle(false); onShareCode() },
                 )
                 DropdownMenuItem(
@@ -2598,8 +2654,8 @@ private fun SeatNode(
             } else {
                 SeatStatusTag(seat = seat, topPad = false)
             }
-            if (isHero && !isActing && actionClockActive && seat.timebankRemainingMs > 0) {
-                val tbSecs = formatCountdownSeconds(seat.timebankRemainingMs)
+            val seatTbBadge = if (isHero && !isActing) formatSeatTimebankChipBadge(seat.timebankChips) else null
+            if (seatTbBadge != null) {
                 Box(
                     modifier = Modifier
                         .offset(y = (-2).dp)
@@ -2609,7 +2665,7 @@ private fun SeatNode(
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 ) {
                     Text(
-                        text = "TB ${tbSecs}s",
+                        text = seatTbBadge,
                         color = PokerColors.Gold,
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -3262,7 +3318,13 @@ private fun OneHandedActionBar(
                             maxLines = 1,
                         )
                     }
-                    if (!state.isTimebankActive && !state.isDisconnectGrace && tbMs > 0) {
+                    val tbChips = hero.timebankChips
+                    if (!state.isDisconnectGrace && tbChips > 0) {
+                        val tbLabel = formatTimebankActionChipLabel(
+                            timebankChipMs = state.timebankChipMs,
+                            timebankRemainingMs = tbMs,
+                            timebankChips = tbChips,
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
@@ -3273,7 +3335,7 @@ private fun OneHandedActionBar(
                                 .padding(horizontal = 9.dp, vertical = 2.dp),
                         ) {
                             Text(
-                                text = "+TB ${tbSecs}s",
+                                text = tbLabel,
                                 color = PokerColors.Gold,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3467,6 +3529,7 @@ private fun BuyInBottomSheet(
     bigBlind: Long,
     initialBuyIn: Long,
     initialPref: BuyInPreference,
+    requireApproval: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (Long, BuyInPreference?) -> Unit,
 ) {
@@ -3561,7 +3624,10 @@ private fun BuyInBottomSheet(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color.Black),
             ) {
-                Text("Sit Down & Buy In", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (requireApproval) "Request Buy-in" else "Sit Down & Buy In",
+                    fontWeight = FontWeight.Bold,
+                )
             }
             Spacer(modifier = Modifier.height(18.dp))
         }
@@ -3601,6 +3667,7 @@ private fun TopUpBottomSheet(
     maxBuyin: Long,
     bigBlind: Long,
     isMidHand: Boolean,
+    requireApproval: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit,
 ) {
@@ -3739,7 +3806,11 @@ private fun TopUpBottomSheet(
                     ),
                 ) {
                     Text(
-                        text = if (isMidHand) "Queue +$amount Chips" else "Add +$amount Chips",
+                        text = when {
+                            requireApproval -> "Request Reload"
+                            isMidHand -> "Queue +$amount Chips"
+                            else -> "Add +$amount Chips"
+                        },
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -4192,6 +4263,127 @@ private fun ManagerSeatActionSheet(
     }
 }
 
+@Composable
+private fun BuyinRequestsListSection(
+    state: TableUiState,
+    onRefresh: () -> Unit,
+    onDecide: (requestId: Long, approve: Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "BUY-IN & RELOAD REQUESTS (${state.buyinRequests.size})",
+            style = MaterialTheme.typography.labelSmall,
+            color = PokerColors.Gold,
+            fontWeight = FontWeight.SemiBold,
+        )
+        TextButton(onClick = onRefresh, enabled = !state.buyinRequestsLoading) {
+            Text(if (state.buyinRequestsLoading) "Refreshing..." else "Refresh", color = PokerColors.Gold, fontSize = 12.sp)
+        }
+    }
+    if (state.buyinRequestsError != null) {
+        Text(
+            text = state.buyinRequestsError,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFFFFB4AB),
+        )
+    }
+    if (state.buyinRequestsLoading && state.buyinRequests.isEmpty()) {
+        Text("Loading pending requests...", style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
+    } else if (state.buyinRequests.isEmpty()) {
+        Text("No pending buy-in or reload requests.", style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.buyinRequests.forEach { req ->
+                val isDeciding = req.requestId in state.decidingBuyinRequestIds
+                val kindLabel = if (req.kind.equals("reload", ignoreCase = true)) "Reload" else "Buy-in"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0E1B16))
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${req.displayName} • Seat ${req.seat + 1}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PokerColors.TextPrimary,
+                        )
+                        Text(
+                            text = "$kindLabel: ${req.amount} chips",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PokerColors.Gold,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onDecide(req.requestId, false) },
+                        enabled = !isDeciding,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text("Decline", color = PokerColors.CrimsonFold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { onDecide(req.requestId, true) },
+                        enabled = !isDeciding,
+                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text("Approve", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BuyinRequestsBottomSheet(
+    state: TableUiState,
+    onRefresh: () -> Unit,
+    onDecide: (requestId: Long, approve: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Pending Buy-in & Reload Requests",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = PokerColors.TextPrimary,
+            )
+            BuyinRequestsListSection(
+                state = state,
+                onRefresh = onRefresh,
+                onDecide = onDecide,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FloorControlsSheet(
@@ -4201,6 +4393,8 @@ private fun FloorControlsSheet(
     onRequestKickPlayer: (SeatView) -> Unit,
     onForceSitOut: (userId: Long, seat: Int) -> Unit,
     onAdjustStack: (seat: Int, delta: Long, reason: String) -> Unit,
+    onRefreshBuyinRequests: () -> Unit,
+    onDecideBuyinRequest: (requestId: Long, approve: Boolean) -> Unit,
     onApproveBuyIn: (reqId: String, userId: Long, amount: Long, approved: Boolean) -> Unit,
     onRequestTerminate: () -> Unit,
     onDismiss: () -> Unit,
@@ -4437,11 +4631,18 @@ private fun FloorControlsSheet(
 
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            // 4. Buy-In Approval
+            // 4. Live Pending Buy-In & Reload Requests
+            BuyinRequestsListSection(
+                state = state,
+                onRefresh = onRefreshBuyinRequests,
+                onDecide = onDecideBuyinRequest,
+            )
+
+            // Fallback manual floor buy-in approval (WS)
             Text(
-                text = "BUY-IN APPROVAL",
+                text = "MANUAL BUY-IN OVERRIDE",
                 style = MaterialTheme.typography.labelSmall,
-                color = PokerColors.Gold,
+                color = PokerColors.TextMuted,
                 fontWeight = FontWeight.SemiBold,
             )
             OutlinedTextField(

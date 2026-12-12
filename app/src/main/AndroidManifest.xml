@@ -38,8 +38,17 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="clubpoker" android:host="t" />
+                <data android:scheme="clubpoker" android:host="table" />
+                <data android:scheme="clubpoker" android:host="h" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="club-poker-backend.fly.dev" android:pathPrefix="/join/" />
                 <data android:scheme="https" android:host="club-poker-backend.fly.dev" android:pathPrefix="/h/" />
+                <data android:scheme="https" android:host="club-poker-backend.fly.dev" android:pathPrefix="/t/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -47,6 +56,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/join/" />
                 <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/h/" />
+                <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/t/" />
             </intent-filter>
         </activity>
 

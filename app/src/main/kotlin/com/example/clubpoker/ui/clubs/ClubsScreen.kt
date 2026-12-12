@@ -86,10 +86,11 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.TableCreationDefaults
+import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.extractClubInviteCode
-import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.ui.common.ActiveServerTag
 import com.example.clubpoker.ui.notifications.NotificationBellButton
 import com.example.clubpoker.ui.theme.PokerColors
@@ -879,7 +880,6 @@ internal fun LaunchClubTableSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var tableName by remember { mutableStateOf("${club.name} Table") }
     var variant by remember { mutableStateOf(saved.variant) }
     var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
     var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
@@ -888,11 +888,13 @@ internal fun LaunchClubTableSheet(
     var maxBuyinInput by remember { mutableStateOf(saved.maxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
     var timebankInitialMs by remember { mutableLongStateOf(saved.timebankInitialMs) }
+    var timebankMaxChips by remember { mutableIntStateOf(saved.timebankMaxChips.coerceIn(1, 10)) }
     var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
     var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
     var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
     var allowUtgStraddle by remember { mutableStateOf(saved.allowUtgStraddle) }
     var allowMissStraddle by remember { mutableStateOf(saved.allowMississippiStraddle) }
+    var requireBuyinApproval by remember { mutableStateOf(saved.requireBuyinApproval) }
     var launching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -919,20 +921,12 @@ internal fun LaunchClubTableSheet(
                 color = PokerColors.Gold,
             )
 
-            OutlinedTextField(
-                value = tableName,
-                onValueChange = { tableName = it.take(64) },
-                label = { Text("Table Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GameVariant.entries.forEach { v ->
+                TableVariantOption.entries.forEach { v ->
                     FilterChip(
                         selected = variant == v,
                         onClick = { variant = v },
-                        label = { Text(if (v == GameVariant.NLH) "NLH" else "PLO4") },
+                        label = { Text(v.shortLabel) },
                     )
                 }
             }
@@ -1013,7 +1007,7 @@ internal fun LaunchClubTableSheet(
             }
 
             if (actionClockMs != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1028,6 +1022,24 @@ internal fun LaunchClubTableSheet(
                                 onClick = { timebankInitialMs = ms },
                                 label = { Text(label, maxLines = 1, softWrap = false) },
                             )
+                        }
+                    }
+                    if (timebankInitialMs > 0L) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("TB Chips:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                            listOf(1, 2, 3, 5).forEach { chips ->
+                                FilterChip(
+                                    selected = timebankMaxChips == chips,
+                                    onClick = { timebankMaxChips = chips },
+                                    label = { Text("$chips×", maxLines = 1, softWrap = false) },
+                                )
+                            }
                         }
                     }
                     Text(
@@ -1089,6 +1101,15 @@ internal fun LaunchClubTableSheet(
                 Switch(checked = allowMissStraddle, onCheckedChange = { allowMissStraddle = it })
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = requireBuyinApproval, onCheckedChange = { requireBuyinApproval = it })
+            }
+
             if (error != null) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
@@ -1106,7 +1127,6 @@ internal fun LaunchClubTableSheet(
 
             Button(
                 onClick = {
-                    val cleanName = tableName.trim().ifBlank { "${club.name} Table" }
                     val minBuyin = minBuyinInput.toLongOrNull()
                     val maxBuyin = maxBuyinInput.toLongOrNull()
                     when {
@@ -1119,6 +1139,9 @@ internal fun LaunchClubTableSheet(
                         minBuyin > maxBuyin ->
                             error = "Min buy-in cannot exceed max buy-in."
                         else -> {
+                            val autoName = formatAutoTableName(variant.wireValue, smallBlind, bigBlind)
+                            val resolvedTbMs = if (actionClockMs != null) timebankInitialMs else 0L
+                            val resolvedTbChips = if (resolvedTbMs > 0L) timebankMaxChips else 0
                             scope.launch {
                                 launching = true
                                 error = null
@@ -1126,8 +1149,8 @@ internal fun LaunchClubTableSheet(
                                     serverUrl = session.serverUrl,
                                     token = session.accessToken,
                                     clubId = club.clubId,
-                                    tableName = cleanName,
-                                    variant = variant,
+                                    tableName = autoName,
+                                    variant = variant.wireValue,
                                     maxSeats = maxSeats,
                                     smallBlind = smallBlind,
                                     bigBlind = bigBlind,
@@ -1139,8 +1162,10 @@ internal fun LaunchClubTableSheet(
                                     allowRabbitHunt = allowRabbit,
                                     allowUtgStraddle = allowUtgStraddle,
                                     allowMississippiStraddle = allowMissStraddle,
-                                    timebankInitialMs = if (actionClockMs != null) timebankInitialMs else 0L,
+                                    timebankInitialMs = resolvedTbMs,
+                                    timebankMaxChips = resolvedTbChips,
                                     timebankReplenishHands = 10,
+                                    requireBuyinApproval = requireBuyinApproval,
                                 ).onSuccess { created ->
                                     userPrefs.saveTableCreationDefaults(
                                         TableCreationDefaults(
@@ -1157,10 +1182,12 @@ internal fun LaunchClubTableSheet(
                                             allowUtgStraddle = allowUtgStraddle,
                                             allowMississippiStraddle = allowMissStraddle,
                                             timebankInitialMs = timebankInitialMs,
+                                            timebankMaxChips = timebankMaxChips,
+                                            requireBuyinApproval = requireBuyinApproval,
                                         ),
                                     )
                                     launching = false
-                                    onCreated(created.tableId, cleanName)
+                                    onCreated(created.tableId, autoName)
                                 }.onFailure { err ->
                                     launching = false
                                     error = err.message ?: "Unable to launch club table"
