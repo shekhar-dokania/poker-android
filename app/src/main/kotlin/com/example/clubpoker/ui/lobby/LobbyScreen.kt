@@ -87,6 +87,7 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.RecentTableEntry
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
+import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.TerminatedTableSummary
@@ -104,21 +105,36 @@ import kotlinx.coroutines.launch
 internal fun formatLobbyWalletLabel(walletCenti: Long?): String =
     walletCenti?.let { "${formatCredits(it)} Credits • Runway ›" } ?: "Hosting Credits ›"
 
+internal fun sanitizeDisplayTableName(label: String): String {
+    val trimmed = label.trim()
+    if (trimmed.isEmpty() || trimmed.matches(Regex("^(Table\\s*#?\\d+|\\d+)$", RegexOption.IGNORE_CASE))) {
+        return "Poker Table"
+    }
+    return trimmed
+}
+
 object LobbyInputValidator {
     const val MAX_CODE_OR_ID_LENGTH = 20
     private val ALPHANUMERIC_PATTERN = Regex("^[A-Z0-9]{1,20}$")
+    private val TABLE_LINK_REGEX = Regex("/t/([A-Za-z0-9]+)")
 
-    fun sanitizeRoomOrTableId(raw: String): String =
-        raw.uppercase().filter { it.isLetterOrDigit() }.take(MAX_CODE_OR_ID_LENGTH)
+    fun sanitizeRoomOrTableId(raw: String): String {
+        val trimmed = raw.trim()
+        val linkMatch = TABLE_LINK_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+        val source = linkMatch ?: trimmed
+        return source.uppercase().filter { it.isLetterOrDigit() }.take(MAX_CODE_OR_ID_LENGTH)
+    }
 
     fun validateRoomOrTableId(raw: String): Result<String> {
-        val code = raw.trim().uppercase()
+        val trimmed = raw.trim()
+        val extracted = TABLE_LINK_REGEX.find(trimmed)?.groupValues?.getOrNull(1) ?: trimmed
+        val code = extracted.uppercase()
         return when {
-            code.isEmpty() -> Result.failure(IllegalArgumentException("Enter a room code or table ID"))
+            code.isEmpty() -> Result.failure(IllegalArgumentException("Enter a table link or code"))
             code.length > MAX_CODE_OR_ID_LENGTH ->
-                Result.failure(IllegalArgumentException("Room code or table ID must be at most $MAX_CODE_OR_ID_LENGTH characters"))
+                Result.failure(IllegalArgumentException("Table link or code must be at most $MAX_CODE_OR_ID_LENGTH characters"))
             !code.matches(ALPHANUMERIC_PATTERN) ->
-                Result.failure(IllegalArgumentException("Room code or table ID must be alphanumeric (A–Z, 0–9)"))
+                Result.failure(IllegalArgumentException("Table code must be alphanumeric (A–Z, 0–9)"))
             else -> Result.success(code)
         }
     }
@@ -157,6 +173,10 @@ fun LobbyScreen(
     var showAvatarPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val userPrefs = remember(context) { UserPreferencesStore(context) }
+    val sessionStore = remember(context) { SessionStore(context) }
+    val clubNameById = remember(session.serverUrl, activeTables, terminatedTables) {
+        sessionStore.savedClubs(session.serverUrl).associate { it.clubId to it.name }
+    }
     var statusError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
@@ -190,7 +210,7 @@ fun LobbyScreen(
 
     fun tryJoinRoomCode(rawCode: String) {
         val code = LobbyInputValidator.validateRoomOrTableId(rawCode).getOrElse { err ->
-            joinError = err.message ?: "Enter a room code or table ID"
+            joinError = err.message ?: "Enter a table link or code"
             return
         }
         scope.launch {
@@ -408,10 +428,30 @@ fun LobbyScreen(
                     )
                 }
                 items(visibleRecentTables.take(5), key = { "recent_${it.tableIdOrCode}" }) { entry ->
-                    val isLive = activeTables.any {
+                    val liveTable = activeTables.firstOrNull {
                         (entry.tableId != null && it.tableId == entry.tableId) ||
                             it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true) ||
                             it.tableId.toString() == entry.tableIdOrCode
+                    }
+                    val terminatedTable = if (liveTable == null) {
+                        terminatedTables.firstOrNull {
+                            (entry.tableId != null && it.tableId == entry.tableId) ||
+                                (!it.roomCode.isNullOrBlank() && it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true)) ||
+                                it.tableId.toString() == entry.tableIdOrCode
+                        }
+                    } else {
+                        null
+                    }
+                    val isLive = liveTable != null
+                    val displayName = liveTable?.tableName ?: terminatedTable?.tableName ?: sanitizeDisplayTableName(entry.label)
+                    val resolvedClubName = liveTable?.clubName?.takeIf { it.isNotBlank() }
+                        ?: terminatedTable?.clubName?.takeIf { it.isNotBlank() }
+                        ?: (liveTable?.clubId ?: terminatedTable?.clubId)?.let { clubNameById[it] }
+                    val subtitleText = when {
+                        isLive && !resolvedClubName.isNullOrBlank() -> "Live • $resolvedClubName"
+                        isLive -> "Live"
+                        !resolvedClubName.isNullOrBlank() -> "Ended • $resolvedClubName"
+                        else -> "Ended • History only"
                     }
                     Card(
                         colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
@@ -427,24 +467,23 @@ fun LobbyScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = entry.label,
+                                    text = displayName,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (isLive) "Live • ${entry.tableIdOrCode}" else "Ended • History only",
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isLive) PokerColors.SignalGood else PokerColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(
                                     onClick = {
                                         val historyTarget = entry.tableId?.toString() ?: entry.tableIdOrCode
-                                        onOpenHandHistory(historyTarget, entry.label)
+                                        onOpenHandHistory(historyTarget, displayName)
                                     },
                                 ) {
                                     Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
@@ -455,7 +494,7 @@ fun LobbyScreen(
                                     Button(
                                         onClick = {
                                             val code = entry.tableIdOrCode.takeIf { it.length == 6 && it.all { ch -> ch.isLetterOrDigit() } }
-                                            onOpenTable(entry.tableIdOrCode, code, entry.label, entry.tableId)
+                                            onOpenTable(entry.tableIdOrCode, code, displayName, entry.tableId)
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
@@ -562,7 +601,9 @@ fun LobbyScreen(
                                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                             ) {
                                                 Text(
-                                                    text = "Club #${table.clubId}",
+                                                    text = table.clubName?.takeIf { it.isNotBlank() }
+                                                        ?: clubNameById[table.clubId]
+                                                        ?: "Club",
                                                     color = PokerColors.Gold,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
@@ -667,7 +708,9 @@ fun LobbyScreen(
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         ) {
                                             Text(
-                                                text = "Club #${table.clubId}",
+                                                text = table.clubName?.takeIf { it.isNotBlank() }
+                                                    ?: clubNameById[table.clubId]
+                                                    ?: "Club",
                                                 color = PokerColors.Gold,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -697,15 +740,6 @@ fun LobbyScreen(
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (!table.roomCode.isNullOrBlank()) {
-                                    Text(
-                                        text = table.roomCode,
-                                        color = PokerColors.Gold,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                    )
-                                }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.Default.Group, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.TextMuted)
                                     Text(
@@ -754,7 +788,7 @@ fun LobbyScreen(
         AlertDialog(
             onDismissRequest = { if (!joining) showJoinDialog = false },
             containerColor = PokerColors.SurfaceDark,
-            title = { Text("Join by Room Code", fontWeight = FontWeight.Bold) },
+            title = { Text("Join Table", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -763,7 +797,7 @@ fun LobbyScreen(
                             joinCode = LobbyInputValidator.sanitizeRoomOrTableId(it)
                             joinError = null
                         },
-                        placeholder = { Text("6-char code or table ID") },
+                        placeholder = { Text("Paste table link or code") },
                         singleLine = true,
                         isError = joinError != null,
                         modifier = Modifier.fillMaxWidth(),

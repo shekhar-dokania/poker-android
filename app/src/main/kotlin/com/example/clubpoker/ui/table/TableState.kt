@@ -9,6 +9,7 @@ import com.example.clubpoker.proto.ChatContent
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.proto.PotView
+import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.proto.ServerEnvelope
@@ -124,6 +125,8 @@ data class TableUiState(
     val showMuckChoice: com.example.clubpoker.proto.ShowMask? = null,
     val showMuckCustomMask: Int = 0,
     val showMuckDecidedHandId: Long? = null,
+    val viewerPreAction: PreActionKind = PreActionKind.PRE_ACTION_NONE,
+    val viewerPreActionAmount: Long = 0L,
     val lastActionBanner: String? = null,
     val noticeBanner: String? = null,
     val tableLoadError: String? = null,
@@ -219,6 +222,45 @@ data class TableUiState(
         }
 }
 
+data class PreActionOption(
+    val kind: PreActionKind,
+    val label: String,
+    val expectedBet: Long = 0L,
+)
+
+fun TableUiState.canShowPreActions(): Boolean {
+    val hero = heroSeat ?: return false
+    if (isPaused || tableTerminated || handId == 0L || isAllInRunout) return false
+    if (street !in listOf(Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER)) return false
+    if (hero.status != SeatStatus.ACTIVE) return false
+    return actingSeat != null && actingSeat != hero.seat
+}
+
+fun computePreActionOptions(state: TableUiState, displayInBigBlinds: Boolean): List<PreActionOption> {
+    if (!state.canShowPreActions()) return emptyList()
+    val hero = state.heroSeat ?: return emptyList()
+    val toCall = (state.currentBet - hero.streetBet).coerceAtLeast(0L)
+    return if (toCall == 0L) {
+        listOf(
+            PreActionOption(PreActionKind.PRE_ACTION_CHECK_OR_FOLD, "Check / Fold", 0L),
+            PreActionOption(PreActionKind.PRE_ACTION_CHECK, "Check", 0L),
+            PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),
+        )
+    } else {
+        val callDisplay = minOf(toCall, hero.stack)
+        val amtText = formatChipAmount(
+            chips = callDisplay,
+            bigBlind = state.bigBlind.coerceAtLeast(1L),
+            displayInBigBlinds = displayInBigBlinds,
+        )
+        listOf(
+            PreActionOption(PreActionKind.PRE_ACTION_FOLD, "Fold", 0L),
+            PreActionOption(PreActionKind.PRE_ACTION_CALL, "Call $amtText", expectedBet = state.currentBet),
+            PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),
+        )
+    }
+}
+
 object TableStateReducer {
     fun reduce(state: TableUiState, env: ServerEnvelope): TableUiState {
         val nextSeq = maxOf(state.lastServerSeq, env.serverSeq)
@@ -247,6 +289,11 @@ object TableStateReducer {
                 val clearStaleShowdown =
                     s.handId != state.handId || s.street !in listOf(Street.WAITING, Street.SHOWDOWN) || isCleanIdle
                 val clearBannerAndBadges = isCleanIdle || s.handId != state.handId
+                val snapHero = resolvedSeats.firstOrNull { it.userId == state.heroUserId && it.status != SeatStatus.EMPTY }
+                val clearViewerPreAction = s.handId == 0L ||
+                    s.street in listOf(Street.WAITING, Street.SHOWDOWN) ||
+                    isCleanIdle ||
+                    (snapHero != null && snapHero.seat == s.actingSeat)
                 val turnChanged = s.actingSeat != state.actingSeat || s.turnToken != state.turnToken || s.isDisconnectGrace != state.isDisconnectGrace
                 val nextTurnTotal = when {
                     s.turnRemainingMs <= 0 -> state.turnTotalMs
@@ -300,6 +347,8 @@ object TableStateReducer {
                     showMuckChoice = if (clearStaleShowdown) null else state.showMuckChoice,
                     showMuckCustomMask = if (clearStaleShowdown) 0 else state.showMuckCustomMask,
                     showMuckDecidedHandId = if (clearStaleShowdown) null else state.showMuckDecidedHandId,
+                    viewerPreAction = if (clearViewerPreAction) PreActionKind.PRE_ACTION_NONE else s.viewerPreAction,
+                    viewerPreActionAmount = if (clearViewerPreAction) 0L else s.viewerPreActionAmount,
                     lastActionBanner = if (clearBannerAndBadges) null else state.lastActionBanner,
                     seatActionBadges = if (clearBannerAndBadges) emptyMap() else state.seatActionBadges,
                     rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
@@ -444,6 +493,8 @@ object TableStateReducer {
             showMuckChoice = null,
             showMuckCustomMask = 0,
             showMuckDecidedHandId = null,
+            viewerPreAction = PreActionKind.PRE_ACTION_NONE,
+            viewerPreActionAmount = 0L,
             lastActionBanner = null,
             seatActionBadges = emptyMap(),
             seatReactions = emptyMap(),
@@ -486,6 +537,10 @@ object TableStateReducer {
                 }
                 val newBoardA = if (isNewHand) d.boardACards else (state.boardA + d.boardACards).distinctBy { it.raw }
                 val newBoardB = if (isNewHand) d.boardBCards else (state.boardB + d.boardBCards).distinctBy { it.raw }
+                val heroSeatNum = state.heroSeat?.seat
+                val clearPreAction = isNewHand ||
+                    d.street != state.street ||
+                    (heroSeatNum != null && d.nextActorSeat == heroSeatNum)
 
                 state.copy(
                     handId = handId,
@@ -511,6 +566,8 @@ object TableStateReducer {
                     rabbitHuntAvailable = if (isNewHand) false else state.rabbitHuntAvailable,
                     showMuckChoice = if (isNewHand) null else state.showMuckChoice,
                     showMuckDecidedHandId = if (isNewHand) null else state.showMuckDecidedHandId,
+                    viewerPreAction = if (clearPreAction) PreActionKind.PRE_ACTION_NONE else state.viewerPreAction,
+                    viewerPreActionAmount = if (clearPreAction) 0L else state.viewerPreActionAmount,
                     isAllInRunout = if (isNewHand) false else state.isAllInRunout,
                     postHandRemainingMs = 0,
                     postHandTotalMs = 0,
@@ -576,6 +633,10 @@ object TableStateReducer {
                 } else {
                     state.minRaiseTo.coerceAtLeast(newCurrentBet + state.bigBlind)
                 }
+                val heroSeatNum = state.heroSeat?.seat
+                val clearPreAction = (heroSeatNum != null && (a.seat == heroSeatNum || a.nextActorSeat == heroSeatNum)) ||
+                    (state.viewerPreAction == PreActionKind.PRE_ACTION_CHECK && newCurrentBet > state.currentBet) ||
+                    (state.viewerPreAction == PreActionKind.PRE_ACTION_CALL && newCurrentBet > state.viewerPreActionAmount)
                 state.copy(
                     seats = updatedSeats,
                     potTotalOverride = a.potTotal,
@@ -588,6 +649,8 @@ object TableStateReducer {
                     isDisconnectGrace = false,
                     isTimebankActive = false,
                     pendingActionMsgId = null,
+                    viewerPreAction = if (clearPreAction) PreActionKind.PRE_ACTION_NONE else state.viewerPreAction,
+                    viewerPreActionAmount = if (clearPreAction) 0L else state.viewerPreActionAmount,
                     lastActionBanner = "$actorName $verb",
                     seatActionBadges = state.seatActionBadges + (a.seat to badge),
                 )
@@ -638,6 +701,8 @@ object TableStateReducer {
                     seats = updatedSeats,
                     lastAwards = ev.awards,
                     showdownRevealedSeats = state.showdownRevealedSeats + ev.revealedHands.map { it.seat },
+                    viewerPreAction = PreActionKind.PRE_ACTION_NONE,
+                    viewerPreActionAmount = 0L,
                     lastActionBanner = winnerText ?: "Hand complete",
                 )
             }

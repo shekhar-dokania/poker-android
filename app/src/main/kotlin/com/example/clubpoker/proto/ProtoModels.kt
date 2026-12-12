@@ -84,6 +84,19 @@ enum class ActionRejectReason(val wire: Int, val label: String) {
     }
 }
 
+enum class PreActionKind(val wire: Int) {
+    PRE_ACTION_NONE(0),
+    PRE_ACTION_CHECK_OR_FOLD(1),
+    PRE_ACTION_CHECK(2),
+    PRE_ACTION_CALL(3),
+    PRE_ACTION_CALL_ANY(4),
+    PRE_ACTION_FOLD(5);
+
+    companion object {
+        fun fromWire(v: Int): PreActionKind = entries.firstOrNull { it.wire == v } ?: PRE_ACTION_NONE
+    }
+}
+
 /**
  * Compact 1-byte card (`0..51`) matching `crates/poker-eval/src/card.rs`:
  * `rank = raw % 13` (`0=2 .. 8=T, 9=J, 10=Q, 11=K, 12=A`)
@@ -182,6 +195,8 @@ data class TableSnapshot(
     val requireBuyinApproval: Boolean = false,
     val pendingBuyinRequestCount: Int = 0,
     val timebankChipMs: Int = 0,
+    val viewerPreAction: PreActionKind = PreActionKind.PRE_ACTION_NONE,
+    val viewerPreActionAmount: Long = 0L,
 )
 
 data class PotView(
@@ -327,6 +342,12 @@ sealed interface SessionNotice {
 data class ActivateTimebankCmd(
     val handId: Long = 0L,
     val turnToken: Long = 0L,
+)
+
+data class SetPreActionCmd(
+    val handId: Long = 0L,
+    val kind: PreActionKind = PreActionKind.PRE_ACTION_NONE,
+    val expectedBet: Long = 0L,
 )
 
 sealed interface FloorCommand {

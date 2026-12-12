@@ -162,9 +162,8 @@ fun GrievanceScreen(
                                     color = PokerColors.SignalGood,
                                 )
                                 Text(
-                                    text = "Ticket #$ticketId",
+                                    text = "Report Submitted",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = FontFamily.Monospace,
                                     color = PokerColors.Gold,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -172,7 +171,7 @@ fun GrievanceScreen(
                         }
 
                         Text(
-                            text = "Your report has been logged for review under category \"$selectedCategory\". Keep Ticket #$ticketId for reference.",
+                            text = "Your report has been logged for review under category \"$selectedCategory\".",
                             style = MaterialTheme.typography.bodyMedium,
                             color = PokerColors.TextPrimary,
                         )

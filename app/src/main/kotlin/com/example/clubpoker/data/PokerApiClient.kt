@@ -59,6 +59,7 @@ data class ActiveTableSummary(
     val maxSeats: Int,
     val seatedPlayers: Int,
     val clubId: Long? = null,
+    val clubName: String? = null,
     val canTerminate: Boolean = false,
     val terminating: Boolean = false,
 )
@@ -789,6 +790,7 @@ class PokerApiClient(
                     kind = e.optStringOrNull("kind") ?: "other",
                     reason = e.optStringOrNull("reason").orEmpty(),
                     tableId = e.optStringOrNull("table_id"),
+                    tableName = e.optStringOrNull("table_name"),
                     createdAtSecs = e.optLongOrNull("created_at_secs") ?: 0L,
                 )
             }
@@ -1427,6 +1429,7 @@ class PokerApiClient(
                         maxSeats = t.optIntOrNull("max_seats") ?: 6,
                         seatedPlayers = t.optIntOrNull("seated_players") ?: 0,
                         clubId = t.optLongOrNull("club_id"),
+                        clubName = t.optStringOrNull("club_name"),
                         canTerminate = t.optBool("can_terminate", false),
                         terminating = t.optBool("terminating", false),
                     )
@@ -1515,8 +1518,9 @@ class PokerApiClient(
             obj.optObjList("tables").map { t ->
                 TerminatedTableSummary(
                     tableId = t.reqLong("table_id"),
-                    tableName = t.optStringOrNull("table_name") ?: "Table",
+                    tableName = t.optStringOrNull("table_name") ?: "Poker Table",
                     clubId = t.optLongOrNull("club_id"),
+                    clubName = t.optStringOrNull("club_name"),
                     roomCode = t.optStringOrNull("room_code"),
                     variant = t.optStringOrNull("variant") ?: "Nlh",
                     smallBlind = t.optLongOrNull("small_blind") ?: 10L,
@@ -1548,7 +1552,7 @@ class PokerApiClient(
             val rows = obj.optObjList("rows").map { r ->
                 TableLedgerPlayerRow(
                     userId = r.reqLong("user_id"),
-                    displayName = r.optStringOrNull("display_name") ?: "Player #${r.reqLong("user_id")}",
+                    displayName = r.optStringOrNull("display_name") ?: "Player",
                     chipsIn = r.optLongOrNull("chips_in") ?: 0L,
                     chipsOut = r.optLongOrNull("chips_out") ?: 0L,
                     netDelta = r.optLongOrNull("net_delta") ?: 0L,
@@ -1559,8 +1563,9 @@ class PokerApiClient(
             }
             TableLedgerResponse(
                 tableId = obj.reqLong("table_id"),
-                tableName = obj.optStringOrNull("table_name") ?: "Table",
+                tableName = obj.optStringOrNull("table_name") ?: "Poker Table",
                 clubId = obj.optLongOrNull("club_id"),
+                clubName = obj.optStringOrNull("club_name"),
                 roomCode = obj.optStringOrNull("room_code"),
                 status = obj.optStringOrNull("status") ?: "Running",
                 variant = obj.optStringOrNull("variant") ?: "Nlh",
@@ -1685,7 +1690,7 @@ class PokerApiClient(
                     requestId = r.reqLong("request_id"),
                     kind = r.optStringOrNull("kind") ?: "buy_in",
                     userId = userId,
-                    displayName = r.optStringOrNull("display_name") ?: "Player #$userId",
+                    displayName = r.optStringOrNull("display_name") ?: "Player",
                     seat = r.optIntOrNull("seat") ?: 0,
                     amount = r.optLongOrNull("amount") ?: 0L,
                     createdAtMs = r.optLongOrNull("created_at_ms") ?: 0L,
@@ -2024,7 +2029,7 @@ class PokerApiClient(
             obj.optObjList("tables").map { t ->
                 ClubCycleTableItem(
                     tableId = t.reqLong("table_id"),
-                    tableName = t.optStringOrNull("table_name") ?: "Table #${t.reqLong("table_id")}",
+                    tableName = t.optStringOrNull("table_name") ?: "Poker Table",
                     status = t.optStringOrNull("status") ?: "Terminated",
                     playerCount = t.optIntOrNull("player_count") ?: 0,
                     sessionCount = t.optIntOrNull("session_count") ?: 0,

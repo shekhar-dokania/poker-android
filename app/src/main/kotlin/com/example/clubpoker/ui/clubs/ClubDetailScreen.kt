@@ -150,7 +150,7 @@ fun ClubDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Club #${club.clubId} • ${club.role.ifBlank { "Member" }}",
+                            text = club.role.ifBlank { "Member" },
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold,
                         )

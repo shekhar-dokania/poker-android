@@ -558,7 +558,7 @@ private fun ClubPokerRoot(
                 pushRoute(
                     AppRoute.ClubLedger(
                         clubId = target.clubId,
-                        clubName = cached?.name ?: "Club #${target.clubId}",
+                        clubName = cached?.name ?: "Club",
                     ),
                 )
             }

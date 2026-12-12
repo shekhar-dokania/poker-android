@@ -16,6 +16,7 @@ import com.example.clubpoker.proto.DoubleBoardAwardEvent
 import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
+import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.ProtoCodec
 import com.example.clubpoker.proto.RabbitHuntEvent
 import com.example.clubpoker.proto.RevealedHand
@@ -25,6 +26,7 @@ import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.proto.ServerEnvelope
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
+import com.example.clubpoker.proto.SetPreActionCmd
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.Street
 import com.example.clubpoker.proto.TableDelta
@@ -1377,5 +1379,300 @@ class ProtoCodecAndReducerTest {
         assertNull(afterCleanIdleSameHand.showMuckDecidedHandId)
         assertNull(afterCleanIdleSameHand.lastActionBanner)
         assertTrue(afterCleanIdleSameHand.heroSeat?.holeCards.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun preActionKindWireRoundTripsEncodeSetPreActionAndSnapshotFields37And38() {
+        val expectedWires = listOf(
+            PreActionKind.PRE_ACTION_NONE to 0,
+            PreActionKind.PRE_ACTION_CHECK_OR_FOLD to 1,
+            PreActionKind.PRE_ACTION_CHECK to 2,
+            PreActionKind.PRE_ACTION_CALL to 3,
+            PreActionKind.PRE_ACTION_CALL_ANY to 4,
+            PreActionKind.PRE_ACTION_FOLD to 5,
+        )
+        for ((kind, wire) in expectedWires) {
+            assertEquals(wire, kind.wire)
+            assertEquals(kind, PreActionKind.fromWire(wire))
+        }
+        assertEquals(PreActionKind.PRE_ACTION_NONE, PreActionKind.fromWire(99))
+
+        // Zero-value SetPreActionCmd must still emit field 12 length-delimited submessage (0x62 0x00)
+        val zeroClear = ProtoCodec.encodeSetPreAction(
+            clientMsgId = 1L,
+            handId = 0L,
+            kind = PreActionKind.PRE_ACTION_NONE,
+            expectedBet = 0L,
+        )
+        assertTrue(zeroClear.contentEquals(byteArrayOf(0x08, 0x01, 0x62, 0x00)))
+        val (zeroMsgId, zeroCmd) = ProtoCodec.decodeSetPreActionEnvelope(zeroClear)
+        assertEquals(1L, zeroMsgId)
+        assertEquals(SetPreActionCmd(0L, PreActionKind.PRE_ACTION_NONE, 0L), zeroCmd)
+
+        for ((kind, _) in expectedWires) {
+            val expectedBet = if (kind == PreActionKind.PRE_ACTION_CALL) 60L else 0L
+            val encoded = ProtoCodec.encodeSetPreAction(
+                clientMsgId = 42L,
+                handId = 9001L,
+                kind = kind,
+                expectedBet = expectedBet,
+            )
+            val (msgId, cmd) = ProtoCodec.decodeSetPreActionEnvelope(encoded)
+            assertEquals(42L, msgId)
+            assertEquals(9001L, cmd.handId)
+            assertEquals(kind, cmd.kind)
+            assertEquals(expectedBet, cmd.expectedBet)
+        }
+
+        // Decode TableSnapshot fields 37 (viewer_pre_action) & 38 (viewer_pre_action_amount)
+        fun ByteArrayOutputStream.writeVarint(value: Long) {
+            var v = value
+            while ((v and 0x7FL.inv()) != 0L) {
+                write(((v and 0x7F) or 0x80).toInt())
+                v = v ushr 7
+            }
+            write((v and 0x7F).toInt())
+        }
+        fun ByteArrayOutputStream.writeTagVarint(field: Int, value: Long) {
+            writeVarint((field shl 3).toLong())
+            writeVarint(value)
+        }
+
+        val snapBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(8, 55L) // hand_id = 55
+            writeTagVarint(9, Street.FLOP.wire.toLong())
+            writeTagVarint(37, PreActionKind.PRE_ACTION_CALL.wire.toLong())
+            writeTagVarint(38, 120L)
+        }.toByteArray()
+        val envBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 20L)
+            writeVarint(((3 shl 3) or 2).toLong())
+            writeVarint(snapBytes.size.toLong())
+            write(snapBytes)
+        }.toByteArray()
+
+        val decodedEnv = ProtoCodec.decodeServerEnvelope(envBytes)
+        val snap = (decodedEnv.payload as ServerPayload.Snapshot).snapshot
+        assertEquals(PreActionKind.PRE_ACTION_CALL, snap.viewerPreAction)
+        assertEquals(120L, snap.viewerPreActionAmount)
+
+        // Omitted fields 37 & 38 default to PRE_ACTION_NONE / 0L
+        val defaultSnapEnv = ProtoCodec.decodeServerEnvelope(
+            ByteArrayOutputStream().apply {
+                writeTagVarint(1, 21L)
+                writeVarint(((3 shl 3) or 2).toLong())
+                writeVarint(2L)
+                writeTagVarint(8, 55L)
+            }.toByteArray(),
+        )
+        val defaultSnap = (defaultSnapEnv.payload as ServerPayload.Snapshot).snapshot
+        assertEquals(PreActionKind.PRE_ACTION_NONE, defaultSnap.viewerPreAction)
+        assertEquals(0L, defaultSnap.viewerPreActionAmount)
+    }
+
+    @Test
+    fun tableStateReducerHandlesPreActionHydrationEscalationAndClearing() {
+        val seats = listOf(
+            SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+            SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+        )
+        val base = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.PREFLOP,
+            actingSeat = 1,
+            currentBet = 20L,
+            seats = seats,
+        )
+
+        // 1. Snapshot hydrates viewerPreAction when Hero is waiting
+        val hydrated = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 1L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(
+                        handId = 10L,
+                        street = Street.PREFLOP,
+                        actingSeat = 1,
+                        currentBet = 20L,
+                        seats = seats,
+                        viewerPreAction = PreActionKind.PRE_ACTION_CHECK,
+                        viewerPreActionAmount = 0L,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_CHECK, hydrated.viewerPreAction)
+        assertEquals(0L, hydrated.viewerPreActionAmount)
+
+        // 2. Opponent check (no bet escalation) keeps PRE_ACTION_CHECK until Hero's turn
+        val afterCheckToOther = TableStateReducer.reduce(
+            hydrated.copy(seats = seats + SeatView(seat = 2, userId = 3L, displayName = "Carol", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE)),
+            ServerEnvelope(
+                serverSeq = 2L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 1, actionKind = ActionKind.CHECK, nextActorSeat = 2),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_CHECK, afterCheckToOther.viewerPreAction)
+
+        // 3. Bet escalation clears PRE_ACTION_CHECK immediately
+        val afterRaiseClearsCheck = TableStateReducer.reduce(
+            afterCheckToOther,
+            ServerEnvelope(
+                serverSeq = 3L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 2, actionKind = ActionKind.RAISE_TO, amount = 60L, newStack = 940L, potTotal = 100L, nextActorSeat = 1),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_NONE, afterRaiseClearsCheck.viewerPreAction)
+        assertEquals(0L, afterRaiseClearsCheck.viewerPreActionAmount)
+
+        // 4. PRE_ACTION_CALL clears when newCurrentBet > viewerPreActionAmount, preserves when <=
+        val withPreCall = afterRaiseClearsCheck.copy(
+            viewerPreAction = PreActionKind.PRE_ACTION_CALL,
+            viewerPreActionAmount = 60L,
+        )
+        val afterFlatCall = TableStateReducer.reduce(
+            withPreCall,
+            ServerEnvelope(
+                serverSeq = 4L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 1, actionKind = ActionKind.CALL, amount = 40L, newStack = 940L, potTotal = 140L, nextActorSeat = 2),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_CALL, afterFlatCall.viewerPreAction)
+        assertEquals(60L, afterFlatCall.viewerPreActionAmount)
+
+        val afterReRaiseClearsCall = TableStateReducer.reduce(
+            afterFlatCall,
+            ServerEnvelope(
+                serverSeq = 5L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 2, actionKind = ActionKind.RAISE_TO, amount = 180L, newStack = 820L, potTotal = 260L, nextActorSeat = 1),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_NONE, afterReRaiseClearsCall.viewerPreAction)
+        assertEquals(0L, afterReRaiseClearsCall.viewerPreActionAmount)
+
+        // 5. PRE_ACTION_CALL_ANY survives bet escalation, clears when Hero becomes nextActorSeat
+        val withCallAny = afterReRaiseClearsCall.copy(
+            viewerPreAction = PreActionKind.PRE_ACTION_CALL_ANY,
+            viewerPreActionAmount = 0L,
+        )
+        val afterAllInSurvives = TableStateReducer.reduce(
+            withCallAny,
+            ServerEnvelope(
+                serverSeq = 6L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 1, actionKind = ActionKind.ALL_IN, amount = 940L, newStack = 0L, potTotal = 1200L, nextActorSeat = 2),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_CALL_ANY, afterAllInSurvives.viewerPreAction)
+
+        val afterTurnMovesToHero = TableStateReducer.reduce(
+            afterAllInSurvives,
+            ServerEnvelope(
+                serverSeq = 7L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 2, actionKind = ActionKind.CALL, amount = 820L, newStack = 0L, potTotal = 2020L, nextActorSeat = 0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_NONE, afterTurnMovesToHero.viewerPreAction)
+
+        // 6. Street Deal and Award also clear viewerPreAction
+        val withFoldOnFlop = afterAllInSurvives.copy(
+            viewerPreAction = PreActionKind.PRE_ACTION_FOLD,
+            viewerPreActionAmount = 0L,
+        )
+        val afterStreetDeal = TableStateReducer.reduce(
+            withFoldOnFlop,
+            ServerEnvelope(
+                serverSeq = 8L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Deal(
+                            DealEvent(street = Street.FLOP, nextActorSeat = 1, potTotal = 200L),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_NONE, afterStreetDeal.viewerPreAction)
+
+        val afterAward = TableStateReducer.reduce(
+            afterStreetDeal.copy(viewerPreAction = PreActionKind.PRE_ACTION_CALL_ANY),
+            ServerEnvelope(
+                serverSeq = 9L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Award(
+                            DoubleBoardAwardEvent(
+                                awards = listOf(BoardPotAward(winnerSeats = listOf(0), amountEach = 200L)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_NONE, afterAward.viewerPreAction)
+
+        // 7. Snapshot with actingSeat == hero.seat clears stale viewerPreAction
+        val heroTurnSnap = TableStateReducer.reduce(
+            withFoldOnFlop,
+            ServerEnvelope(
+                serverSeq = 10L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(
+                        handId = 10L,
+                        street = Street.FLOP,
+                        actingSeat = 0,
+                        seats = seats,
+                        viewerPreAction = PreActionKind.PRE_ACTION_FOLD,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(PreActionKind.PRE_ACTION_NONE, heroTurnSnap.viewerPreAction)
     }
 }

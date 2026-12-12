@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.Street
@@ -578,6 +579,7 @@ fun RealWorldSplitTableLayout(
     onOpenTopUp: () -> Unit,
     onToggleSitOut: (Boolean) -> Unit = {},
     onActivateTimebank: () -> Unit = {},
+    onSetPreAction: (PreActionKind, Long) -> Unit = { _, _ -> },
     onOpenGuide: () -> Unit = {},
     onBottomMatHeightChanged: (Int) -> Unit = {},
     onSaveWheelPosition: (Float, Float) -> Unit,
@@ -696,8 +698,13 @@ fun RealWorldSplitTableLayout(
         !state.tableTerminated
     val canDoubleTapCheck = hero != null && state.isHeroTurn && toCall == 0L && enabled
     val showHeroTurnTimer = state.isHeroTurn && state.turnRemainingMs > 0
+    val preActionOptions = remember(state, displayPrefs.displayInBigBlinds) {
+        computePreActionOptions(state, displayPrefs.displayInBigBlinds)
+    }
+    val showPreActionBar = preActionOptions.isNotEmpty()
     val hasPrompt = showHeroTurnTimer ||
         showImBackCta ||
+        showPreActionBar ||
         (state.ritOffered && isRitEligible) ||
         state.rabbitHuntAvailable ||
         showMuckPending
@@ -940,6 +947,17 @@ fun RealWorldSplitTableLayout(
                                 ) {
                                     Text("I'm Back", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                                 }
+                            }
+
+                            if (showPreActionBar) {
+                                PreActionToggleBar(
+                                    options = preActionOptions,
+                                    viewerPreAction = state.viewerPreAction,
+                                    viewerPreActionAmount = state.viewerPreActionAmount,
+                                    currentBet = state.currentBet,
+                                    hapticsEnabled = displayPrefs.hapticsEnabled,
+                                    onSelect = { opt -> onSetPreAction(opt.kind, opt.expectedBet) },
+                                )
                             }
 
                             if (state.ritOffered && isRitEligible) {
@@ -1859,6 +1877,94 @@ internal fun RadialBettingWheel(
                     fontWeight = FontWeight.Black,
                     lineHeight = 17.sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+internal fun isPreActionOptionSelected(
+    option: PreActionOption,
+    viewerPreAction: PreActionKind,
+    viewerPreActionAmount: Long,
+    currentBet: Long,
+): Boolean = when (option.kind) {
+    PreActionKind.PRE_ACTION_CALL ->
+        viewerPreAction == PreActionKind.PRE_ACTION_CALL && viewerPreActionAmount >= currentBet
+    PreActionKind.PRE_ACTION_FOLD ->
+        viewerPreAction == PreActionKind.PRE_ACTION_FOLD ||
+            viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD
+    else -> viewerPreAction == option.kind
+}
+
+@Composable
+internal fun PreActionToggleBar(
+    options: List<PreActionOption>,
+    viewerPreAction: PreActionKind,
+    viewerPreActionAmount: Long,
+    currentBet: Long,
+    hapticsEnabled: Boolean,
+    onSelect: (PreActionOption) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (options.isEmpty()) return
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEach { option ->
+            val selected = isPreActionOptionSelected(
+                option = option,
+                viewerPreAction = viewerPreAction,
+                viewerPreActionAmount = viewerPreActionAmount,
+                currentBet = currentBet,
+            )
+            val isFold = option.kind == PreActionKind.PRE_ACTION_FOLD
+            val bgColor = when {
+                selected && isFold -> Color(0xFF3A1216)
+                selected -> Color(0xFF143D2C)
+                else -> Color(0xCC0D231B)
+            }
+            val borderColor = when {
+                selected && isFold -> PokerColors.CrimsonFold
+                selected -> PokerColors.Gold
+                else -> Color.White.copy(alpha = 0.22f)
+            }
+            val textColor = when {
+                selected && isFold -> Color(0xFFFFD6D9)
+                selected -> PokerColors.Gold
+                else -> PokerColors.TextPrimary
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(bgColor)
+                    .border(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = borderColor,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    .clickable {
+                        if (hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelect(option)
+                    }
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (selected) "✓ ${option.label}" else option.label,
+                    color = textColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

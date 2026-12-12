@@ -187,7 +187,7 @@ fun ClubMembersSheet(
                                             color = PokerColors.TextPrimary,
                                         )
                                         Text(
-                                            text = "User #${req.userId} • Pending approval",
+                                            text = "Pending approval",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = PokerColors.TextMuted,
                                         )
@@ -303,11 +303,6 @@ fun ClubMembersSheet(
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = "User #${member.userId}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = PokerColors.TextMuted,
-                                    )
                                 }
 
                                 if (canChangeRole) {

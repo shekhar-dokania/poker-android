@@ -310,6 +310,7 @@ data class TerminatedTableSummary(
     val tableId: Long,
     val tableName: String,
     val clubId: Long?,
+    val clubName: String? = null,
     val roomCode: String?,
     val variant: String,
     val smallBlind: Long,
@@ -334,6 +335,7 @@ data class TableLedgerResponse(
     val tableId: Long,
     val tableName: String,
     val clubId: Long?,
+    val clubName: String? = null,
     val roomCode: String?,
     val status: String,
     val variant: String,
@@ -476,6 +478,7 @@ data class CreditLedgerEntryItem(
     val kind: String,
     val reason: String,
     val tableId: String? = null,
+    val tableName: String? = null,
     val createdAtSecs: Long,
 )
 

@@ -237,7 +237,7 @@ class SessionStore(private val prefs: SharedPreferences) {
                     val clubId = obj.optLongOrNull("club_id") ?: return@mapNotNull null
                     ClubSummary(
                         clubId = clubId,
-                        name = obj.optStringOrNull("name") ?: "Club #$clubId",
+                        name = obj.optStringOrNull("name") ?: "Club",
                         ownerId = obj.optLongOrNull("owner_id") ?: 0L,
                         role = obj.optStringOrNull("role") ?: "Member",
                         nickname = obj.optStringOrNull("nickname") ?: "",

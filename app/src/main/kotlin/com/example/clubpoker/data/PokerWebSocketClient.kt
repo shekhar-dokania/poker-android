@@ -3,6 +3,7 @@ package com.example.clubpoker.data
 import android.util.Log
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.FloorCommand
+import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.ProtoCodec
 import com.example.clubpoker.proto.ServerEnvelope
 import com.example.clubpoker.proto.ServerPayload
@@ -457,6 +458,13 @@ class PokerWebSocketClient(
         val ws = socket ?: return null
         val msgId = msgIdCounter.getAndIncrement()
         val frame = ProtoCodec.encodeActivateTimebank(msgId, handId, turnToken)
+        return if (ws.send(ByteString.of(*frame))) msgId else null
+    }
+
+    fun sendSetPreAction(handId: Long, kind: PreActionKind, expectedBet: Long = 0L): Long? {
+        val ws = socket ?: return null
+        val msgId = msgIdCounter.getAndIncrement()
+        val frame = ProtoCodec.encodeSetPreAction(msgId, handId, kind, expectedBet)
         return if (ws.send(ByteString.of(*frame))) msgId else null
     }
 

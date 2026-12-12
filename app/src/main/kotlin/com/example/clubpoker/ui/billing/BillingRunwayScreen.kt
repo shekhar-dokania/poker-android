@@ -703,9 +703,8 @@ fun BillingRunwayScreen(
                         )
 
                         Text(
-                            text = "$balanceCenti CentiCredits • Owner #${runway?.ownerId ?: wallet?.ownerId ?: session.userId}",
+                            text = "$balanceCenti CentiCredits • ${session.displayName.ifBlank { "Account" }}",
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
                             color = PokerColors.TextMuted,
                         )
                     }
@@ -1391,7 +1390,7 @@ private fun CreditHistoryRow(entry: CreditLedgerEntryItem) {
                     style = MaterialTheme.typography.labelSmall,
                     color = PokerColors.TextMuted,
                 )
-                if (!entry.tableId.isNullOrBlank()) {
+                if (!entry.tableId.isNullOrBlank() || !entry.tableName.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -1399,9 +1398,8 @@ private fun CreditHistoryRow(entry: CreditLedgerEntryItem) {
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     ) {
                         Text(
-                            text = "Table #${entry.tableId}",
+                            text = entry.tableName?.takeIf { it.isNotBlank() } ?: "Poker Table",
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
                             color = PokerColors.TextMuted,
                         )
                     }

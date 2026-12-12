@@ -15,6 +15,7 @@ import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
+import com.example.clubpoker.ui.lobby.sanitizeDisplayTableName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1002,6 +1003,65 @@ class ApiAndWsContractTest {
             val sharedReplay = api.getSharedHandReplay(base, "abc123").getOrThrow()
             assertEquals(88L, sharedReplay.handId)
             assertEquals("Shared Hand #88", sharedReplay.textSummary)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun parsesClubAndTableNamesForHumanReadableDisplay() = runBlocking {
+        val server = LoopbackHttpStub { req ->
+            when {
+                req.method == "GET" && req.path == "/v1/tables/active" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"tables":[{"table_id":701,"room_code":"ACT701","club_id":99,"club_name":"Sunday Sharks","table_name":"NLH 10/20 • 9:00 PM","variant":"Nlh","small_blind":10,"big_blind":20,"min_buyin":400,"max_buyin":2000,"max_seats":6,"seated_players":2,"can_terminate":true,"terminating":false}]}""".toByteArray(),
+                    )
+                req.method == "GET" && req.path == "/v1/tables/terminated" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"tables":[{"table_id":702,"table_name":"PLO4 20/40 • 8:00 PM","club_id":99,"club_name":"Sunday Sharks","room_code":"TRM702","variant":"Plo4","small_blind":20,"big_blind":40,"max_seats":6,"created_at_ms":1700000000000,"terminated_at_ms":1700003600000}]}""".toByteArray(),
+                    )
+                req.method == "GET" && req.path == "/v1/tables/701/ledger" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"table_id":701,"table_name":"NLH 10/20 • 9:00 PM","club_id":99,"club_name":"Sunday Sharks","room_code":"ACT701","status":"Running","variant":"Nlh","small_blind":10,"big_blind":20,"created_at_ms":1700000000000,"terminated_at_ms":null,"total_buy_in":1000,"total_chips_out":1000,"net_check":0,"rows":[]}""".toByteArray(),
+                    )
+                req.method == "GET" && req.path == "/v1/billing/history" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"owner_id":1,"balance_centi_credits":500,"entries":[{"entry_id":9,"delta_centi_credits":-20,"balance_after_centi_credits":500,"kind":"table_tick","reason":"Table hosting charge","table_id":"701","table_name":"NLH 10/20 • 9:00 PM","created_at_secs":1700000100}],"next_cursor":null,"has_more":false}""".toByteArray(),
+                    )
+                else -> StubHttpResponse(404, "application/json", """{"error":"not_found"}""".toByteArray())
+            }
+        }
+        try {
+            val api = PokerApiClient()
+            val base = server.baseUrl
+            val tok = "tok"
+
+            val active = api.listActiveTables(base, tok).getOrThrow()
+            assertEquals(1, active.size)
+            assertEquals("Sunday Sharks", active[0].clubName)
+
+            val terminated = api.listTerminatedTables(base, tok).getOrThrow()
+            assertEquals(1, terminated.size)
+            assertEquals("Sunday Sharks", terminated[0].clubName)
+
+            val ledger = api.getTableLedger(base, tok, "701").getOrThrow()
+            assertEquals("Sunday Sharks", ledger.clubName)
+
+            val history = api.getBillingHistory(base, tok).getOrThrow()
+            assertEquals(1, history.entries.size)
+            assertEquals("NLH 10/20 • 9:00 PM", history.entries[0].tableName)
+
+            assertEquals("Poker Table", sanitizeDisplayTableName("Table #701"))
+            assertEquals("Poker Table", sanitizeDisplayTableName("1797075569"))
+            assertEquals("Sunday Game", sanitizeDisplayTableName(" Sunday Game "))
         } finally {
             server.close()
         }

@@ -244,7 +244,7 @@ fun HandHistoryScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "$tableName • Table $tableIdOrCode • ${ServerEnvironment.shortLabel(session.serverUrl)}",
+                            text = tableName,
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.TextMuted,
                             maxLines = 1,
@@ -580,9 +580,8 @@ private fun HandSummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Hand #${item.handId}",
+                        text = formattedTime.ifBlank { "Hand" },
                         style = MaterialTheme.typography.titleMedium,
-                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
                     )
@@ -620,13 +619,6 @@ private fun HandSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (formattedTime.isNotEmpty()) {
-                        Text(
-                            text = formattedTime,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PokerColors.TextMuted,
-                        )
-                    }
                     TextButton(
                         onClick = onOpenReplay,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),

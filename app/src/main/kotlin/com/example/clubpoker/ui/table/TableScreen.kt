@@ -529,6 +529,7 @@ fun TableScreen(
                         onOpenTopUp = { topUpOpen = true },
                         onToggleSitOut = { sittingOut -> viewModel.toggleSitOut(sittingOut) },
                         onActivateTimebank = { viewModel.activateTimebank() },
+                        onSetPreAction = { kind, expectedBet -> viewModel.setPreAction(kind, expectedBet) },
                         onOpenGuide = { showRealFeltGuide = true },
                         onBottomMatHeightChanged = { hPx -> bottomControlsHeightPx = hPx },
                         onSaveWheelPosition = { nx, ny ->
@@ -594,7 +595,27 @@ fun TableScreen(
                                 enter = fadeIn(tween(140)),
                                 exit = fadeOut(tween(100)),
                             ) {
-                                IdleActionDockFooter(state = state)
+                                val preActionOptions = remember(state, displayPrefs.displayInBigBlinds) {
+                                    computePreActionOptions(state, displayPrefs.displayInBigBlinds)
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (preActionOptions.isNotEmpty()) {
+                                        PreActionToggleBar(
+                                            options = preActionOptions,
+                                            viewerPreAction = state.viewerPreAction,
+                                            viewerPreActionAmount = state.viewerPreActionAmount,
+                                            currentBet = state.currentBet,
+                                            hapticsEnabled = displayPrefs.hapticsEnabled,
+                                            onSelect = { opt -> viewModel.setPreAction(opt.kind, opt.expectedBet) },
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                        )
+                                    }
+                                    IdleActionDockFooter(state = state)
+                                }
                             }
                         }
                     }

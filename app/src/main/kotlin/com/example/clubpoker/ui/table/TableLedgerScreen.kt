@@ -227,7 +227,7 @@ fun TableLedgerScreen(
                         }
                         if (data.clubId != null) {
                             Text(
-                                text = "Club #${data.clubId}",
+                                text = data.clubName?.takeIf { it.isNotBlank() } ?: "Club",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = PokerColors.Gold,
                             )

@@ -14,6 +14,7 @@ import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.ChatContent
 import com.example.clubpoker.proto.FloorCommand
+import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.TableDeltaKind
@@ -390,6 +391,27 @@ class TableViewModel(
                 _uiState.update { it.copy(pendingActionMsgId = null) }
                 showTransientNotice("Action timed out")
             }
+        }
+    }
+
+    fun setPreAction(kind: PreActionKind, expectedBet: Long = 0L) {
+        val st = _uiState.value
+        val resolved = resolvePreActionToggle(st, kind, expectedBet) ?: return
+        val (targetKind, targetBet) = resolved
+        _uiState.update { it.copy(viewerPreAction = targetKind, viewerPreActionAmount = targetBet) }
+        val msgId = ws.sendSetPreAction(
+            handId = st.handId,
+            kind = targetKind,
+            expectedBet = targetBet,
+        )
+        if (msgId == null) {
+            _uiState.update {
+                it.copy(
+                    viewerPreAction = st.viewerPreAction,
+                    viewerPreActionAmount = st.viewerPreActionAmount,
+                )
+            }
+            showTransientNotice("Not connected — pre-action not sent")
         }
     }
 
@@ -879,5 +901,25 @@ class TableViewModel(
         actionBadgeJobs.clear()
         ws.disconnect()
         super.onCleared()
+    }
+}
+
+internal fun resolvePreActionToggle(
+    state: TableUiState,
+    kind: PreActionKind,
+    expectedBet: Long = 0L,
+): Pair<PreActionKind, Long>? {
+    val isSameNonStaleKind = kind == state.viewerPreAction &&
+        (kind != PreActionKind.PRE_ACTION_CALL || state.viewerPreActionAmount >= state.currentBet)
+    val isToggleOff = kind == PreActionKind.PRE_ACTION_NONE ||
+        isSameNonStaleKind ||
+        (kind == PreActionKind.PRE_ACTION_FOLD && state.viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD) ||
+        (kind == PreActionKind.PRE_ACTION_CHECK_OR_FOLD && state.viewerPreAction == PreActionKind.PRE_ACTION_FOLD)
+    return if (isToggleOff) {
+        PreActionKind.PRE_ACTION_NONE to 0L
+    } else {
+        if (!state.canShowPreActions()) return null
+        val targetBet = if (kind == PreActionKind.PRE_ACTION_CALL) expectedBet else 0L
+        kind to targetBet
     }
 }

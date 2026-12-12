@@ -165,9 +165,8 @@ fun HandReplayScreen(
                 },
                 title = {
                     Column {
-                        val displayHandId = replay?.handId?.takeIf { it > 0L } ?: handId
                         Text(
-                            text = if (displayHandId > 0L) "Hand #$displayHandId Replay" else "Shared Hand Replay",
+                            text = if (!shareSlug.isNullOrBlank()) "Shared Hand Replay" else "Hand Replay",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -902,7 +901,7 @@ private fun ShareHandBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Share Hand #$handId",
+                text = "Share Hand",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -1030,7 +1029,7 @@ private fun ShareHandBottomSheet(
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Club Poker Hand #$handId")
+                                putExtra(Intent.EXTRA_SUBJECT, "Club Poker Hand Replay")
                                 putExtra(Intent.EXTRA_TEXT, url)
                             }
                             try {

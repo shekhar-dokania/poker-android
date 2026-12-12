@@ -278,6 +278,49 @@ object ProtoCodec {
         return wrapClientEnvelope(clientMsgId, 11, body)
     }
 
+    fun encodeSetPreAction(
+        clientMsgId: Long,
+        handId: Long,
+        kind: PreActionKind,
+        expectedBet: Long = 0L,
+    ): ByteArray {
+        val body = ByteArrayOutputStream().apply {
+            writeUInt64(this, 1, handId)
+            writeUInt32(this, 2, kind.wire)
+            writeUInt64(this, 3, expectedBet)
+        }.toByteArray()
+        return wrapClientEnvelope(clientMsgId, 12, body)
+    }
+
+    internal fun decodeSetPreActionEnvelope(bytes: ByteArray): Pair<Long, SetPreActionCmd> {
+        val r = Reader(bytes)
+        var clientMsgId = 0L
+        var cmd = SetPreActionCmd()
+        r.forEachField { field, _ ->
+            when (field) {
+                1 -> { clientMsgId = r.readVarint(); true }
+                12 -> {
+                    val sub = r.readSubReader()
+                    var handId = 0L
+                    var kind = PreActionKind.PRE_ACTION_NONE
+                    var expectedBet = 0L
+                    sub.forEachField { f, _ ->
+                        when (f) {
+                            1 -> { handId = sub.readVarint(); true }
+                            2 -> { kind = PreActionKind.fromWire(sub.readVarint().toInt()); true }
+                            3 -> { expectedBet = sub.readVarint(); true }
+                            else -> false
+                        }
+                    }
+                    cmd = SetPreActionCmd(handId = handId, kind = kind, expectedBet = expectedBet)
+                    true
+                }
+                else -> false
+            }
+        }
+        return clientMsgId to cmd
+    }
+
     // =========================================================================
     // Low-level Reader
     // =========================================================================
@@ -421,6 +464,8 @@ object ProtoCodec {
         var requireBuyinApproval = false
         var pendingBuyinRequestCount = 0
         var timebankChipMs = 0
+        var viewerPreAction = PreActionKind.PRE_ACTION_NONE
+        var viewerPreActionAmount = 0L
 
         r.forEachField { field, wire ->
             when (field) {
@@ -460,6 +505,8 @@ object ProtoCodec {
                 34 -> { requireBuyinApproval = r.readVarint() != 0L; true }
                 35 -> { pendingBuyinRequestCount = r.readVarint().toInt(); true }
                 36 -> { timebankChipMs = r.readVarint().toInt(); true }
+                37 -> { viewerPreAction = PreActionKind.fromWire(r.readVarint().toInt()); true }
+                38 -> { viewerPreActionAmount = r.readVarint(); true }
                 else -> false
             }
         }
@@ -500,6 +547,8 @@ object ProtoCodec {
             requireBuyinApproval = requireBuyinApproval,
             pendingBuyinRequestCount = pendingBuyinRequestCount,
             timebankChipMs = timebankChipMs,
+            viewerPreAction = viewerPreAction,
+            viewerPreActionAmount = viewerPreActionAmount,
         )
     }
 

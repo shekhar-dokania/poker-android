@@ -6,6 +6,7 @@ import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.proto.PotView
+import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.proto.ServerEnvelope
@@ -528,6 +529,184 @@ class RealWorldActionTrayTest {
         assertEquals(
             "Join my Club Poker table: https://club-poker-backend.fly.dev/t/XYZ789",
             formatShareTableMessage("https://club-poker-backend.fly.dev/", "XYZ789"),
+        )
+    }
+
+    @Test
+    fun canShowPreActionsEnforcesActiveWaitingBettingConstraints() {
+        val base = TableUiState(
+            heroUserId = 1L,
+            handId = 42L,
+            street = Street.FLOP,
+            actingSeat = 1,
+            currentBet = 0L,
+            bigBlind = 20L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        assertTrue(base.canShowPreActions())
+
+        // Disallowed on Hero's turn, non-betting streets, paused/terminated/runout, or non-active statuses
+        assertFalse(base.copy(actingSeat = 0).canShowPreActions())
+        assertFalse(base.copy(actingSeat = null).canShowPreActions())
+        assertFalse(base.copy(handId = 0L).canShowPreActions())
+        assertFalse(base.copy(isPaused = true).canShowPreActions())
+        assertFalse(base.copy(tableTerminated = true).canShowPreActions())
+        assertFalse(base.copy(isAllInRunout = true).canShowPreActions())
+        assertFalse(base.copy(street = Street.WAITING).canShowPreActions())
+        assertFalse(base.copy(street = Street.SHOWDOWN).canShowPreActions())
+        assertFalse(base.copy(street = Street.RIT_CONSENT).canShowPreActions())
+        assertFalse(base.copy(heroUserId = 999L).canShowPreActions()) // spectator
+
+        for (badStatus in listOf(SeatStatus.FOLDED, SeatStatus.ALL_IN, SeatStatus.SITTING_OUT, SeatStatus.DISCONNECTED, SeatStatus.EMPTY)) {
+            val withBadStatus = base.copy(
+                seats = listOf(
+                    base.seats[0].copy(status = badStatus),
+                    base.seats[1],
+                ),
+            )
+            assertFalse("Status $badStatus must hide pre-actions", withBadStatus.canShowPreActions())
+        }
+    }
+
+    @Test
+    fun computePreActionOptionsFormatsChipsAndBigBlindsAndKeepsExpectedBetInvariant() {
+        // 1. toCall == 0 (including Hero BB with streetBet == currentBet == 20)
+        val freeCheckState = TableUiState(
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.PREFLOP,
+            actingSeat = 1,
+            currentBet = 20L,
+            bigBlind = 20L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 980L, streetBet = 20L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 980L, streetBet = 20L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        val freeOpts = computePreActionOptions(freeCheckState, displayInBigBlinds = false)
+        assertEquals(
+            listOf(
+                PreActionOption(PreActionKind.PRE_ACTION_CHECK_OR_FOLD, "Check / Fold", 0L),
+                PreActionOption(PreActionKind.PRE_ACTION_CHECK, "Check", 0L),
+                PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),
+            ),
+            freeOpts,
+        )
+
+        // 2. toCall > 0 when Hero already posted 20 and villain opens to 60 -> label shows 40 (or 2 BB), expectedBet = currentBet (60)
+        val facingOpenState = freeCheckState.copy(currentBet = 60L)
+        val chipOpts = computePreActionOptions(facingOpenState, displayInBigBlinds = false)
+        assertEquals(
+            listOf(
+                PreActionOption(PreActionKind.PRE_ACTION_FOLD, "Fold", 0L),
+                PreActionOption(PreActionKind.PRE_ACTION_CALL, "Call 40", expectedBet = 60L),
+                PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),
+            ),
+            chipOpts,
+        )
+
+        val bbOpts = computePreActionOptions(facingOpenState, displayInBigBlinds = true)
+        assertEquals("Call 2 BB", bbOpts[1].label)
+        assertEquals(60L, bbOpts[1].expectedBet)
+
+        // 3. Short stack caps Call display at hero.stack while keeping expectedBet = currentBet
+        val shortStackState = facingOpenState.copy(
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 25L, streetBet = 20L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 940L, streetBet = 60L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        val shortOpts = computePreActionOptions(shortStackState, displayInBigBlinds = false)
+        assertEquals("Call 25", shortOpts[1].label)
+        assertEquals(60L, shortOpts[1].expectedBet)
+    }
+
+    @Test
+    fun preActionOptionSelectionAndToggleRulesWorkAcrossCheckOrFoldAndCallEscalation() {
+        val foldOpt = PreActionOption(PreActionKind.PRE_ACTION_FOLD, "Fold", 0L)
+        val checkFoldOpt = PreActionOption(PreActionKind.PRE_ACTION_CHECK_OR_FOLD, "Check / Fold", 0L)
+        val checkOpt = PreActionOption(PreActionKind.PRE_ACTION_CHECK, "Check", 0L)
+        val callOpt = PreActionOption(PreActionKind.PRE_ACTION_CALL, "Call 40", expectedBet = 60L)
+        val callAnyOpt = PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L)
+
+        // PRE_ACTION_CHECK_OR_FOLD highlights Fold when facing a bet, and Check / Fold when free
+        assertTrue(isPreActionOptionSelected(foldOpt, PreActionKind.PRE_ACTION_CHECK_OR_FOLD, 0L, 60L))
+        assertTrue(isPreActionOptionSelected(foldOpt, PreActionKind.PRE_ACTION_FOLD, 0L, 60L))
+        assertTrue(isPreActionOptionSelected(checkFoldOpt, PreActionKind.PRE_ACTION_CHECK_OR_FOLD, 0L, 0L))
+        assertFalse(isPreActionOptionSelected(checkFoldOpt, PreActionKind.PRE_ACTION_FOLD, 0L, 0L))
+
+        // PRE_ACTION_CALL only highlights when viewerPreActionAmount >= currentBet
+        assertTrue(isPreActionOptionSelected(callOpt, PreActionKind.PRE_ACTION_CALL, 60L, 60L))
+        assertFalse(isPreActionOptionSelected(callOpt, PreActionKind.PRE_ACTION_CALL, 40L, 60L))
+        assertTrue(isPreActionOptionSelected(checkOpt, PreActionKind.PRE_ACTION_CHECK, 0L, 0L))
+        assertTrue(isPreActionOptionSelected(callAnyOpt, PreActionKind.PRE_ACTION_CALL_ANY, 0L, 60L))
+
+        // Toggle logic
+        val base = TableUiState(
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.FLOP,
+            actingSeat = 1,
+            currentBet = 60L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, streetBet = 60L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        assertEquals(
+            PreActionKind.PRE_ACTION_CALL to 60L,
+            resolvePreActionToggle(base, PreActionKind.PRE_ACTION_CALL, 60L),
+        )
+        assertEquals(
+            PreActionKind.PRE_ACTION_NONE to 0L,
+            resolvePreActionToggle(
+                base.copy(viewerPreAction = PreActionKind.PRE_ACTION_CALL, viewerPreActionAmount = 60L),
+                PreActionKind.PRE_ACTION_CALL,
+                60L,
+            ),
+        )
+        // Cross-toggle Fold <-> Check / Fold clears to NONE
+        assertEquals(
+            PreActionKind.PRE_ACTION_NONE to 0L,
+            resolvePreActionToggle(
+                base.copy(viewerPreAction = PreActionKind.PRE_ACTION_CHECK_OR_FOLD),
+                PreActionKind.PRE_ACTION_FOLD,
+                0L,
+            ),
+        )
+        assertEquals(
+            PreActionKind.PRE_ACTION_NONE to 0L,
+            resolvePreActionToggle(
+                base.copy(viewerPreAction = PreActionKind.PRE_ACTION_FOLD),
+                PreActionKind.PRE_ACTION_CHECK_OR_FOLD,
+                0L,
+            ),
+        )
+        // Guard blocks setting non-NONE when ineligible, while NONE still clears
+        assertNull(resolvePreActionToggle(base.copy(actingSeat = 0), PreActionKind.PRE_ACTION_FOLD, 0L))
+        assertEquals(
+            PreActionKind.PRE_ACTION_NONE to 0L,
+            resolvePreActionToggle(
+                base.copy(actingSeat = 0, viewerPreAction = PreActionKind.PRE_ACTION_FOLD),
+                PreActionKind.PRE_ACTION_NONE,
+                0L,
+            ),
+        )
+        // Stale PRE_ACTION_CALL (viewerPreActionAmount < currentBet) updates to new currentBet instead of toggling off
+        assertEquals(
+            PreActionKind.PRE_ACTION_CALL to 60L,
+            resolvePreActionToggle(
+                base.copy(
+                    currentBet = 60L,
+                    viewerPreAction = PreActionKind.PRE_ACTION_CALL,
+                    viewerPreActionAmount = 40L,
+                ),
+                PreActionKind.PRE_ACTION_CALL,
+                60L,
+            ),
         )
     }
 }

@@ -347,7 +347,7 @@ fun ClubsScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Create your own private poker club or join an existing club using its numeric Club ID.",
+                                text = "Create your own private poker club or join an existing club using an invite link or code.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PokerColors.TextMuted,
                             )
@@ -590,12 +590,6 @@ private fun ClubCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "#${club.clubId}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = PokerColors.Gold,
-                        )
                         if (club.isActive) {
                             val liveBg = if (liveTableCount > 0) Color(0x2E1D8A5E) else PokerColors.SurfaceElevated
                             val liveFg = if (liveTableCount > 0) PokerColors.SignalGood else PokerColors.TextMuted
@@ -657,8 +651,7 @@ private fun CreateClubDialog(
     onCreated: (ClubSummary) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val defaultId = remember { Random.nextLong(100_000L, 999_999L).toString() }
-    var clubIdInput by remember { mutableStateOf(defaultId) }
+    val generatedClubId = remember { Random.nextLong(100_000L, 999_999L) }
     var clubName by remember { mutableStateOf("") }
     var ownerNickname by remember { mutableStateOf(session.displayName.take(32)) }
     var submitting by remember { mutableStateOf(false) }
@@ -670,14 +663,6 @@ private fun CreateClubDialog(
         title = { Text("Create Private Club", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = clubIdInput,
-                    onValueChange = { input -> clubIdInput = input.filter { it.isDigit() }.take(18) },
-                    label = { Text("Club ID (positive number)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 OutlinedTextField(
                     value = clubName,
                     onValueChange = { clubName = it.take(64) },
@@ -704,12 +689,9 @@ private fun CreateClubDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsedId = clubIdInput.trim().toLongOrNull()
                     val cleanName = clubName.trim()
                     val cleanNick = ownerNickname.trim()
                     when {
-                        parsedId == null || parsedId <= 0L ->
-                            error = "Club ID must be a positive number."
                         cleanName.isEmpty() ->
                             error = "Club Name cannot be empty."
                         cleanNick.isEmpty() ->
@@ -721,7 +703,7 @@ private fun CreateClubDialog(
                                 api.createClub(
                                     serverUrl = session.serverUrl,
                                     token = session.accessToken,
-                                    clubId = parsedId,
+                                    clubId = generatedClubId,
                                     name = cleanName,
                                     ownerNickname = cleanNick,
                                 ).onSuccess { created ->
@@ -781,14 +763,14 @@ private fun JoinClubDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste a club invite link, 8-character invite code, or Club ID. An admin or manager will review your request.",
+                    text = "Paste a club invite link or 8-character invite code. An admin or manager will review your request.",
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
                 )
                 OutlinedTextField(
                     value = codeOrIdInput,
                     onValueChange = { codeOrIdInput = it.take(128) },
-                    label = { Text("Invite Code, Link, or Club ID") },
+                    label = { Text("Invite Link or Code") },
                     placeholder = { Text("e.g. ABCD2345 or invite link") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -816,7 +798,7 @@ private fun JoinClubDialog(
                     val inviteCode = extractClubInviteCode(trimmed)
                     val numericId = trimmed.toLongOrNull()?.takeIf { it > 0L }
                     if (inviteCode == null && numericId == null) {
-                        error = "Enter a valid 8-char invite code, invite link, or numeric Club ID."
+                        error = "Enter a valid club invite link or 8-character invite code."
                         return@Button
                     }
                     scope.launch {
@@ -916,7 +898,7 @@ internal fun LaunchClubTableSheet(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "${club.name} (#${club.clubId}) • Role: ${club.role}",
+                text = "${club.name} • ${club.role}",
                 style = MaterialTheme.typography.bodySmall,
                 color = PokerColors.Gold,
             )

@@ -123,7 +123,7 @@ fun ClubLedgerScreen(
     var ledgerPngBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     fun resolvePlayerName(userId: Long): String =
-        memberNames[userId]?.takeIf { it.isNotBlank() } ?: "Member #$userId"
+        memberNames[userId]?.takeIf { it.isNotBlank() } ?: "Club Member"
 
     fun loadLedger(targetMode: LedgerViewMode = mode, targetPeriodId: Long? = selectedPeriodId) {
         scope.launch {
@@ -134,7 +134,7 @@ fun ClubLedgerScreen(
             api.listClubMembers(session.serverUrl, session.accessToken, clubId)
                 .onSuccess { resp ->
                     memberNames = (resp.members + resp.pendingRequests).associate { m ->
-                        val label = m.nickname.takeIf { it.isNotBlank() } ?: "Member #${m.userId}"
+                        val label = m.nickname.takeIf { it.isNotBlank() } ?: "Club Member"
                         m.userId to label
                     }
                 }
@@ -763,7 +763,7 @@ fun ClubLedgerScreen(
                                     closingCycle = false
                                     showEndCycleDialog = false
                                     selectedPeriodId = null
-                                    statusNotice = "Cycle #${res.archivedPeriodId} archived. Fresh Cycle #${res.newPeriodId} started!"
+                                    statusNotice = "Previous cycle archived. Fresh cycle started!"
                                     loadLedger(mode, null)
                                 }
                                 .onFailure { err ->
@@ -798,9 +798,9 @@ private fun formatCycleChipLabel(cycle: ClubLedgerCycleItem): String {
     } else {
         val closed = cycle.closedAtMs?.let { fmt.format(Date(it)) }.orEmpty()
         if (opened.isNotEmpty() && closed.isNotEmpty()) {
-            "Cycle #${cycle.periodId} ($opened – $closed)"
+            "$opened – $closed"
         } else {
-            "Cycle #${cycle.periodId} (Archived)"
+            "Archived Cycle"
         }
     }
 }
