@@ -193,11 +193,11 @@ class PokerApiClient(
                     parseResponse(resp.code, body)
                 }
             }
-            if (!needsRefresh) {
+            if (!needsRefresh || mgr == null) {
                 @Suppress("UNCHECKED_CAST")
                 return@runCatching firstValue as T
             }
-            val refreshed = mgr!!.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
+            val refreshed = mgr.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
             val retryReq = buildRequest(root, refreshed.accessToken.trim())
             httpClient.newCall(retryReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
@@ -231,10 +231,10 @@ class PokerApiClient(
                     resp.body?.bytes() ?: ByteArray(0)
                 }
             }
-            if (!needsRefresh) {
+            if (!needsRefresh || mgr == null) {
                 return@runCatching firstValue ?: ByteArray(0)
             }
-            val refreshed = mgr!!.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
+            val refreshed = mgr.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
             val retryReq = buildRequest(root, refreshed.accessToken.trim())
             httpClient.newCall(retryReq).execute().use { resp ->
                 if (!resp.isSuccessful) {

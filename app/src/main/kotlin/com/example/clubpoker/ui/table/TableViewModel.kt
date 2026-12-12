@@ -80,10 +80,16 @@ class TableViewModel(
     )
     val uiState: StateFlow<TableUiState> = _uiState.asStateFlow()
 
+    private fun currentSession(): UserSession =
+        api.sessionManagerOrNull()?.currentSession() ?: session
+
+    private fun currentToken(): String = currentSession().accessToken
+
     private var timerJob: Job? = null
     private var noticeJob: Job? = null
     private var pendingActionTimeoutJob: Job? = null
     private val reactionJobs = mutableMapOf<Int, Job>()
+    private val actionBadgeJobs = mutableMapOf<Int, Job>()
     private val refillIdempotencyTracker = TopUpIdempotencyTracker()
 
     init {
@@ -139,7 +145,8 @@ class TableViewModel(
                     val actSeat = actionKindDelta.event.seat
                     val badgeSeq = _uiState.value.seatActionBadges[actSeat]?.seq
                     if (badgeSeq != null) {
-                        viewModelScope.launch {
+                        actionBadgeJobs.remove(actSeat)?.cancel()
+                        actionBadgeJobs[actSeat] = viewModelScope.launch {
                             delay(2_600L)
                             _uiState.update { st ->
                                 val cur = st.seatActionBadges[actSeat]
@@ -149,6 +156,7 @@ class TableViewModel(
                                     st
                                 }
                             }
+                            actionBadgeJobs.remove(actSeat)
                         }
                     }
                 }
@@ -220,8 +228,18 @@ class TableViewModel(
     fun retryConnection() {
         _uiState.update { it.copy(tableLoadError = null, takenOverByOtherDevice = false) }
         loadTableMetadata()
-        val currentJwt = api.sessionManagerOrNull()?.currentAccessToken() ?: session.accessToken
+        val currentJwt = currentToken()
         ws.connect(session.serverUrl, _uiState.value.tableIdOrCode, currentJwt, wsTokenProvider)
+    }
+
+    /**
+     * Triggered when the Android activity resumes from background or screen lock.
+     * Immediately reconnects/resyncs if the socket dropped or went stale while backgrounded.
+     */
+    fun onAppResumed() {
+        val st = _uiState.value
+        if (st.tableTerminated || st.takenOverByOtherDevice || st.tableLoadError != null) return
+        ws.reconnectIfDisconnectedOrStale()
     }
 
     private fun startCountdownTicker() {
@@ -485,7 +503,7 @@ class TableViewModel(
                 }
                 viewModelScope.launch {
                     _uiState.update { it.copy(refillSubmitting = true, refillError = null) }
-                    when (val result = billing.launchPurchase(activity, session, pack.sku)) {
+                    when (val result = billing.launchPurchase(activity, currentSession(), pack.sku)) {
                         is StorePurchaseResult.Success -> {
                             val res = result.response
                             val msg = if (res.alreadyProcessed) {
@@ -661,6 +679,8 @@ class TableViewModel(
         pendingActionTimeoutJob?.cancel()
         reactionJobs.values.forEach { it.cancel() }
         reactionJobs.clear()
+        actionBadgeJobs.values.forEach { it.cancel() }
+        actionBadgeJobs.clear()
         ws.disconnect()
         super.onCleared()
     }

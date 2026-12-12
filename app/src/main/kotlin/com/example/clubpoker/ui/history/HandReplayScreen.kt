@@ -305,8 +305,12 @@ fun HandReplayScreen(
                     }
                     val seatShowdownCategory = remember(r.timeline) {
                         r.timeline
-                            .filter { it.kind == "showdown" && it.seat != null && !it.category.isNullOrBlank() }
-                            .associate { it.seat!! to it.category!! }
+                            .mapNotNull { ev ->
+                                val s = ev.seat
+                                val c = ev.category?.takeIf { it.isNotBlank() }
+                                if (ev.kind == "showdown" && s != null && c != null) s to c else null
+                            }
+                            .toMap()
                     }
                     val compactTileCards = run1HoleCards.size + r.boardA.size > 7
                     val tileCardW = if (compactTileCards) 24.dp else 28.dp
@@ -954,7 +958,7 @@ internal fun computeReplayFrame(replay: HandReplayView, stepCount: Int): ReplayF
         if (ev.street.isNotBlank() && ev.street != currentStreet) {
             currentStreet = ev.street
             seats.keys.toList().forEach { k ->
-                seats[k] = seats[k]!!.copy(streetBet = 0L, actionLabel = null)
+                seats[k]?.let { seats[k] = it.copy(streetBet = 0L, actionLabel = null) }
             }
         }
         actingSeat = ev.seat
@@ -1008,7 +1012,7 @@ internal fun computeReplayFrame(replay: HandReplayView, stepCount: Int): ReplayF
                     caption = if (isDualBoard) "Run 1 ${ev.street} dealt" else "${ev.street} dealt"
                 }
                 seats.keys.toList().forEach { k ->
-                    seats[k] = seats[k]!!.copy(streetBet = 0L, actionLabel = null)
+                    seats[k]?.let { seats[k] = it.copy(streetBet = 0L, actionLabel = null) }
                 }
             }
             "showdown" -> {

@@ -788,31 +788,67 @@ fun BillingRunwayScreen(
                 }
 
                 // 3. Redeem Promo / Voucher Code Card
+                val playStoreActive = catalog?.packs?.any { storeProducts[it.sku] != null } == true
+                val betaPurchasesActive = catalog?.betaPurchaseEnabled == true
+                val promoPrimaryInBeta = !playStoreActive && !betaPurchasesActive
                 Card(
                     colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+                        .border(
+                            width = if (promoPrimaryInBeta) 1.5.dp else 1.dp,
+                            color = if (promoPrimaryInBeta) PokerColors.GoldSoft else PokerColors.SurfaceElevated,
+                            shape = RoundedCornerShape(16.dp),
+                        ),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ConfirmationNumber,
-                                contentDescription = null,
-                                tint = PokerColors.Gold,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ConfirmationNumber,
+                                    contentDescription = null,
+                                    tint = PokerColors.Gold,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = "Redeem Promo / Voucher Code",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            if (promoPrimaryInBeta) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(PokerColors.GoldSoft)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "Beta Active",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PokerColors.Gold,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (promoPrimaryInBeta) {
                             Text(
-                                text = "Redeem Promo / Voucher Code",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                text = "Have a beta voucher code from your host? Enter it below to add Hosting Credits instantly.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.TextMuted,
                             )
                         }
 
@@ -946,6 +982,20 @@ fun BillingRunwayScreen(
                                         color = PokerColors.Gold,
                                     )
                                 }
+                            } else if (catalog != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(PokerColors.SurfaceElevated)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "Play Store Soon",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PokerColors.TextMuted,
+                                    )
+                                }
                             }
                         }
 
@@ -989,13 +1039,14 @@ fun BillingRunwayScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(PokerColors.SurfaceElevated)
-                                            .padding(10.dp),
+                                            .background(Color(0x22D9B25F))
+                                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(10.dp))
+                                            .padding(12.dp),
                                     ) {
                                         Text(
-                                            text = "In-app store purchases are currently unavailable. Redeem a promo code above or retry later.",
+                                            text = "Google Play Store purchases aren't active in this beta build yet. Use Redeem Promo / Voucher Code above to add Hosting Credits.",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = PokerColors.TextMuted,
+                                            color = PokerColors.TextPrimary,
                                         )
                                     }
                                 }
@@ -1302,7 +1353,7 @@ private fun CreditPackRow(
                 )
             } else {
                 Text(
-                    text = if (purchaseMode != PurchaseMode.Unavailable) "Top Up" else "Unavailable",
+                    text = if (purchaseMode != PurchaseMode.Unavailable) "Top Up" else "Beta Soon",
                     fontWeight = FontWeight.Bold,
                 )
             }

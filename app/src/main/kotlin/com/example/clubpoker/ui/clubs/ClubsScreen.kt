@@ -820,13 +820,15 @@ private fun JoinClubDialog(
                                 code = inviteCode,
                                 nickname = nickname.trim().takeIf { it.isNotEmpty() },
                             )
-                        } else {
+                        } else if (numericId != null) {
                             api.joinClub(
                                 serverUrl = session.serverUrl,
                                 token = session.accessToken,
-                                clubId = numericId!!,
+                                clubId = numericId,
                                 nickname = nickname.trim().takeIf { it.isNotEmpty() },
                             )
+                        } else {
+                            Result.failure(IllegalArgumentException("Invalid club code or ID"))
                         }
                         res.onSuccess { summary ->
                             submitting = false

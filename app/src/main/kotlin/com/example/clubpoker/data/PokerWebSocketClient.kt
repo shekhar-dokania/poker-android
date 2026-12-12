@@ -64,12 +64,14 @@ class PokerWebSocketClient(
     @Volatile private var closedByUser = false
     @Volatile private var lastSeenSeq = 0L
     @Volatile private var reconnectAttempts = 0
+    @Volatile private var consecutiveAuthFailures = 0
     @Volatile private var targetBaseUrl = ""
     @Volatile private var targetTableId = ""
     @Volatile private var targetJwt = ""
     @Volatile private var activeTokenProvider: (suspend (failedJwt: String?) -> String?)? = defaultTokenProvider
     @Volatile private var receivedFrameSinceOpen = false
     @Volatile private var lastDisconnectMayBeAuth = false
+    @Volatile private var lastInboundFrameMs = 0L
 
     fun connect(baseUrl: String, tableIdOrCode: String, authJwt: String) {
         connect(baseUrl, tableIdOrCode, authJwt, defaultTokenProvider)
@@ -88,8 +90,41 @@ class PokerWebSocketClient(
         activeTokenProvider = tokenProvider ?: defaultTokenProvider
         lastSeenSeq = 0L
         reconnectAttempts = 0
+        consecutiveAuthFailures = 0
         lastDisconnectMayBeAuth = false
+        lastInboundFrameMs = 0L
         openSocket(isReconnect = false)
+    }
+
+    /**
+     * Called when the Android activity returns to the foreground (e.g., after screen lock or
+     * app switching). Immediately reconnects if the socket dropped or is sitting in backoff,
+     * forces a fresh socket if no server frames arrived within [staleThresholdMs], or sends an
+     * immediate ping to detect silently half-open connections.
+     */
+    fun reconnectIfDisconnectedOrStale(staleThresholdMs: Long = 20_000L) {
+        if (closedByUser || targetBaseUrl.isBlank() || targetTableId.isBlank()) return
+        val currentWs = synchronized(socketLock) { socket }
+        val state = _connectionState.value
+        val now = System.currentTimeMillis()
+        when {
+            currentWs == null || state != WsConnectionState.CONNECTED -> {
+                reconnectAttempts = 0
+                consecutiveAuthFailures = 0
+                openSocket(isReconnect = true)
+            }
+            lastInboundFrameMs > 0L && (now - lastInboundFrameMs) > staleThresholdMs -> {
+                reconnectAttempts = 0
+                openSocket(isReconnect = true)
+            }
+            else -> {
+                val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), now)
+                if (!currentWs.send(ByteString.of(*ping))) {
+                    reconnectAttempts = 0
+                    openSocket(isReconnect = true)
+                }
+            }
+        }
     }
 
     private fun isCurrentSocket(webSocket: WebSocket): Boolean =
@@ -123,7 +158,24 @@ class PokerWebSocketClient(
             }
             tokenResolveJob = scope.launch(Dispatchers.IO) {
                 val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
-                if (!resolved.isNullOrEmpty()) {
+                if (resolved.isNullOrEmpty()) {
+                    // Session was invalidated (e.g. refresh rejected with 401/403) — stop reconnect loop.
+                    if (!closedByUser && openAttemptCounter.get() == attemptId) {
+                        _connectionState.value = WsConnectionState.DISCONNECTED
+                    }
+                    return@launch
+                }
+                if (failedArg != null && resolved == failedArg) {
+                    consecutiveAuthFailures++
+                    if (consecutiveAuthFailures >= MAX_CONSECUTIVE_AUTH_FAILURES) {
+                        logWarn("Stopping WS reconnect after $consecutiveAuthFailures consecutive auth failures")
+                        if (!closedByUser && openAttemptCounter.get() == attemptId) {
+                            _connectionState.value = WsConnectionState.DISCONNECTED
+                        }
+                        return@launch
+                    }
+                } else {
+                    consecutiveAuthFailures = 0
                     targetJwt = resolved
                     lastDisconnectMayBeAuth = false
                 }
@@ -131,6 +183,8 @@ class PokerWebSocketClient(
                     launchWebSocket(attemptId)
                 }
             }
+        } else if (targetJwt.isBlank()) {
+            _connectionState.value = WsConnectionState.DISCONNECTED
         } else {
             launchWebSocket(attemptId)
         }
@@ -145,7 +199,7 @@ class PokerWebSocketClient(
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrentSocket(webSocket)) return
-                reconnectAttempts = 0
+                lastInboundFrameMs = System.currentTimeMillis()
                 _connectionState.value = WsConnectionState.CONNECTED
                 val frame = ProtoCodec.encodeJoinOrResume(
                     clientMsgId = msgIdCounter.getAndIncrement(),
@@ -166,6 +220,9 @@ class PokerWebSocketClient(
 
                 receivedFrameSinceOpen = true
                 lastDisconnectMayBeAuth = false
+                reconnectAttempts = 0
+                consecutiveAuthFailures = 0
+                lastInboundFrameMs = System.currentTimeMillis()
 
                 val notice = (env.payload as? ServerPayload.Notice)?.notice
                 when (notice) {
@@ -299,9 +356,24 @@ class PokerWebSocketClient(
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (isActive && isCurrentSocket(ws) && !closedByUser) {
-                val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), System.currentTimeMillis())
-                ws.send(ByteString.of(*ping))
-                delay(5_000L)
+                val now = System.currentTimeMillis()
+                if (lastInboundFrameMs > 0L && (now - lastInboundFrameMs) > STALE_SOCKET_TIMEOUT_MS) {
+                    logWarn("WS heartbeat timeout (${now - lastInboundFrameMs}ms since last frame); reconnecting")
+                    ws.cancel()
+                    if (!closedByUser && isCurrentSocket(ws)) {
+                        openSocket(isReconnect = true)
+                    }
+                    return@launch
+                }
+                val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), now)
+                if (!ws.send(ByteString.of(*ping))) {
+                    logWarn("WS ping send failed; reconnecting")
+                    if (!closedByUser && isCurrentSocket(ws)) {
+                        openSocket(isReconnect = true)
+                    }
+                    return@launch
+                }
+                delay(HEARTBEAT_INTERVAL_MS)
             }
         }
     }
@@ -377,6 +449,10 @@ class PokerWebSocketClient(
     }
 
     companion object {
+        const val HEARTBEAT_INTERVAL_MS = 5_000L
+        const val STALE_SOCKET_TIMEOUT_MS = 25_000L
+        const val MAX_CONSECUTIVE_AUTH_FAILURES = 4
+
         fun isJwtExpiringSoon(
             jwt: String,
             leewaySecs: Long = 30L,

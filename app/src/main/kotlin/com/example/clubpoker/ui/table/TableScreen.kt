@@ -107,6 +107,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -171,6 +174,28 @@ fun TableScreen(
     val feedback = remember(context) { PokerFeedbackEngine(context) }
     androidx.compose.runtime.DisposableEffect(feedback) {
         onDispose { feedback.release() }
+    }
+
+    // Reconnect / resync WebSocket immediately when returning from background or screen lock
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var wasBackgrounded by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> wasBackgrounded = true
+                Lifecycle.Event.ON_RESUME -> {
+                    if (wasBackgrounded) {
+                        wasBackgrounded = false
+                        viewModel.onAppResumed()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     var displayPrefs by remember { mutableStateOf(effectivePrefs.loadDisplayPrefs()) }
@@ -1011,13 +1036,14 @@ private fun InTableRefillBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(PokerColors.SurfaceElevated)
-                            .padding(10.dp),
+                            .background(Color(0x22D9B25F))
+                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(10.dp))
+                            .padding(12.dp),
                     ) {
                         Text(
-                            text = "Direct pack purchases are currently unavailable. Redeem a promo or voucher code below to refill.",
+                            text = "Google Play Store purchases aren't active in this beta build yet. Redeem a promo or voucher code below to refill immediately.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PokerColors.TextMuted,
+                            color = PokerColors.TextPrimary,
                         )
                     }
                 }

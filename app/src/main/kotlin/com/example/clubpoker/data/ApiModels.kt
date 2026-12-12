@@ -113,6 +113,26 @@ fun extractClubInviteCode(raw: String): String? {
     }
 }
 
+/**
+ * Extracts a shared hand slug from a `/h/{slug}` deep link URL (e.g. `https://club-poker-backend.fly.dev/h/abc123`).
+ */
+fun extractSharedHandSlug(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || !trimmed.contains("/h/", ignoreCase = true)) return null
+    val slug = trimmed
+        .substringAfterLast("/h/")
+        .substringBefore('?')
+        .substringBefore('#')
+        .trim('/')
+    return slug.takeIf { it.isNotEmpty() && it.length <= 64 && it.all { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' } }
+}
+
+/**
+ * Extracts a numeric hand ID from a `/h/{handId}` deep link URL when the slug is purely numeric.
+ */
+fun extractSharedHandId(raw: String): Long? =
+    extractSharedHandSlug(raw)?.toLongOrNull()?.takeIf { it > 0L }
+
 data class CreatedClub(
     val clubId: Long,
     val name: String,

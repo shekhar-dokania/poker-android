@@ -155,7 +155,7 @@ class AuthSessionManager(
 
         joinDeferred?.let { return it.await() }
 
-        val entry = ownedEntry!!
+        val entry = ownedEntry ?: return Result.failure(IllegalStateException("Refresh entry missing"))
         val finalResult: Result<UserSession> = try {
             val networkRes = api.refreshSession(entry.serverUrl, entry.refreshToken)
 

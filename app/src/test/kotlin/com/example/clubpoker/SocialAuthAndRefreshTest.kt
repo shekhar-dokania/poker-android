@@ -534,6 +534,71 @@ class SocialAuthAndRefreshTest {
     }
 
     @Test
+    fun webSocketClientHeartbeatIntervalStopsOnNullTokenAndReconnectsWhenStale() = runBlocking {
+        // 1. Heartbeat interval must be <= 25s so Fly.io's 60s idle proxy never drops idle players.
+        assertTrue(PokerWebSocketClient.HEARTBEAT_INTERVAL_MS <= 25_000L)
+
+        // 2. When tokenProvider returns null (e.g. session invalidated after 401/403), WS stops cleanly without looping.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val providerCalls = AtomicInteger(0)
+        val jwtsSeen = CopyOnWriteArrayList<String>()
+        val wsStub = TestWebSocketStub(
+            onClientFrame = { frame ->
+                extractJoinOrResumeJwt(frame)?.let { jwtsSeen += it }
+            },
+        )
+        val nowSecs = System.currentTimeMillis() / 1000L
+        val expiredJwt = makeFakeJwt(expEpochSecs = nowSecs - 60L)
+        val validJwt = makeFakeJwt(expEpochSecs = nowSecs + 900L)
+
+        val invalidatedClient = PokerWebSocketClient(
+            scope = scope,
+            defaultTokenProvider = { _ ->
+                providerCalls.incrementAndGet()
+                null
+            },
+        )
+        try {
+            invalidatedClient.connect(wsStub.baseUrl, "77", expiredJwt)
+            withTimeout(2_000L) {
+                while (providerCalls.get() == 0) delay(20L)
+                while (invalidatedClient.connectionState.value != com.example.clubpoker.data.WsConnectionState.DISCONNECTED) {
+                    delay(20L)
+                }
+            }
+            delay(250L)
+            assertEquals(1, providerCalls.get())
+            assertTrue("Should not open WS with dead JWT when provider returns null", jwtsSeen.isEmpty())
+            assertEquals(com.example.clubpoker.data.WsConnectionState.DISCONNECTED, invalidatedClient.connectionState.value)
+
+            // 3. On app resume, reconnectIfDisconnectedOrStale immediately opens a fresh socket when stale.
+            val resumeClient = PokerWebSocketClient(
+                scope = scope,
+                defaultTokenProvider = { _ -> validJwt },
+            )
+            try {
+                resumeClient.connect(wsStub.baseUrl, "77", validJwt)
+                withTimeout(3_000L) {
+                    while (jwtsSeen.isEmpty()) delay(20L)
+                }
+                delay(60L)
+                // Simulate app returning from background with a stale threshold smaller than elapsed time
+                resumeClient.reconnectIfDisconnectedOrStale(staleThresholdMs = 10L)
+                withTimeout(3_000L) {
+                    while (jwtsSeen.size < 2) delay(20L)
+                }
+                assertEquals(validJwt, jwtsSeen[1])
+            } finally {
+                resumeClient.disconnect()
+            }
+        } finally {
+            invalidatedClient.disconnect()
+            wsStub.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun pkceCallbackBusAndSocialAuthClientVerifyStateAndSupportAllProviders() = runBlocking {
         // 1. RFC 7636 PKCE S256 verification
         val verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"

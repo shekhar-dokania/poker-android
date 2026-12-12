@@ -40,6 +40,8 @@ import com.example.clubpoker.data.MiniJson
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.extractClubInviteCode
+import com.example.clubpoker.data.extractSharedHandId
+import com.example.clubpoker.data.extractSharedHandSlug
 import com.example.clubpoker.data.optLongOrNull
 import com.example.clubpoker.data.optStringOrNull
 import com.example.clubpoker.ui.auth.AuthScreen
@@ -187,6 +189,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
 
 class MainActivity : ComponentActivity() {
     private var pendingInviteCodeState = mutableStateOf<String?>(null)
+    private var pendingHandReplayIdState = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -200,6 +203,8 @@ class MainActivity : ComponentActivity() {
                 ClubPokerRoot(
                     pendingInviteCode = pendingInviteCodeState.value,
                     onConsumeInviteCode = { pendingInviteCodeState.value = null },
+                    pendingHandReplayId = pendingHandReplayIdState.value,
+                    onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
                 )
             }
         }
@@ -212,15 +217,44 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         val dataUri = intent?.data ?: return
+        val uriText = dataUri.toString()
         if (dataUri.scheme.equals("clubpoker", ignoreCase = true) &&
             dataUri.host.equals("auth", ignoreCase = true)
         ) {
-            SocialAuthCallbackBus.shared.dispatchUri(dataUri.toString())
+            SocialAuthCallbackBus.shared.dispatchUri(uriText)
             return
         }
-        val code = extractClubInviteCode(dataUri.toString())
+        val handId = extractSharedHandId(uriText)
+        if (handId != null) {
+            pendingHandReplayIdState.value = handId
+            return
+        }
+        if (extractSharedHandSlug(uriText) != null &&
+            (dataUri.scheme.equals("https", ignoreCase = true) || dataUri.scheme.equals("http", ignoreCase = true))
+        ) {
+            openInExternalBrowser(dataUri)
+            return
+        }
+        val code = extractClubInviteCode(uriText)
         if (!code.isNullOrBlank()) {
             pendingInviteCodeState.value = code
+        }
+    }
+
+    private fun openInExternalBrowser(uri: android.net.Uri) {
+        runCatching {
+            val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val browserPkg = packageManager.queryIntentActivities(probe, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull { it != packageName }
+            if (browserPkg != null) {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, uri)
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                        .setPackage(browserPkg),
+                )
+            }
         }
     }
 }
@@ -229,6 +263,8 @@ class MainActivity : ComponentActivity() {
 private fun ClubPokerRoot(
     pendingInviteCode: String? = null,
     onConsumeInviteCode: () -> Unit = {},
+    pendingHandReplayId: Long? = null,
+    onConsumeHandReplayId: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
@@ -384,6 +420,14 @@ private fun ClubPokerRoot(
             if (backStack.lastOrNull() != AppRoute.Clubs) {
                 setBackStack(backStack + AppRoute.Clubs)
             }
+        }
+    }
+
+    LaunchedEffect(pendingHandReplayId, session.isSignedIn, session.ageVerified) {
+        val targetHandId = pendingHandReplayId
+        if (targetHandId != null && session.isSignedIn && session.ageVerified) {
+            onConsumeHandReplayId()
+            pushRoute(AppRoute.HandReplay(targetHandId))
         }
     }
 

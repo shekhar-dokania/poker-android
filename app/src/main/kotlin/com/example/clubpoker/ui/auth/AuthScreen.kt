@@ -94,8 +94,9 @@ fun AuthScreen(
     }
     var isFirstProviderFetch by remember { mutableStateOf(true) }
     var activeAuthJob by remember { mutableStateOf<Job?>(null) }
-    var sandboxExpanded by remember { mutableStateOf(true) }
-    var sandboxName by remember { mutableStateOf("Shekhar") }
+    var sandboxExpanded by remember { mutableStateOf(BuildConfig.DEBUG) }
+    var serverPickerExpanded by remember { mutableStateOf(BuildConfig.DEBUG) }
+    var sandboxName by remember { mutableStateOf("") }
     var sandboxNameError by remember { mutableStateOf<String?>(null) }
     var gateState by remember { mutableStateOf(AuthGateState()) }
 
@@ -246,99 +247,7 @@ fun AuthScreen(
                 )
             }
 
-            // Always-visible Server Environment card (outside collapsible Sandbox card)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Dns,
-                                contentDescription = null,
-                                tint = PokerColors.Gold,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "Server Environment",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PokerColors.TextPrimary,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(PokerColors.GoldSoft)
-                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                text = "Active: $activeLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = PokerColors.Gold,
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ServerPresetButton(
-                            label = ServerPreset.LOCAL.label,
-                            selected = activePreset == ServerPreset.LOCAL,
-                            enabled = !gateState.loading,
-                            onClick = { selectPreset(ServerEnvironment.LOCAL_URL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ServerPresetButton(
-                            label = ServerPreset.LAN.label,
-                            selected = activePreset == ServerPreset.LAN,
-                            enabled = !gateState.loading,
-                            onClick = { selectPreset(ServerEnvironment.MAC_LAN_URL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ServerPresetButton(
-                            label = ServerPreset.FLY.label,
-                            selected = activePreset == ServerPreset.FLY,
-                            enabled = !gateState.loading,
-                            onClick = { selectPreset(ServerEnvironment.FLY_URL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = serverUrl,
-                        onValueChange = {
-                            serverUrl = it
-                            if (serverUrlError != null) {
-                                serverUrlError = api.normalizeAndValidateServerUrl(it).exceptionOrNull()?.message
-                            }
-                        },
-                        label = { Text("Server URL") },
-                        singleLine = true,
-                        isError = serverUrlError != null,
-                        supportingText = serverUrlError?.let { msg -> { Text(msg) } },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            // Google Sign-In CTA
+            // Google Sign-In CTA (prominent, above the fold)
             if (providers.google.enabled || BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
                 Button(
                     onClick = {
@@ -499,6 +408,7 @@ fun AuthScreen(
                                         if (sandboxNameError != null) validateSandboxName()
                                     },
                                     label = { Text("Player Nickname") },
+                                    placeholder = { Text("Enter your nickname") },
                                     singleLine = true,
                                     isError = sandboxNameError != null,
                                     supportingText = sandboxNameError?.let { msg -> { Text(msg) } },
@@ -527,9 +437,124 @@ fun AuthScreen(
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
-                                    Text("Enter Sandbox as ${displayNameTrimmed.ifBlank { "Player" }}")
+                                    Text(
+                                        if (displayNameTrimmed.isNotEmpty()) {
+                                            "Enter Sandbox as $displayNameTrimmed"
+                                        } else {
+                                            "Enter Sandbox"
+                                        },
+                                    )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Server Environment card (collapsed by default in release beta, expanded in debug or on URL error)
+            val showServerControls = serverPickerExpanded || serverUrlError != null
+            Card(
+                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Dns,
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Server",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.TextPrimary,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PokerColors.GoldSoft)
+                                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = activeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.Gold,
+                                )
+                            }
+                            TextButton(onClick = { serverPickerExpanded = !serverPickerExpanded }) {
+                                Icon(
+                                    imageVector = if (showServerControls) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (showServerControls) "Collapse Server Picker" else "Expand Server Picker",
+                                    tint = PokerColors.TextMuted,
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showServerControls) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ServerPresetButton(
+                                    label = ServerPreset.LOCAL.label,
+                                    selected = activePreset == ServerPreset.LOCAL,
+                                    enabled = !gateState.loading,
+                                    onClick = { selectPreset(ServerEnvironment.LOCAL_URL) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ServerPresetButton(
+                                    label = ServerPreset.LAN.label,
+                                    selected = activePreset == ServerPreset.LAN,
+                                    enabled = !gateState.loading,
+                                    onClick = { selectPreset(ServerEnvironment.MAC_LAN_URL) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ServerPresetButton(
+                                    label = ServerPreset.FLY.label,
+                                    selected = activePreset == ServerPreset.FLY,
+                                    enabled = !gateState.loading,
+                                    onClick = { selectPreset(ServerEnvironment.FLY_URL) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = serverUrl,
+                                onValueChange = {
+                                    serverUrl = it
+                                    if (serverUrlError != null) {
+                                        serverUrlError = api.normalizeAndValidateServerUrl(it).exceptionOrNull()?.message
+                                    }
+                                },
+                                label = { Text("Server URL") },
+                                singleLine = true,
+                                isError = serverUrlError != null,
+                                supportingText = serverUrlError?.let { msg -> { Text(msg) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
