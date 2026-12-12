@@ -16,7 +16,7 @@ android {
   namespace = "com.example.clubpoker"
   compileSdk = 36
   defaultConfig {
-    applicationId = "com.example.clubpoker"
+    applicationId = "com.shekhardokania.clubpoker"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -25,9 +25,22 @@ android {
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://127.0.0.1:8443\"")
   }
 
+  signingConfigs {
+    val storeFilePath = localProps.getProperty("UPLOAD_STORE_FILE", "")
+    if (storeFilePath.isNotBlank() && file(storeFilePath).exists()) {
+      create("release") {
+        storeFile = file(storeFilePath)
+        storePassword = localProps.getProperty("UPLOAD_STORE_PASSWORD", "")
+        keyAlias = localProps.getProperty("UPLOAD_KEY_ALIAS", "upload")
+        keyPassword = localProps.getProperty("UPLOAD_KEY_PASSWORD", "")
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
+      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
