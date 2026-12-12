@@ -320,6 +320,7 @@ object ProtoCodec {
         var allowUtgStraddle = false
         var allowMississippiStraddle = false
         var viewerStraddleOptIn = false
+        var isAllInRunout = false
 
         r.forEachField { field, wire ->
             when (field) {
@@ -352,6 +353,7 @@ object ProtoCodec {
                 27 -> { allowUtgStraddle = r.readVarint() != 0L; true }
                 28 -> { allowMississippiStraddle = r.readVarint() != 0L; true }
                 29 -> { viewerStraddleOptIn = r.readVarint() != 0L; true }
+                30 -> { isAllInRunout = r.readVarint() != 0L; true }
                 else -> false
             }
         }
@@ -385,6 +387,7 @@ object ProtoCodec {
             allowUtgStraddle = allowUtgStraddle,
             allowMississippiStraddle = allowMississippiStraddle,
             viewerStraddleOptIn = viewerStraddleOptIn,
+            isAllInRunout = isAllInRunout,
         )
     }
 
@@ -414,6 +417,7 @@ object ProtoCodec {
         var timebankRemainingMs = 0
         var isStraddling = false
         var avatarId = ""
+        var equityBps: Int? = null
 
         r.forEachField { field, _ ->
             when (field) {
@@ -429,6 +433,7 @@ object ProtoCodec {
                 10 -> { timebankRemainingMs = r.readVarint().toInt(); true }
                 11 -> { isStraddling = r.readVarint() != 0L; true }
                 12 -> { avatarId = r.readString(); true }
+                13 -> { equityBps = r.readVarint().toInt(); true }
                 else -> false
             }
         }
@@ -445,6 +450,7 @@ object ProtoCodec {
             timebankRemainingMs = timebankRemainingMs,
             isStraddling = isStraddling,
             avatarId = avatarId,
+            equityBps = equityBps,
         )
     }
 

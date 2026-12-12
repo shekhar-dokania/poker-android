@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.Street
 import com.example.clubpoker.ui.theme.PokerColors
@@ -752,7 +753,7 @@ fun RealWorldSplitTableLayout(
                         emptySet()
                     }
                     val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
-                        hideByDefaultPref = displayPrefs.hideHoleCardsByDefault,
+                        hideByDefaultPref = if (state.isAllInRunout && hero.status != SeatStatus.FOLDED) false else displayPrefs.hideHoleCardsByDefault,
                         heroAlreadyShown = heroAlreadyShown,
                         showMuckChoice = state.showMuckChoice,
                         decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,

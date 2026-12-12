@@ -27,6 +27,8 @@ enum class PokerCue {
     YOUR_TURN,
     POT_WIN,
     DRAG_THRESHOLD,
+    SWEAT_PULSE,
+    SWEAT_REVEAL,
 }
 
 internal data class HapticWaveform(
@@ -86,6 +88,16 @@ internal object PokerHapticPatterns {
             timingsMs = longArrayOf(0L, 12L),
             amplitudes = intArrayOf(0, 125),
         )
+        // Double heartbeat pulse while sweating an upcoming street
+        PokerCue.SWEAT_PULSE -> HapticWaveform(
+            timingsMs = longArrayOf(0L, 18L, 95L, 22L),
+            amplitudes = intArrayOf(0, 110, 0, 145),
+        )
+        // Dramatic card snap + weighted thump when an all-in street lands
+        PokerCue.SWEAT_REVEAL -> HapticWaveform(
+            timingsMs = longArrayOf(0L, 20L, 30L, 32L),
+            amplitudes = intArrayOf(0, 155, 0, 225),
+        )
     }
 }
 
@@ -106,6 +118,8 @@ internal object PokerSoundSynth {
         PokerCue.YOUR_TURN -> synthesizeYourTurn()
         PokerCue.POT_WIN -> synthesizePotWin()
         PokerCue.DRAG_THRESHOLD -> synthesizeChipTick()
+        PokerCue.SWEAT_PULSE -> synthesizeSweatPulse()
+        PokerCue.SWEAT_REVEAL -> synthesizeSweatReveal()
     }
 
     private fun nextNoise(state: IntArray): Double {
@@ -342,6 +356,49 @@ internal object PokerSoundSynth {
         val rng = intArrayOf(0x0B1E_5529)
         addDryClayChipClack(buf, 0.001, 0.58, 1.05, rng)
         return toPcm(buf, gain = 0.36)
+    }
+
+    private fun synthesizeSweatPulse(): ShortArray {
+        // Subtle low-frequency double heartbeat ("lub-dub")
+        val buf = DoubleArray((0.26 * SAMPLE_RATE).toInt())
+        val beats = doubleArrayOf(0.005, 0.115)
+        val amps = doubleArrayOf(0.68, 0.92)
+        for (b in beats.indices) {
+            val start = (beats[b] * SAMPLE_RATE).toInt()
+            val len = (0.095 * SAMPLE_RATE).toInt()
+            for (i in 0 until len) {
+                val idx = start + i
+                if (idx !in buf.indices) break
+                val t = i.toDouble() / SAMPLE_RATE
+                val freq = 62.0 - 14.0 * (1.0 - exp(-t / 0.018))
+                val attack = (t / 0.004).coerceAtMost(1.0)
+                buf[idx] += sin(2.0 * PI * freq * t) * exp(-t / 0.028) * attack * amps[b]
+            }
+        }
+        return toPcm(buf, gain = 0.52)
+    }
+
+    private fun synthesizeSweatReveal(): ShortArray {
+        // Crisp card flip snap + weighted padded-table thump
+        val buf = DoubleArray((0.16 * SAMPLE_RATE).toInt())
+        val rng = intArrayOf(0x41B9_220D)
+        addFeltSlide(buf, 0.0, 0.055, 0.72, rng)
+        var prev = 0.0
+        for (i in 0 until (0.035 * SAMPLE_RATE).toInt()) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val n = nextNoise(rng)
+            val hp = n - prev * 0.65
+            prev = n
+            buf[i] += hp * exp(-t / 0.0075) * 0.85
+        }
+        val thudStart = (0.015 * SAMPLE_RATE).toInt()
+        for (i in 0 until (0.12 * SAMPLE_RATE).toInt()) {
+            val idx = thudStart + i
+            if (idx !in buf.indices) break
+            val t = i.toDouble() / SAMPLE_RATE
+            buf[idx] += sin(2.0 * PI * 92.0 * t) * exp(-t / 0.028) * 0.78
+        }
+        return toPcm(buf, gain = 0.78)
     }
 }
 

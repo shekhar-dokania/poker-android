@@ -750,4 +750,96 @@ class ProtoCodecAndReducerTest {
         assertFalse(floorPaused.pausedZeroBalance)
         assertEquals("Paused by host", floorPaused.pauseReason)
     }
+
+    @Test
+    fun decodeAllInRunoutFlagAndEquityBpsFieldsAndReduceCleanly() {
+        fun encodeVarint(out: ByteArrayOutputStream, value: Long) {
+            var v = value
+            while (true) {
+                if ((v and 0x7FL.inv()) == 0L) {
+                    out.write(v.toInt())
+                    return
+                }
+                out.write((v.toInt() and 0x7F) or 0x80)
+                v = v ushr 7
+            }
+        }
+
+        fun seatBytes(seatIdx: Int, userId: Long, equityBps: Int?): ByteArray {
+            val s = ByteArrayOutputStream()
+            // field 1: seat
+            encodeVarint(s, (1 shl 3).toLong())
+            encodeVarint(s, seatIdx.toLong())
+            // field 2: user_id
+            encodeVarint(s, (2 shl 3).toLong())
+            encodeVarint(s, userId)
+            // field 6: status
+            encodeVarint(s, (6 shl 3).toLong())
+            encodeVarint(s, SeatStatus.ALL_IN.wire.toLong())
+            if (equityBps != null) {
+                // field 13: equity_bps
+                encodeVarint(s, (13 shl 3).toLong())
+                encodeVarint(s, equityBps.toLong())
+            }
+            return s.toByteArray()
+        }
+
+        val s0 = seatBytes(0, 1L, 6850)
+        val s1 = seatBytes(1, 2L, 0)
+        val s2 = seatBytes(2, 3L, null)
+
+        val snapOut = ByteArrayOutputStream().apply {
+            for (seatBytesChunk in listOf(s0, s1, s2)) {
+                encodeVarint(this, ((20 shl 3) or 2).toLong())
+                encodeVarint(this, seatBytesChunk.size.toLong())
+                write(seatBytesChunk)
+            }
+            // field 8: hand_id = 42
+            encodeVarint(this, (8 shl 3).toLong())
+            encodeVarint(this, 42L)
+            // field 9: street = FLOP(2)
+            encodeVarint(this, (9 shl 3).toLong())
+            encodeVarint(this, Street.FLOP.wire.toLong())
+            // field 30: is_all_in_runout = true
+            encodeVarint(this, (30 shl 3).toLong())
+            encodeVarint(this, 1L)
+        }.toByteArray()
+
+        val envOut = ByteArrayOutputStream().apply {
+            encodeVarint(this, (1 shl 3).toLong())
+            encodeVarint(this, 10L)
+            encodeVarint(this, ((3 shl 3) or 2).toLong())
+            encodeVarint(this, snapOut.size.toLong())
+            write(snapOut)
+        }.toByteArray()
+
+        val decoded = ProtoCodec.decodeServerEnvelope(envOut)
+        val snap = (decoded.payload as ServerPayload.Snapshot).snapshot
+        assertTrue(snap.isAllInRunout)
+        assertEquals(6850, snap.seats[0].equityBps)
+        assertEquals(0, snap.seats[1].equityBps)
+        assertNull(snap.seats[2].equityBps)
+
+        val reduced = TableStateReducer.reduce(TableUiState(heroUserId = 1L), decoded)
+        assertTrue(reduced.isAllInRunout)
+        assertEquals(6850, reduced.seats[0].equityBps)
+
+        val afterAward = TableStateReducer.reduce(
+            reduced,
+            ServerEnvelope(
+                serverSeq = 11L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 42L,
+                        kind = TableDeltaKind.Award(
+                            DoubleBoardAwardEvent(
+                                awards = listOf(BoardPotAward(winnerSeats = listOf(0), amountEach = 2000L)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertFalse(afterAward.isAllInRunout)
+    }
 }

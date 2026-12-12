@@ -175,6 +175,7 @@ data class TableSnapshot(
     val allowUtgStraddle: Boolean = false,
     val allowMississippiStraddle: Boolean = false,
     val viewerStraddleOptIn: Boolean = false,
+    val isAllInRunout: Boolean = false,
 )
 
 data class PotView(
@@ -195,6 +196,7 @@ data class SeatView(
     val timebankRemainingMs: Int = 0,
     val isStraddling: Boolean = false,
     val avatarId: String = "",
+    val equityBps: Int? = null,
 )
 
 data class TableDelta(

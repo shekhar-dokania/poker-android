@@ -102,6 +102,7 @@ data class TableUiState(
     val allowUtgStraddle: Boolean = false,
     val allowMississippiStraddle: Boolean = false,
     val heroStraddleOptIn: Boolean = false,
+    val isAllInRunout: Boolean = false,
     val lastAwards: List<BoardPotAward> = emptyList(),
     val showdownRevealedSeats: Set<Int> = emptySet(),
     val showMuckChoice: com.example.clubpoker.proto.ShowMask? = null,
@@ -248,6 +249,7 @@ object TableStateReducer {
                     allowUtgStraddle = s.allowUtgStraddle,
                     allowMississippiStraddle = s.allowMississippiStraddle,
                     heroStraddleOptIn = s.viewerStraddleOptIn,
+                    isAllInRunout = s.isAllInRunout,
                     lastAwards = if (clearStaleShowdown) emptyList() else state.lastAwards,
                     rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
                     pendingActionMsgId = null,
@@ -357,6 +359,7 @@ object TableStateReducer {
                 holeCards = emptyList(),
                 holeCardCount = 0,
                 isStraddling = false,
+                equityBps = null,
             )
         }
         return state.copy(
@@ -365,6 +368,7 @@ object TableStateReducer {
             turnRemainingMs = 0,
             isDisconnectGrace = false,
             isDoubleBoard = false,
+            isAllInRunout = false,
             boardA = emptyList(),
             boardB = emptyList(),
             pots = emptyList(),
@@ -442,6 +446,7 @@ object TableStateReducer {
                     rabbitHuntAvailable = if (isNewHand) false else state.rabbitHuntAvailable,
                     showMuckChoice = if (isNewHand) null else state.showMuckChoice,
                     showMuckDecidedHandId = if (isNewHand) null else state.showMuckDecidedHandId,
+                    isAllInRunout = if (isNewHand) false else state.isAllInRunout,
                     ritOffered = false,
                     ritEligibleSeats = emptyList(),
                     lastActionBanner = if (d.isBombPot) "Bomb Pot!" else "${d.street.label} dealt",
@@ -548,6 +553,7 @@ object TableStateReducer {
                 state.copy(
                     street = Street.SHOWDOWN,
                     actingSeat = null,
+                    isAllInRunout = false,
                     seats = updatedSeats,
                     lastAwards = ev.awards,
                     showdownRevealedSeats = state.showdownRevealedSeats + ev.revealedHands.map { it.seat },

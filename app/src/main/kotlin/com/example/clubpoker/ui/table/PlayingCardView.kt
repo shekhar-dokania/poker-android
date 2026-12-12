@@ -1,8 +1,16 @@
 package com.example.clubpoker.ui.table
 
+import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,34 +57,109 @@ fun AnimatedPlayingCard(
     fourColorDeck: Boolean = true,
     delayMs: Long = 0L,
     rotationDeg: Float = 0f,
+    dramaticFlip: Boolean = false,
+    flipDurationMs: Int = 460,
 ) {
     val progress = remember(animKey) { Animatable(0f) }
     LaunchedEffect(animKey) {
         if (delayMs > 0L) delay(delayMs)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
-        )
+        if (dramaticFlip) {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = flipDurationMs,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        } else {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
     }
     val p = progress.value
-    PlayingCardView(
-        card = card,
-        width = width,
-        height = height,
-        dimmed = dimmed,
-        fourColorDeck = fourColorDeck,
-        modifier = modifier.graphicsLayer {
-            val s = 0.78f + (0.22f * p)
-            scaleX = s
-            scaleY = s
-            alpha = p.coerceIn(0f, 1f)
-            translationY = (1f - p) * -14f
-            rotationZ = rotationDeg * p
-        },
+    if (dramaticFlip && card != null) {
+        val rotY = (1f - p) * 180f
+        val showFront = rotY <= 90f
+        val pop = 1f + 0.08f * kotlin.math.sin(p * Math.PI).toFloat()
+        PlayingCardView(
+            card = if (showFront) card else null,
+            width = width,
+            height = height,
+            dimmed = dimmed,
+            fourColorDeck = fourColorDeck,
+            modifier = modifier.graphicsLayer {
+                cameraDistance = 12f * density
+                rotationY = if (showFront) rotY else rotY - 180f
+                scaleX = pop
+                scaleY = pop
+                rotationZ = rotationDeg * p
+            },
+        )
+    } else {
+        PlayingCardView(
+            card = card,
+            width = width,
+            height = height,
+            dimmed = dimmed,
+            fourColorDeck = fourColorDeck,
+            modifier = modifier.graphicsLayer {
+                val s = 0.78f + (0.22f * p)
+                scaleX = s
+                scaleY = s
+                alpha = p.coerceIn(0f, 1f)
+                translationY = (1f - p) * -14f
+                rotationZ = rotationDeg * p
+            },
+        )
+    }
+}
+
+/**
+ * Pulsing face-down community card slot used while players are sweating the next turn or river card.
+ */
+@Composable
+fun SweatCardBackSlot(
+    width: Dp,
+    height: Dp,
+    isRiver: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "sweatSlot")
+    val pulseScale by transition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isRiver) 580 else 760, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "sweatScale",
     )
+    val glowColor by transition.animateColor(
+        initialValue = PokerColors.Gold,
+        targetValue = if (isRiver) Color(0xFFE5534B) else Color(0xFFFFE599),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isRiver) 580 else 760, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "sweatGlow",
+    )
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pulseScale
+                scaleY = pulseScale
+            }
+            .shadow(if (isRiver) 9.dp else 6.dp, shape, ambientColor = glowColor, spotColor = glowColor)
+            .border(1.8.dp, glowColor, shape),
+    ) {
+        PlayingCardView(card = null, width = width, height = height)
+    }
 }
 
 @Composable

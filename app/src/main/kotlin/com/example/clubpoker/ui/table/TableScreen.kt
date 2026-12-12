@@ -3,10 +3,12 @@ package com.example.clubpoker.ui.table
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -237,17 +239,48 @@ fun TableScreen(
         }
     }
 
-    // Card deal flick sound whenever new community cards hit the felt
+    // Card deal flick sound / dramatic sweat reveal whenever new community cards hit the felt
     var lastBoardSize by remember(state.handId) { mutableStateOf(0) }
-    androidx.compose.runtime.LaunchedEffect(state.handId, state.boardA.size) {
-        if (state.boardA.size > lastBoardSize) {
-            feedback.play(
-                cue = PokerCue.CARD_DEAL,
-                playSound = displayPrefs.soundEffectsEnabled,
-                playHaptic = false,
-            )
+    var lastBoardBSize by remember(state.handId) { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(state.handId, state.boardA.size, state.boardB.size) {
+        val grewA = state.boardA.size > lastBoardSize
+        val grewB = state.boardB.size > lastBoardBSize
+        if (grewA || grewB) {
+            if (state.isAllInRunout) {
+                feedback.play(
+                    cue = PokerCue.SWEAT_REVEAL,
+                    playSound = displayPrefs.soundEffectsEnabled,
+                    playHaptic = displayPrefs.hapticsEnabled,
+                )
+            } else if (grewA) {
+                feedback.play(
+                    cue = PokerCue.CARD_DEAL,
+                    playSound = displayPrefs.soundEffectsEnabled,
+                    playHaptic = false,
+                )
+            }
         }
         lastBoardSize = state.boardA.size
+        lastBoardBSize = state.boardB.size
+    }
+
+    // Subtle heartbeat pulse while sweating the next upcoming street during an all-in runout
+    androidx.compose.runtime.LaunchedEffect(
+        state.handId,
+        state.isAllInRunout,
+        state.isPaused,
+        state.boardA.size,
+        state.boardB.size,
+    ) {
+        val awaitingBoard = state.boardA.size < 5 || (state.isDoubleBoard && state.boardB.size < 5)
+        if (state.isAllInRunout && !state.isPaused && awaitingBoard) {
+            kotlinx.coroutines.delay(520L)
+            feedback.play(
+                cue = PokerCue.SWEAT_PULSE,
+                playSound = displayPrefs.soundEffectsEnabled,
+                playHaptic = displayPrefs.hapticsEnabled,
+            )
+        }
     }
 
     // Table-wide on-felt action animations & opponent audio cues
@@ -1610,12 +1643,31 @@ private fun PortraitPokerFelt(
                 animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
                 label = "potPulse",
             )
+            val sweatBorderColor = if (state.isAllInRunout) {
+                val sweatTrans = rememberInfiniteTransition(label = "potSweatBorder")
+                val c by sweatTrans.animateColor(
+                    initialValue = PokerColors.Gold,
+                    targetValue = Color(0xFFE05246),
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "potSweatGlow",
+                )
+                c
+            } else {
+                PokerColors.GoldSoft
+            }
             Box(
                 modifier = Modifier
                     .scale(potScale)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0x99000000))
-                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                    .border(
+                        width = if (state.isAllInRunout) 2.dp else 1.dp,
+                        color = sweatBorderColor,
+                        shape = RoundedCornerShape(999.dp),
+                    )
                     .clickable { onToggleBigBlinds() }
                     .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
@@ -1627,12 +1679,34 @@ private fun PortraitPokerFelt(
                 )
             }
 
-            // Board A (up to 5 large casino-legible cards with staggered spring deal-in + showdown combo highlight)
+            // Board A (up to 5 large casino-legible cards with dramatic all-in flip + next-street sweat slots)
             val hasDualBoard = state.boardB.isNotEmpty()
             val boardCardW = if (hasDualBoard) 40.dp else 44.dp
             val boardCardH = if (hasDualBoard) 56.dp else 62.dp
             val winCardsA = state.winningCardsBoardA
             val hasWinComboA = winCardsA.isNotEmpty()
+            val sweatSlotsA = remember(state.isAllInRunout, state.boardA.size) {
+                if (!state.isAllInRunout) emptySet()
+                else when (state.boardA.size) {
+                    0 -> setOf(0, 1, 2)
+                    3 -> setOf(3)
+                    4 -> setOf(4)
+                    else -> emptySet()
+                }
+            }
+            val sweatSlotsB = remember(state.isAllInRunout, state.boardA.size, state.boardB.size) {
+                if (!state.isAllInRunout) emptySet()
+                else if (state.boardB.isNotEmpty() && state.boardB.size < 5 && (state.boardA.size == 5 || state.boardA.size == state.boardB.size)) {
+                    when (state.boardB.size) {
+                        0 -> setOf(0, 1, 2)
+                        3 -> setOf(3)
+                        4 -> setOf(4)
+                        else -> emptySet()
+                    }
+                } else {
+                    emptySet()
+                }
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1654,7 +1728,13 @@ private fun PortraitPokerFelt(
                         null
                     }
                     if (card != null) {
-                        val stagger = if (i < 3) i * 60L else 0L
+                        val stagger = if (state.isAllInRunout && i < 3) {
+                            i * 170L
+                        } else if (i < 3) {
+                            i * 60L
+                        } else {
+                            0L
+                        }
                         val inCombo = hasWinComboA && card.raw in winCardsA
                         val comboDimmed = hasWinComboA && !inCombo
                         Box(
@@ -1676,6 +1756,8 @@ private fun PortraitPokerFelt(
                                 height = boardCardH,
                                 fourColorDeck = displayPrefs.fourColorDeck,
                                 delayMs = stagger,
+                                dramaticFlip = state.isAllInRunout,
+                                flipDurationMs = if (i == 4) 620 else 460,
                             )
                         }
                     } else if (rabbitCard != null) {
@@ -1687,6 +1769,12 @@ private fun PortraitPokerFelt(
                             dimmed = true,
                             fourColorDeck = displayPrefs.fourColorDeck,
                             delayMs = (i - state.boardA.size).coerceAtLeast(0) * 55L,
+                        )
+                    } else if (i in sweatSlotsA) {
+                        SweatCardBackSlot(
+                            width = boardCardW,
+                            height = boardCardH,
+                            isRiver = i == 4,
                         )
                     } else if (state.street != Street.WAITING) {
                         Box(
@@ -1703,7 +1791,11 @@ private fun PortraitPokerFelt(
             if (hasDualBoard) {
                 val winCardsB = state.winningCardsBoardB
                 val hasWinComboB = winCardsB.isNotEmpty()
-                val boardBOffset = (5 - state.boardB.size).coerceAtLeast(0)
+                val boardBOffset = if (state.boardB.size >= 3 || state.isDoubleBoard) {
+                    0
+                } else {
+                    (5 - state.boardB.size).coerceAtLeast(0)
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1739,9 +1831,17 @@ private fun PortraitPokerFelt(
                                     width = boardCardW,
                                     height = boardCardH,
                                     fourColorDeck = displayPrefs.fourColorDeck,
-                                    delayMs = if (bIdx < 3) bIdx * 60L else 0L,
+                                    delayMs = if (state.isAllInRunout && bIdx < 3) bIdx * 170L else if (bIdx < 3) bIdx * 60L else 0L,
+                                    dramaticFlip = state.isAllInRunout && slot >= 3,
+                                    flipDurationMs = if (slot == 4) 620 else 460,
                                 )
                             }
+                        } else if (slot in sweatSlotsB) {
+                            SweatCardBackSlot(
+                                width = boardCardW,
+                                height = boardCardH,
+                                isRiver = slot == 4,
+                            )
                         } else {
                             Spacer(modifier = Modifier.size(width = boardCardW, height = boardCardH))
                         }
@@ -2262,6 +2362,9 @@ private fun SeatNode(
                     )
                 }
             })
+            seat.equityBps != null -> ({
+                SeatEquityPill(equityBps = seat.equityBps)
+            })
             else -> null
         }
 
@@ -2351,6 +2454,40 @@ private fun SeatNode(
                 floatingPill()
             }
         }
+    }
+}
+
+@Composable
+private fun SeatEquityPill(equityBps: Int) {
+    val targetPct = ((equityBps + 50) / 100).coerceIn(0, 100)
+    val animatedPct by animateIntAsState(
+        targetValue = targetPct,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "seatEquityPct",
+    )
+    val (bgColor, textColor, borderColor) = when {
+        targetPct == 100 -> Triple(Color(0xFF1B7A43), Color.White, PokerColors.Gold)
+        targetPct >= 60 -> Triple(Color(0xE6145832), Color(0xFFD9FFE8), Color(0xFF34D399))
+        targetPct >= 40 -> Triple(Color(0xE63A2D0B), PokerColors.Gold, PokerColors.GoldSoft)
+        targetPct > 0 -> Triple(Color(0xE67F2323), Color(0xFFFFD8D8), Color(0xFFE05246))
+        else -> Triple(Color(0xD9222C29), Color(0xFF9FB0AA), Color(0x55FFFFFF))
+    }
+    Box(
+        modifier = Modifier
+            .wrapContentWidth(unbounded = true)
+            .clip(RoundedCornerShape(999.dp))
+            .background(bgColor)
+            .border(if (targetPct == 100) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = "$animatedPct%",
+            color = textColor,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -2561,7 +2698,7 @@ private fun HeroZone(
                 emptySet()
             }
             val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
-                hideByDefaultPref = displayPrefs.hideHoleCardsByDefault,
+                hideByDefaultPref = if (state.isAllInRunout && hero.status != SeatStatus.FOLDED) false else displayPrefs.hideHoleCardsByDefault,
                 heroAlreadyShown = heroAlreadyShown,
                 showMuckChoice = state.showMuckChoice,
                 decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
