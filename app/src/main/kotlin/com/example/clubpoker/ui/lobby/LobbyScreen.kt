@@ -267,10 +267,12 @@ fun LobbyScreen(
                         }
                     },
                     actions = {
-                        ActiveServerPill(
-                            serverUrl = session.serverUrl,
-                            onClick = { showSwitchServerDialog = true },
-                        )
+                        if (com.example.clubpoker.BuildConfig.DEBUG) {
+                            ActiveServerPill(
+                                serverUrl = session.serverUrl,
+                                onClick = { showSwitchServerDialog = true },
+                            )
+                        }
                         IconButton(onClick = onSignOut) {
                             Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign Out", tint = PokerColors.TextMuted)
                         }
@@ -882,7 +884,7 @@ fun LobbyScreen(
         )
     }
 
-    if (showSwitchServerDialog) {
+    if (com.example.clubpoker.BuildConfig.DEBUG && showSwitchServerDialog) {
         SwitchServerDialog(
             api = api,
             currentServerUrl = session.serverUrl,

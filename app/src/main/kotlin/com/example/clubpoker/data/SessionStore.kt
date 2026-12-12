@@ -60,10 +60,15 @@ class SessionStore(private val prefs: SharedPreferences) {
 
     fun load(): UserSession = synchronized(lock) {
         cachedSession?.let { return it }
-        val loaded = UserSession(
-            serverUrl = prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL)
+        val resolvedServerUrl = if (BuildConfig.DEBUG) {
+            prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL)
                 ?.trim()?.trimEnd('/')
-                ?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL,
+                ?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
+        } else {
+            BuildConfig.DEFAULT_SERVER_URL
+        }
+        val loaded = UserSession(
+            serverUrl = resolvedServerUrl,
             accessToken = prefs.getString(KEY_TOKEN, "").orEmpty(),
             userId = prefs.getLong(KEY_USER_ID, 0L),
             displayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty(),
@@ -84,7 +89,11 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     fun save(session: UserSession): Unit = synchronized(lock) {
-        val cleanUrl = session.serverUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+        val cleanUrl = if (BuildConfig.DEBUG) {
+            session.serverUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
+        } else {
+            BuildConfig.DEFAULT_SERVER_URL
+        }
         val cleanAvatar = session.avatarId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanRefresh = session.refreshToken?.trim()?.takeIf { it.isNotEmpty() }
         val cleanSessionId = session.sessionId?.trim()?.takeIf { it.isNotEmpty() }
@@ -124,6 +133,7 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     fun saveServerUrl(url: String): Unit = synchronized(lock) {
+        if (!BuildConfig.DEBUG) return
         val clean = url.trim().trimEnd('/')
         if (clean.isBlank()) return
         cachedSession = load().copy(serverUrl = clean)

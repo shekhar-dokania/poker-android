@@ -87,8 +87,9 @@ fun AuthScreen(
         socialAuthClient ?: DefaultSocialAuthClient(context = context, api = api)
     }
 
-    var serverUrl by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
-    var serverUrlError by remember(initialServerUrl) { mutableStateOf<String?>(null) }
+    val resolvedInitialUrl = if (BuildConfig.DEBUG) initialServerUrl else BuildConfig.DEFAULT_SERVER_URL
+    var serverUrl by remember(resolvedInitialUrl) { mutableStateOf(resolvedInitialUrl) }
+    var serverUrlError by remember(resolvedInitialUrl) { mutableStateOf<String?>(null) }
     var providers by remember {
         mutableStateOf(AuthProvidersResponse.fallback(BuildConfig.GOOGLE_WEB_CLIENT_ID))
     }
@@ -308,8 +309,8 @@ fun AuthScreen(
                 }
             }
 
-            // Facebook Login CTA (shown when enabled and OAuth2 PKCE is supported by /v1/auth/providers)
-            if (providers.facebook.enabled && providers.facebook.oauthSupported) {
+            // Facebook Login CTA (Debug-only while Meta Business Verification is pending)
+            if (BuildConfig.DEBUG && providers.facebook.enabled && providers.facebook.oauthSupported) {
                 Button(
                     onClick = {
                         launchSocialSignIn("Facebook Login failed") { normalizedUrl ->
@@ -365,8 +366,8 @@ fun AuthScreen(
                 }
             }
 
-            // Collapsible Sandbox Quick Login (when dev_login_enabled == true)
-            if (providers.devLoginEnabled) {
+            // Collapsible Sandbox Quick Login (Debug-only; hidden in release/beta APKs)
+            if (BuildConfig.DEBUG && providers.devLoginEnabled) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                     shape = RoundedCornerShape(16.dp),
@@ -451,7 +452,8 @@ fun AuthScreen(
                 }
             }
 
-            // Collapsible Server Environment card (collapsed by default in release beta, expanded in debug or on URL error)
+            // Collapsible Server Environment card (Debug-only; release/beta APKs always use Fly.io)
+            if (BuildConfig.DEBUG) {
             val showServerControls = serverPickerExpanded || serverUrlError != null
             Card(
                 colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
@@ -558,6 +560,7 @@ fun AuthScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
