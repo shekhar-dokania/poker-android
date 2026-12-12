@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.PhoneIphone
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,17 +53,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.BuildConfig
+import com.example.clubpoker.R
+import com.example.clubpoker.data.AuthProvidersResponse
 import com.example.clubpoker.data.AuthResponse
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -69,12 +79,21 @@ fun AuthScreen(
     initialServerUrl: String,
     onServerUrlChanged: (String) -> Unit = {},
     onAuthenticated: (UserSession) -> Unit,
+    socialAuthClient: SocialAuthClient? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val resolvedSocialClient = remember(context, api, socialAuthClient) {
+        socialAuthClient ?: DefaultSocialAuthClient(context = context, api = api)
+    }
 
     var serverUrl by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
     var serverUrlError by remember(initialServerUrl) { mutableStateOf<String?>(null) }
+    var providers by remember {
+        mutableStateOf(AuthProvidersResponse.fallback(BuildConfig.GOOGLE_WEB_CLIENT_ID))
+    }
+    var isFirstProviderFetch by remember { mutableStateOf(true) }
+    var activeAuthJob by remember { mutableStateOf<Job?>(null) }
     var sandboxExpanded by remember { mutableStateOf(true) }
     var sandboxName by remember { mutableStateOf("Shekhar") }
     var sandboxNameError by remember { mutableStateOf<String?>(null) }
@@ -82,6 +101,21 @@ fun AuthScreen(
 
     val activePreset = ServerEnvironment.presetFor(serverUrl)
     val activeLabel = ServerEnvironment.shortLabel(serverUrl)
+
+    LaunchedEffect(serverUrl) {
+        if (isFirstProviderFetch) {
+            isFirstProviderFetch = false
+        } else {
+            delay(350L)
+        }
+        val normalized = api.normalizeAndValidateServerUrl(serverUrl).getOrNull() ?: return@LaunchedEffect
+        api.getAuthProviders(normalized)
+            .onSuccess { fetched -> providers = fetched }
+            .onFailure {
+                // Graceful fallback on 404 or transient network failure without blocking Dev Login.
+                providers = AuthProvidersResponse.fallback(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+            }
+    }
 
     fun validateServerUrl(): String? {
         val res = api.normalizeAndValidateServerUrl(serverUrl)
@@ -131,6 +165,31 @@ fun AuthScreen(
             }
             is AuthOutcome.RequireAgeGate -> {
                 gateState = outcome.state
+            }
+        }
+    }
+
+    fun launchSocialSignIn(
+        failurePrefix: String,
+        block: suspend (normalizedUrl: String) -> Result<AuthResponse>,
+    ) {
+        val normalizedUrl = validateServerUrl() ?: return
+        activeAuthJob?.cancel()
+        activeAuthJob = scope.launch {
+            gateState = gateState.copy(loading = true, errorMessage = null)
+            try {
+                block(normalizedUrl)
+                    .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
+                    .onFailure { err ->
+                        gateState = gateState.copy(
+                            loading = false,
+                            errorMessage = err.message ?: failurePrefix,
+                        )
+                    }
+            } catch (_: CancellationException) {
+                gateState = gateState.copy(loading = false)
+            } finally {
+                activeAuthJob = null
             }
         }
     }
@@ -279,46 +338,105 @@ fun AuthScreen(
                 }
             }
 
-            // Primary Google Sign-In CTA
-            Button(
-                onClick = {
-                    val normalizedUrl = validateServerUrl() ?: return@Button
-                    scope.launch {
-                        gateState = gateState.copy(loading = true, errorMessage = null)
-                        val googleRes = GoogleSignInHelper.signIn(context)
-                        googleRes.onFailure { err ->
-                            gateState = gateState.copy(
-                                loading = false,
-                                errorMessage = err.message ?: "Google Sign-In failed",
-                            )
-                        }.onSuccess { payload ->
-                            api.googleSignIn(normalizedUrl, payload.idToken, payload.displayName)
-                                .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
-                                .onFailure { err ->
-                                    gateState = gateState.copy(
-                                        loading = false,
-                                        errorMessage = err.message ?: "Backend sign-in failed",
-                                    )
-                                }
+            // Google Sign-In CTA
+            if (providers.google.enabled || BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
+                Button(
+                    onClick = {
+                        launchSocialSignIn("Google Sign-In failed") { normalizedUrl ->
+                            resolvedSocialClient.signInWithGoogle(normalizedUrl, providers)
                         }
+                    },
+                    enabled = !gateState.loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF1F1F1F),
+                    ),
+                ) {
+                    if (gateState.loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.AccountCircle, contentDescription = null)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.continue_with_google),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                        )
                     }
-                },
-                enabled = !gateState.loading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF1F1F1F),
-                ),
-            ) {
-                if (gateState.loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Default.AccountCircle, contentDescription = null)
+                }
+            }
+
+            // Sign in with Apple CTA (shown when enabled by /v1/auth/providers)
+            if (providers.apple.enabled) {
+                Button(
+                    onClick = {
+                        launchSocialSignIn("Sign in with Apple failed") { normalizedUrl ->
+                            resolvedSocialClient.signInWithApple(normalizedUrl, providers)
+                        }
+                    },
+                    enabled = !gateState.loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0A0A0A),
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Icon(Icons.Default.PhoneIphone, contentDescription = null)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text("Continue with Google", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(
+                        text = stringResource(R.string.continue_with_apple),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                    )
+                }
+            }
+
+            // Facebook Login CTA (shown when enabled and OAuth2 PKCE is supported by /v1/auth/providers)
+            if (providers.facebook.enabled && providers.facebook.oauthSupported) {
+                Button(
+                    onClick = {
+                        launchSocialSignIn("Facebook Login failed") { normalizedUrl ->
+                            resolvedSocialClient.signInWithFacebook(normalizedUrl, providers)
+                        }
+                    },
+                    enabled = !gateState.loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF1877F2),
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Icon(Icons.Default.Public, contentDescription = null)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.continue_with_facebook),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                    )
+                }
+            }
+
+            if (gateState.loading && activeAuthJob != null) {
+                TextButton(
+                    onClick = {
+                        activeAuthJob?.cancel()
+                        activeAuthJob = null
+                        SocialAuthCallbackBus.shared.clearPending()
+                        gateState = gateState.copy(loading = false)
+                    },
+                ) {
+                    Text("Cancel sign-in", color = PokerColors.TextMuted)
                 }
             }
 
@@ -338,77 +456,79 @@ fun AuthScreen(
                 }
             }
 
-            // Collapsible Sandbox Quick Login (for instant multi-device testing)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(16.dp)),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "Sandbox Quick Login",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = PokerColors.Gold,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        TextButton(onClick = { sandboxExpanded = !sandboxExpanded }) {
-                            Icon(
-                                imageVector = if (sandboxExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = if (sandboxExpanded) "Collapse Sandbox" else "Expand Sandbox",
-                                tint = PokerColors.TextMuted,
-                            )
-                        }
-                    }
-                    AnimatedVisibility(visible = sandboxExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Collapsible Sandbox Quick Login (when dev_login_enabled == true)
+            if (providers.devLoginEnabled) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(16.dp)),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = "Sign in with any nickname (1–32 chars) on $activeLabel.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokerColors.TextMuted,
+                                text = "Sandbox Quick Login",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PokerColors.Gold,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            OutlinedTextField(
-                                value = sandboxName,
-                                onValueChange = {
-                                    sandboxName = it
-                                    if (sandboxNameError != null) validateSandboxName()
-                                },
-                                label = { Text("Player Nickname") },
-                                singleLine = true,
-                                isError = sandboxNameError != null,
-                                supportingText = sandboxNameError?.let { msg -> { Text(msg) } },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            val displayNameTrimmed = sandboxName.trim()
-                            OutlinedButton(
-                                onClick = {
-                                    val validName = validateSandboxName() ?: return@OutlinedButton
-                                    val normalizedUrl = validateServerUrl() ?: return@OutlinedButton
-                                    scope.launch {
-                                        gateState = gateState.copy(loading = true, errorMessage = null)
-                                        api.devSignIn(normalizedUrl, validName)
-                                            .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
-                                            .onFailure { err ->
-                                                gateState = gateState.copy(
-                                                    loading = false,
-                                                    errorMessage = err.message ?: "Sandbox sign-in failed",
-                                                )
-                                            }
-                                    }
-                                },
-                                enabled = !gateState.loading,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Enter Sandbox as ${displayNameTrimmed.ifBlank { "Player" }}")
+                            TextButton(onClick = { sandboxExpanded = !sandboxExpanded }) {
+                                Icon(
+                                    imageVector = if (sandboxExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (sandboxExpanded) "Collapse Sandbox" else "Expand Sandbox",
+                                    tint = PokerColors.TextMuted,
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = sandboxExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Sign in with any nickname (1–32 chars) on $activeLabel.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                                OutlinedTextField(
+                                    value = sandboxName,
+                                    onValueChange = {
+                                        sandboxName = it
+                                        if (sandboxNameError != null) validateSandboxName()
+                                    },
+                                    label = { Text("Player Nickname") },
+                                    singleLine = true,
+                                    isError = sandboxNameError != null,
+                                    supportingText = sandboxNameError?.let { msg -> { Text(msg) } },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                val displayNameTrimmed = sandboxName.trim()
+                                OutlinedButton(
+                                    onClick = {
+                                        val validName = validateSandboxName() ?: return@OutlinedButton
+                                        val normalizedUrl = validateServerUrl() ?: return@OutlinedButton
+                                        scope.launch {
+                                            gateState = gateState.copy(loading = true, errorMessage = null)
+                                            api.devSignIn(normalizedUrl, validName)
+                                                .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
+                                                .onFailure { err ->
+                                                    gateState = gateState.copy(
+                                                        loading = false,
+                                                        errorMessage = err.message ?: "Sandbox sign-in failed",
+                                                    )
+                                                }
+                                        }
+                                    },
+                                    enabled = !gateState.loading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text("Enter Sandbox as ${displayNameTrimmed.ifBlank { "Player" }}")
+                                }
                             }
                         }
                     }
@@ -452,9 +572,28 @@ fun AuthScreen(
                             gateState = AuthFlowReducer.startAgeConfirm(gateState)
                             api.confirmAge18Plus(ageTarget.serverUrl, ageTarget.accessToken)
                                 .onSuccess {
-                                    val (nextState, verified) = AuthFlowReducer.completeAgeConfirm(gateState)
-                                    gateState = nextState
-                                    if (verified != null) onAuthenticated(verified)
+                                    val refreshToken = ageTarget.refreshToken?.trim()?.takeIf { it.isNotEmpty() }
+                                    if (refreshToken != null) {
+                                        api.refreshSession(ageTarget.serverUrl, refreshToken)
+                                            .onSuccess { refreshed ->
+                                                val (nextState, verified) = AuthFlowReducer.completeAgeConfirm(
+                                                    gateState,
+                                                    refreshed,
+                                                )
+                                                gateState = nextState
+                                                if (verified != null) onAuthenticated(verified)
+                                            }
+                                            .onFailure { err ->
+                                                gateState = AuthFlowReducer.failAgeConfirm(
+                                                    gateState,
+                                                    err.message ?: "Failed to upgrade verified session. Please try again.",
+                                                )
+                                            }
+                                    } else {
+                                        val (nextState, verified) = AuthFlowReducer.completeAgeConfirm(gateState)
+                                        gateState = nextState
+                                        if (verified != null) onAuthenticated(verified)
+                                    }
                                 }
                                 .onFailure { err ->
                                     gateState = AuthFlowReducer.failAgeConfirm(gateState, err.message)

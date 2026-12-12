@@ -172,6 +172,9 @@ data class TableSnapshot(
     val ritOffered: Boolean = false,
     val ritRemainingMs: Int = 0,
     val rabbitHuntAvailable: Boolean = false,
+    val allowUtgStraddle: Boolean = false,
+    val allowMississippiStraddle: Boolean = false,
+    val viewerStraddleOptIn: Boolean = false,
 )
 
 data class PotView(

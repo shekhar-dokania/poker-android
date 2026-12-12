@@ -3,6 +3,7 @@ package com.example.clubpoker.data
 import com.example.clubpoker.proto.GameVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -18,7 +19,18 @@ data class AuthResponse(
     val ageVerified: Boolean,
     val isNewUser: Boolean,
     val avatarId: String? = null,
+    val refreshToken: String? = null,
+    val expiresAtSecs: Long? = null,
+    val refreshExpiresAtSecs: Long? = null,
+    val sessionId: String? = null,
+    val provider: String? = null,
 )
+
+class ApiHttpException(
+    val statusCode: Int,
+    val errorCode: String?,
+    message: String,
+) : IllegalStateException(message)
 
 data class CreatedTable(
     val tableId: Long,
@@ -61,6 +73,8 @@ data class CreateTableParams(
     val disconnectGraceMs: Long = 60_000L,
     val allowRunItTwice: Boolean = true,
     val allowRabbitHunt: Boolean = true,
+    val allowUtgStraddle: Boolean = false,
+    val allowMississippiStraddle: Boolean = false,
 )
 
 class PokerApiClient(
@@ -71,6 +85,15 @@ class PokerApiClient(
         .build(),
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    @Volatile
+    private var sessionManager: AuthSessionManager? = null
+
+    fun attachSessionManager(manager: AuthSessionManager?) {
+        sessionManager = manager
+    }
+
+    fun sessionManagerOrNull(): AuthSessionManager? = sessionManager
 
     fun normalizeAndValidateServerUrl(raw: String): Result<String> = runCatching {
         val trimmed = raw.trim().trimEnd('/')
@@ -128,39 +151,295 @@ class PokerApiClient(
     private fun encodeSegment(segment: String): String =
         URLEncoder.encode(segment.trim(), Charsets.UTF_8.name()).replace("+", "%20")
 
-    private fun parseError(code: Int, body: String): String {
+    private fun parseHttpError(code: Int, body: String): ApiHttpException {
         val trimmed = body.trim()
         val parsed = runCatching { MiniJson.parseObject(trimmed) }.getOrNull()
-        if (parsed != null) {
+        val errCode = parsed?.optStringOrNull("error")?.trim()
+        val msg = if (parsed != null) {
             val message = parsed.optStringOrNull("message")?.trim()
-            val errCode = parsed.optStringOrNull("error")?.trim()
             if (!message.isNullOrBlank()) {
-                return if (!errCode.isNullOrBlank()) "HTTP $code ($errCode): $message" else "HTTP $code: $message"
+                if (!errCode.isNullOrBlank()) "HTTP $code ($errCode): $message" else "HTTP $code: $message"
+            } else if (!errCode.isNullOrBlank()) {
+                "HTTP $code: $errCode"
+            } else {
+                if (trimmed.isNotBlank()) "HTTP $code: $trimmed" else "HTTP $code"
             }
-            if (!errCode.isNullOrBlank()) {
-                return "HTTP $code: $errCode"
+        } else {
+            if (trimmed.isNotBlank()) "HTTP $code: $trimmed" else "HTTP $code"
+        }
+        return ApiHttpException(statusCode = code, errorCode = errCode, message = msg)
+    }
+
+    private suspend inline fun <T> executeAuthenticated(
+        baseUrl: String,
+        passedJwt: String,
+        crossinline buildRequest: (root: String, bearerJwt: String) -> Request,
+        crossinline parseResponse: (code: Int, body: String) -> T,
+    ): Result<T> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val mgr = sessionManager
+            val mgrToken = mgr?.currentAccessToken()
+            val initialJwt = mgrToken ?: passedJwt.trim()
+            val firstReq = buildRequest(root, initialJwt)
+            var needsRefresh = false
+            val firstValue = httpClient.newCall(firstReq).execute().use { resp ->
+                if (resp.code == 401 && mgr != null && mgrToken != null) {
+                    needsRefresh = true
+                    null
+                } else {
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                    parseResponse(resp.code, body)
+                }
+            }
+            if (!needsRefresh) {
+                @Suppress("UNCHECKED_CAST")
+                return@runCatching firstValue as T
+            }
+            val refreshed = mgr!!.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
+            val retryReq = buildRequest(root, refreshed.accessToken.trim())
+            httpClient.newCall(retryReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                parseResponse(resp.code, body)
             }
         }
-        return if (trimmed.isNotBlank()) "HTTP $code: $trimmed" else "HTTP $code"
+    }
+
+    private suspend inline fun executeAuthenticatedBytes(
+        baseUrl: String,
+        passedJwt: String,
+        crossinline buildRequest: (root: String, bearerJwt: String) -> Request,
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val mgr = sessionManager
+            val mgrToken = mgr?.currentAccessToken()
+            val initialJwt = mgrToken ?: passedJwt.trim()
+            val firstReq = buildRequest(root, initialJwt)
+            var needsRefresh = false
+            val firstValue = httpClient.newCall(firstReq).execute().use { resp ->
+                if (resp.code == 401 && mgr != null && mgrToken != null) {
+                    needsRefresh = true
+                    null
+                } else {
+                    if (!resp.isSuccessful) {
+                        val errBody = resp.body?.string().orEmpty()
+                        throw parseHttpError(resp.code, errBody)
+                    }
+                    resp.body?.bytes() ?: ByteArray(0)
+                }
+            }
+            if (!needsRefresh) {
+                return@runCatching firstValue ?: ByteArray(0)
+            }
+            val refreshed = mgr!!.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
+            val retryReq = buildRequest(root, refreshed.accessToken.trim())
+            httpClient.newCall(retryReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string().orEmpty()
+                    throw parseHttpError(resp.code, errBody)
+                }
+                resp.body?.bytes() ?: ByteArray(0)
+            }
+        }
+    }
+
+    suspend fun getAuthProviders(baseUrl: String): Result<AuthProvidersResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val root = resolveBaseUrl(baseUrl)
+                val req = Request.Builder()
+                    .url("$root/v1/auth/providers")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                    parseAuthProvidersResponse(MiniJson.parseObject(body))
+                }
+            }
+        }
+
+    private fun parseAuthProvidersResponse(obj: Map<String, Any?>): AuthProvidersResponse {
+        val googleObj = obj.optObjOrNull("google")
+        val appleObj = obj.optObjOrNull("apple")
+        val facebookObj = obj.optObjOrNull("facebook")
+        return AuthProvidersResponse(
+            devLoginEnabled = obj.optBool("dev_login_enabled", true),
+            google = GoogleProviderConfig(
+                enabled = googleObj?.optBool("enabled", false) ?: false,
+                clientId = googleObj?.optStringOrNull("client_id"),
+                iosClientId = googleObj?.optStringOrNull("ios_client_id"),
+                androidClientId = googleObj?.optStringOrNull("android_client_id"),
+                redirectUri = googleObj?.optStringOrNull("redirect_uri"),
+                scopes = googleObj?.optStringList("scopes")?.takeIf { it.isNotEmpty() }
+                    ?: listOf("openid", "email", "profile"),
+            ),
+            apple = AppleProviderConfig(
+                enabled = appleObj?.optBool("enabled", false) ?: false,
+                serviceId = appleObj?.optStringOrNull("service_id"),
+                bundleId = appleObj?.optStringOrNull("bundle_id"),
+                redirectUri = appleObj?.optStringOrNull("redirect_uri"),
+                scopes = appleObj?.optStringList("scopes")?.takeIf { it.isNotEmpty() }
+                    ?: listOf("name", "email"),
+            ),
+            facebook = FacebookProviderConfig(
+                enabled = facebookObj?.optBool("enabled", false) ?: false,
+                appId = facebookObj?.optStringOrNull("app_id"),
+                redirectUri = facebookObj?.optStringOrNull("redirect_uri"),
+                oauthSupported = facebookObj?.optBool("oauth_supported", false) ?: false,
+                limitedLoginSupported = facebookObj?.optBool("limited_login_supported", false) ?: false,
+                scopes = facebookObj?.optStringList("scopes")?.takeIf { it.isNotEmpty() }
+                    ?: listOf("public_profile", "email"),
+            ),
+        )
     }
 
     suspend fun googleSignIn(
         baseUrl: String,
-        idToken: String,
+        idToken: String? = null,
         displayName: String? = null,
+        code: String? = null,
+        codeVerifier: String? = null,
+        redirectUri: String? = null,
+        clientId: String? = null,
+        nonce: String? = null,
     ): Result<AuthResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val root = resolveBaseUrl(baseUrl)
-            val payloadMap = linkedMapOf<String, Any?>("id_token" to idToken)
-            if (!displayName.isNullOrBlank()) payloadMap["display_name"] = displayName
+            val payloadMap = linkedMapOf<String, Any?>()
+            if (!idToken.isNullOrBlank()) payloadMap["id_token"] = idToken.trim()
+            if (!code.isNullOrBlank()) payloadMap["code"] = code.trim()
+            if (!codeVerifier.isNullOrBlank()) payloadMap["code_verifier"] = codeVerifier.trim()
+            if (!redirectUri.isNullOrBlank()) payloadMap["redirect_uri"] = redirectUri.trim()
+            if (!clientId.isNullOrBlank()) payloadMap["client_id"] = clientId.trim()
+            if (!nonce.isNullOrBlank()) payloadMap["nonce"] = nonce.trim()
+            if (!displayName.isNullOrBlank()) payloadMap["display_name"] = displayName.trim()
             val req = Request.Builder()
                 .url("$root/v1/auth/google")
                 .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
                 parseAuthResponse(MiniJson.parseObject(body))
+            }
+        }
+    }
+
+    suspend fun appleSignIn(
+        baseUrl: String,
+        idToken: String? = null,
+        authorizationCode: String? = null,
+        codeVerifier: String? = null,
+        redirectUri: String? = null,
+        clientId: String? = null,
+        nonce: String? = null,
+        fullName: String? = null,
+        displayName: String? = null,
+    ): Result<AuthResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val payloadMap = linkedMapOf<String, Any?>()
+            if (!idToken.isNullOrBlank()) payloadMap["id_token"] = idToken.trim()
+            if (!authorizationCode.isNullOrBlank()) payloadMap["authorization_code"] = authorizationCode.trim()
+            if (!codeVerifier.isNullOrBlank()) payloadMap["code_verifier"] = codeVerifier.trim()
+            if (!redirectUri.isNullOrBlank()) payloadMap["redirect_uri"] = redirectUri.trim()
+            if (!clientId.isNullOrBlank()) payloadMap["client_id"] = clientId.trim()
+            if (!nonce.isNullOrBlank()) payloadMap["nonce"] = nonce.trim()
+            if (!fullName.isNullOrBlank()) payloadMap["full_name"] = fullName.trim()
+            if (!displayName.isNullOrBlank()) payloadMap["display_name"] = displayName.trim()
+            val req = Request.Builder()
+                .url("$root/v1/auth/apple")
+                .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                parseAuthResponse(MiniJson.parseObject(body))
+            }
+        }
+    }
+
+    suspend fun facebookSignIn(
+        baseUrl: String,
+        idToken: String? = null,
+        accessToken: String? = null,
+        code: String? = null,
+        codeVerifier: String? = null,
+        redirectUri: String? = null,
+        nonce: String? = null,
+        displayName: String? = null,
+    ): Result<AuthResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val payloadMap = linkedMapOf<String, Any?>()
+            if (!idToken.isNullOrBlank()) payloadMap["id_token"] = idToken.trim()
+            if (!accessToken.isNullOrBlank()) payloadMap["access_token"] = accessToken.trim()
+            if (!code.isNullOrBlank()) payloadMap["code"] = code.trim()
+            if (!codeVerifier.isNullOrBlank()) payloadMap["code_verifier"] = codeVerifier.trim()
+            if (!redirectUri.isNullOrBlank()) payloadMap["redirect_uri"] = redirectUri.trim()
+            if (!nonce.isNullOrBlank()) payloadMap["nonce"] = nonce.trim()
+            if (!displayName.isNullOrBlank()) payloadMap["display_name"] = displayName.trim()
+            val req = Request.Builder()
+                .url("$root/v1/auth/facebook")
+                .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                parseAuthResponse(MiniJson.parseObject(body))
+            }
+        }
+    }
+
+    suspend fun refreshSession(baseUrl: String, refreshToken: String): Result<AuthResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val root = resolveBaseUrl(baseUrl)
+                val payload = MiniJson.stringify(
+                    MiniJson.objOf("refresh_token" to refreshToken.trim()),
+                )
+                val req = Request.Builder()
+                    .url("$root/v1/auth/refresh")
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                    parseAuthResponse(MiniJson.parseObject(body))
+                }
+            }
+        }
+
+    suspend fun logout(
+        baseUrl: String,
+        accessToken: String? = null,
+        refreshToken: String? = null,
+        allSessions: Boolean = false,
+    ): Result<LogoutResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val payloadMap = linkedMapOf<String, Any?>("all_sessions" to allSessions)
+            if (!refreshToken.isNullOrBlank()) {
+                payloadMap["refresh_token"] = refreshToken.trim()
+            }
+            val builder = Request.Builder()
+                .url("$root/v1/auth/logout")
+                .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
+            if (!accessToken.isNullOrBlank()) {
+                builder.header("Authorization", "Bearer ${accessToken.trim()}")
+            }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                val obj = MiniJson.parseObject(body)
+                LogoutResponse(
+                    loggedOut = obj.optBool("logged_out", true),
+                    revokedSessions = obj.optLongOrNull("revoked_sessions") ?: 0L,
+                )
             }
         }
     }
@@ -178,7 +457,7 @@ class PokerApiClient(
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
+                    if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
                     parseAuthResponse(MiniJson.parseObject(body))
                 }
             }
@@ -191,113 +470,291 @@ class PokerApiClient(
         ageVerified = obj.optBool("age_verified_18_plus", false),
         isNewUser = obj.optBool("is_new_user", false),
         avatarId = obj.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+        refreshToken = obj.optStringOrNull("refresh_token")?.takeIf { it.isNotBlank() },
+        expiresAtSecs = obj.optLongOrNull("expires_at_secs"),
+        refreshExpiresAtSecs = obj.optLongOrNull("refresh_expires_at_secs"),
+        sessionId = obj.optStringOrNull("session_id")?.takeIf { it.isNotBlank() },
+        provider = obj.optStringOrNull("provider")?.takeIf { it.isNotBlank() },
     )
 
     suspend fun getMyAvatar(baseUrl: String, authJwt: String): Result<String?> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(baseUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/users/me")
-                    .header("Authorization", "Bearer ${authJwt.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                    MiniJson.parseObject(body).optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() }
-                }
-            }
-        }
+            },
+            parseResponse = { _, body ->
+                MiniJson.parseObject(body).optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() }
+            },
+        )
 
     suspend fun updateMyAvatar(
         baseUrl: String,
         authJwt: String,
         avatarId: String?,
-    ): Result<String?> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(baseUrl)
+    ): Result<String?> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(MiniJson.objOf("avatar_id" to avatarId))
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/users/me/avatar")
-                .header("Authorization", "Bearer ${authJwt.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .put(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                MiniJson.parseObject(body).optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() }
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            MiniJson.parseObject(body).optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() }
+        },
+    )
 
     suspend fun confirmAge18Plus(baseUrl: String, authJwt: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(baseUrl)
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
                 val payload = MiniJson.stringify(MiniJson.objOf("confirmed_18_plus" to true))
-                val req = Request.Builder()
+                Request.Builder()
                     .url("$root/v1/auth/age/confirm")
-                    .header("Authorization", "Bearer ${authJwt.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .post(payload.toRequestBody(jsonMediaType))
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                }
-            }
-        }
+            },
+            parseResponse = { _, _ -> Unit },
+        )
 
     suspend fun getWalletCentiCredits(baseUrl: String, authJwt: String): Result<Long> =
         getWallet(baseUrl, authJwt).map { it.balanceCentiCredits }
 
     suspend fun getWallet(serverUrl: String, token: String): Result<WalletSnapshot> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(serverUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = serverUrl,
+            passedJwt = token,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/billing/wallet")
-                    .header("Authorization", "Bearer ${token.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                    val obj = MiniJson.parseObject(body)
-                    WalletSnapshot(
-                        ownerId = obj.optLongOrNull("owner_id") ?: 0L,
-                        balanceCentiCredits = obj.optLongOrNull("balance_centi_credits") ?: 0L,
-                        starterGrantClaimed = obj.optBool("starter_grant_claimed", false),
-                        activeTables = obj.optStringList("active_tables"),
-                    )
-                }
-            }
-        }
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                WalletSnapshot(
+                    ownerId = obj.optLongOrNull("owner_id") ?: 0L,
+                    balanceCentiCredits = obj.optLongOrNull("balance_centi_credits") ?: 0L,
+                    starterGrantClaimed = obj.optBool("starter_grant_claimed", false),
+                    activeTables = obj.optStringList("active_tables"),
+                )
+            },
+        )
 
     suspend fun getRunway(serverUrl: String, token: String): Result<RunwayEstimate> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(serverUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = serverUrl,
+            passedJwt = token,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/billing/runway")
-                    .header("Authorization", "Bearer ${token.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                    val obj = MiniJson.parseObject(body)
-                    RunwayEstimate(
-                        ownerId = obj.optLongOrNull("owner_id") ?: 0L,
-                        balanceCentiCredits = obj.optLongOrNull("balance_centi_credits") ?: 0L,
-                        totalHourlyBurn = obj.optLongOrNull("total_hourly_burn") ?: 0L,
-                        remainingSeconds = obj.optLongOrNull("remaining_seconds"),
-                        remainingMinutes = obj.optLongOrNull("remaining_minutes"),
-                        warning = obj.optStringOrNull("warning") ?: "None",
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                RunwayEstimate(
+                    ownerId = obj.optLongOrNull("owner_id") ?: 0L,
+                    balanceCentiCredits = obj.optLongOrNull("balance_centi_credits") ?: 0L,
+                    totalHourlyBurn = obj.optLongOrNull("total_hourly_burn") ?: 0L,
+                    remainingSeconds = obj.optLongOrNull("remaining_seconds"),
+                    remainingMinutes = obj.optLongOrNull("remaining_minutes"),
+                    warning = obj.optStringOrNull("warning") ?: "None",
+                )
+            },
+        )
+
+    suspend fun getBillingCatalog(serverUrl: String, token: String): Result<CreditCatalogResponse> =
+        executeAuthenticated(
+            baseUrl = serverUrl,
+            passedJwt = token,
+            buildRequest = { root, jwt ->
+                Request.Builder()
+                    .url("$root/v1/billing/catalog")
+                    .header("Authorization", "Bearer $jwt")
+                    .get()
+                    .build()
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                val packs = obj.optObjList("packs").map { p ->
+                    CreditPackItem(
+                        sku = p.reqString("sku"),
+                        title = p.optStringOrNull("title") ?: p.reqString("sku"),
+                        subtitle = p.optStringOrNull("subtitle").orEmpty(),
+                        centiCredits = p.optLongOrNull("centi_credits") ?: 0L,
+                        credits = p.optLongOrNull("credits") ?: ((p.optLongOrNull("centi_credits") ?: 0L) / 100L),
+                        estimatedHours = p.optLongOrNull("estimated_hours") ?: 0L,
+                        displayPrice = p.optStringOrNull("display_price").orEmpty(),
+                        currency = p.optStringOrNull("currency") ?: "USD",
+                        badge = p.optStringOrNull("badge"),
                     )
                 }
+                CreditCatalogResponse(
+                    hourlyRateCentiCredits = obj.optLongOrNull("hourly_rate_centi_credits") ?: 100L,
+                    tickCostCentiCredits = obj.optLongOrNull("tick_cost_centi_credits") ?: 25L,
+                    tickDurationSecs = obj.optLongOrNull("tick_duration_secs") ?: 900L,
+                    starterGrantCentiCredits = obj.optLongOrNull("starter_grant_centi_credits") ?: 400L,
+                    preflightMinCentiCredits = obj.optLongOrNull("preflight_min_centi_credits") ?: 100L,
+                    betaPurchaseEnabled = obj.optBool("beta_purchase_enabled", false),
+                    packs = packs,
+                )
+            },
+        )
+
+    suspend fun redeemPromoCode(
+        serverUrl: String,
+        token: String,
+        code: String,
+    ): Result<PromoRedeemResponse> {
+        val normalizedCode = code.trim().uppercase()
+        return executeAuthenticated(
+            baseUrl = serverUrl,
+            passedJwt = token,
+            buildRequest = { root, jwt ->
+                val payload = MiniJson.stringify(MiniJson.objOf("code" to normalizedCode))
+                Request.Builder()
+                    .url("$root/v1/billing/redeem")
+                    .header("Authorization", "Bearer $jwt")
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                PromoRedeemResponse(
+                    ownerId = obj.optLongOrNull("owner_id") ?: 0L,
+                    code = obj.optStringOrNull("code") ?: normalizedCode,
+                    creditedCentiCredits = obj.optLongOrNull("credited_centi_credits") ?: 0L,
+                    newBalanceCentiCredits = obj.optLongOrNull("new_balance_centi_credits") ?: 0L,
+                )
+            },
+        )
+    }
+
+    suspend fun purchaseCreditPack(
+        serverUrl: String,
+        token: String,
+        productSku: String,
+        idempotencyKey: String,
+    ): Result<PurchaseCreditsResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                MiniJson.objOf(
+                    "product_sku" to productSku.trim(),
+                    "idempotency_key" to idempotencyKey.trim(),
+                    "provider" to "beta_sandbox",
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/billing/purchase")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parsePurchaseCreditsResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun submitIapReceipt(
+        serverUrl: String,
+        token: String,
+        provider: String,
+        externalTxId: String,
+        productSku: String,
+        payloadToken: String,
+    ): Result<PurchaseCreditsResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                MiniJson.objOf(
+                    "provider" to provider.trim(),
+                    "external_tx_id" to externalTxId.trim(),
+                    "product_sku" to productSku.trim(),
+                    "payload_token" to payloadToken,
+                    "issued_at_secs" to (System.currentTimeMillis() / 1000L),
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/billing/receipts")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parsePurchaseCreditsResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun getBillingHistory(
+        serverUrl: String,
+        token: String,
+        limit: Int = 30,
+        beforeEntryId: Long? = null,
+        kind: String? = null,
+    ): Result<CreditHistoryResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val urlBuilder = "$root/v1/billing/history".toHttpUrl().newBuilder()
+                .addQueryParameter("limit", limit.coerceIn(1, 100).toString())
+            if (beforeEntryId != null) {
+                urlBuilder.addQueryParameter("before_entry_id", beforeEntryId.toString())
             }
-        }
+            if (!kind.isNullOrBlank()) {
+                urlBuilder.addQueryParameter("kind", kind.trim())
+            }
+            Request.Builder()
+                .url(urlBuilder.build())
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val entries = obj.optObjList("entries").map { e ->
+                CreditLedgerEntryItem(
+                    entryId = e.reqLong("entry_id"),
+                    deltaCentiCredits = e.optLongOrNull("delta_centi_credits") ?: 0L,
+                    balanceAfterCentiCredits = e.optLongOrNull("balance_after_centi_credits") ?: 0L,
+                    kind = e.optStringOrNull("kind") ?: "other",
+                    reason = e.optStringOrNull("reason").orEmpty(),
+                    tableId = e.optStringOrNull("table_id"),
+                    createdAtSecs = e.optLongOrNull("created_at_secs") ?: 0L,
+                )
+            }
+            CreditHistoryResponse(
+                ownerId = obj.optLongOrNull("owner_id") ?: 0L,
+                balanceCentiCredits = obj.optLongOrNull("balance_centi_credits") ?: 0L,
+                entries = entries,
+                nextCursor = obj.optLongOrNull("next_cursor"),
+                hasMore = obj.optBool("has_more", false),
+            )
+        },
+    )
+
+    private fun parsePurchaseCreditsResponse(obj: Map<String, Any?>): PurchaseCreditsResponse =
+        PurchaseCreditsResponse(
+            ownerId = obj.optLongOrNull("owner_id") ?: 0L,
+            provider = obj.optStringOrNull("provider").orEmpty(),
+            productSku = obj.optStringOrNull("product_sku").orEmpty(),
+            externalTxId = obj.optStringOrNull("external_tx_id").orEmpty(),
+            creditedCentiCredits = obj.optLongOrNull("credited_centi_credits") ?: 0L,
+            newBalanceCentiCredits = obj.optLongOrNull("new_balance_centi_credits") ?: 0L,
+            alreadyProcessed = obj.optBool("already_processed", false),
+        )
 
     suspend fun createClub(
         serverUrl: String,
@@ -305,9 +762,10 @@ class PokerApiClient(
         clubId: Long,
         name: String,
         ownerNickname: String,
-    ): Result<CreatedClub> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<CreatedClub> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(
                 MiniJson.objOf(
                     "club_id" to clubId,
@@ -315,226 +773,206 @@ class PokerApiClient(
                     "owner_nickname" to ownerNickname.trim(),
                 ),
             )
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/clubs")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                CreatedClub(
-                    clubId = obj.reqLong("club_id"),
-                    name = obj.optStringOrNull("name") ?: name.trim(),
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            CreatedClub(
+                clubId = obj.reqLong("club_id"),
+                name = obj.optStringOrNull("name") ?: name.trim(),
+            )
+        },
+    )
 
     suspend fun listClubs(serverUrl: String, token: String): Result<List<ClubSummary>> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(serverUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = serverUrl,
+            passedJwt = token,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/clubs")
-                    .header("Authorization", "Bearer ${token.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                    val obj = MiniJson.parseObject(body)
-                    obj.optObjList("clubs").map { parseClubSummary(it) }
-                }
-            }
-        }
+            },
+            parseResponse = { _, body ->
+                MiniJson.parseObject(body).optObjList("clubs").map { parseClubSummary(it) }
+            },
+        )
 
     suspend fun joinClub(
         serverUrl: String,
         token: String,
         clubId: Long,
         nickname: String? = null,
-    ): Result<ClubSummary> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<ClubSummary> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val payloadMap = linkedMapOf<String, Any?>()
             if (!nickname.isNullOrBlank()) payloadMap["nickname"] = nickname.trim()
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/join")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                parseClubSummary(MiniJson.parseObject(body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, body -> parseClubSummary(MiniJson.parseObject(body)) },
+    )
 
     suspend fun joinClubByCode(
         serverUrl: String,
         token: String,
         code: String,
         nickname: String? = null,
-    ): Result<ClubSummary> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<ClubSummary> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val payloadMap = linkedMapOf<String, Any?>("code" to code.trim().uppercase())
             if (!nickname.isNullOrBlank()) payloadMap["nickname"] = nickname.trim()
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/clubs/join-by-code")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                parseClubSummary(MiniJson.parseObject(body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, body -> parseClubSummary(MiniJson.parseObject(body)) },
+    )
 
     suspend fun deleteClub(
         serverUrl: String,
         token: String,
         clubId: Long,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .delete()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, _ -> Unit },
+    )
 
     suspend fun createClubInvite(
         serverUrl: String,
         token: String,
         clubId: Long,
-    ): Result<ClubInviteResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<ClubInviteResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/invites")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                ClubInviteResponse(
-                    inviteId = obj.optLongOrNull("invite_id") ?: 0L,
-                    clubId = obj.optLongOrNull("club_id") ?: clubId,
-                    clubCode = obj.optStringOrNull("club_code").orEmpty(),
-                    inviteUrl = obj.optStringOrNull("invite_url").orEmpty(),
-                    deepLink = obj.optStringOrNull("deep_link").orEmpty(),
-                    usesCount = (obj.optLongOrNull("uses_count") ?: 0L).toInt(),
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            ClubInviteResponse(
+                inviteId = obj.optLongOrNull("invite_id") ?: 0L,
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                clubCode = obj.optStringOrNull("club_code").orEmpty(),
+                inviteUrl = obj.optStringOrNull("invite_url").orEmpty(),
+                deepLink = obj.optStringOrNull("deep_link").orEmpty(),
+                usesCount = (obj.optLongOrNull("uses_count") ?: 0L).toInt(),
+            )
+        },
+    )
 
     suspend fun listClubMembers(
         serverUrl: String,
         token: String,
         clubId: Long,
-    ): Result<ClubMembersResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<ClubMembersResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/members")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                fun parseMember(m: Map<String, Any?>) = ClubMemberItem(
-                    userId = m.reqLong("user_id"),
-                    nickname = m.optStringOrNull("nickname") ?: "Player",
-                    role = m.optStringOrNull("role") ?: "Member",
-                    status = m.optStringOrNull("status") ?: "Active",
-                    joinedAtSecs = m.optLongOrNull("joined_at_secs") ?: 0L,
-                    avatarId = m.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
-                )
-                ClubMembersResponse(
-                    clubId = obj.optLongOrNull("club_id") ?: clubId,
-                    members = obj.optObjList("members").map(::parseMember),
-                    pendingRequests = obj.optObjList("pending_requests").map(::parseMember),
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            fun parseMember(m: Map<String, Any?>) = ClubMemberItem(
+                userId = m.reqLong("user_id"),
+                nickname = m.optStringOrNull("nickname") ?: "Player",
+                role = m.optStringOrNull("role") ?: "Member",
+                status = m.optStringOrNull("status") ?: "Active",
+                joinedAtSecs = m.optLongOrNull("joined_at_secs") ?: 0L,
+                avatarId = m.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+            )
+            ClubMembersResponse(
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                members = obj.optObjList("members").map(::parseMember),
+                pendingRequests = obj.optObjList("pending_requests").map(::parseMember),
+            )
+        },
+    )
 
     suspend fun approveClubRequest(
         serverUrl: String,
         token: String,
         clubId: Long,
         targetUserId: Long,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/requests/$targetUserId/approve")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, _ -> Unit },
+    )
 
     suspend fun rejectClubRequest(
         serverUrl: String,
         token: String,
         clubId: Long,
         targetUserId: Long,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/requests/$targetUserId/reject")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, _ -> Unit },
+    )
 
     suspend fun removeClubMember(
         serverUrl: String,
         token: String,
         clubId: Long,
         targetUserId: Long,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/members/$targetUserId")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .delete()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, _ -> Unit },
+    )
 
     private fun parseClubSummary(obj: Map<String, Any?>): ClubSummary = ClubSummary(
         clubId = obj.reqLong("club_id"),
@@ -549,9 +987,10 @@ class PokerApiClient(
         baseUrl: String,
         authJwt: String,
         params: CreateTableParams,
-    ): Result<CreatedTable> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(baseUrl)
+    ): Result<CreatedTable> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
             val payloadMap = linkedMapOf<String, Any?>(
                 "table_name" to params.tableName.trim().ifBlank { "Private Table" },
                 "variant" to if (params.variant == GameVariant.PLO4) "plo4" else "nlh",
@@ -563,27 +1002,27 @@ class PokerApiClient(
                 "disconnect_grace_ms" to params.disconnectGraceMs,
                 "allow_run_it_twice" to params.allowRunItTwice,
                 "allow_rabbit_hunt" to params.allowRabbitHunt,
+                "allow_utg_straddle" to params.allowUtgStraddle,
+                "allow_mississippi_straddle" to params.allowMississippiStraddle,
             )
             if (params.actionClockMs != null) {
                 payloadMap["action_clock_ms"] = params.actionClockMs
             }
             val payload = MiniJson.stringify(payloadMap)
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/tables/standalone")
-                .header("Authorization", "Bearer ${authJwt.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                CreatedTable(
-                    tableId = obj.reqLong("table_id"),
-                    roomCode = obj.optStringOrNull("room_code").orEmpty(),
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            CreatedTable(
+                tableId = obj.reqLong("table_id"),
+                roomCode = obj.optStringOrNull("room_code").orEmpty(),
+            )
+        },
+    )
 
     suspend fun createClubTable(
         serverUrl: String,
@@ -600,6 +1039,8 @@ class PokerApiClient(
         disconnectGraceMs: Long = 60_000L,
         allowRunItTwice: Boolean = true,
         allowRabbitHunt: Boolean = true,
+        allowUtgStraddle: Boolean = false,
+        allowMississippiStraddle: Boolean = false,
         proTier: Boolean = false,
     ): Result<CreatedClubTable> = createClubTable(
         serverUrl = serverUrl,
@@ -616,6 +1057,8 @@ class PokerApiClient(
         disconnectGraceMs = disconnectGraceMs,
         allowRunItTwice = allowRunItTwice,
         allowRabbitHunt = allowRabbitHunt,
+        allowUtgStraddle = allowUtgStraddle,
+        allowMississippiStraddle = allowMississippiStraddle,
         proTier = proTier,
     )
 
@@ -634,10 +1077,13 @@ class PokerApiClient(
         disconnectGraceMs: Long = 60_000L,
         allowRunItTwice: Boolean = true,
         allowRabbitHunt: Boolean = true,
+        allowUtgStraddle: Boolean = false,
+        allowMississippiStraddle: Boolean = false,
         proTier: Boolean = false,
-    ): Result<CreatedClubTable> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<CreatedClubTable> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val normalizedVariant = if (variant.equals("plo4", ignoreCase = true)) "plo4" else "nlh"
             val payloadMap = linkedMapOf<String, Any?>(
                 "club_id" to clubId,
@@ -651,208 +1097,203 @@ class PokerApiClient(
                 "disconnect_grace_ms" to disconnectGraceMs,
                 "allow_run_it_twice" to allowRunItTwice,
                 "allow_rabbit_hunt" to allowRabbitHunt,
+                "allow_utg_straddle" to allowUtgStraddle,
+                "allow_mississippi_straddle" to allowMississippiStraddle,
                 "pro_tier" to proTier,
             )
             if (actionClockMs != null) {
                 payloadMap["action_clock_ms"] = actionClockMs
             }
             val payload = MiniJson.stringify(payloadMap)
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/tables/club")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                CreatedClubTable(
-                    tableId = obj.reqLong("table_id"),
-                    clubId = obj.optLongOrNull("club_id") ?: clubId,
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            CreatedClubTable(
+                tableId = obj.reqLong("table_id"),
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+            )
+        },
+    )
 
     suspend fun listActiveTables(baseUrl: String, authJwt: String): Result<List<ActiveTableSummary>> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(baseUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/tables/active")
-                    .header("Authorization", "Bearer ${authJwt.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                    val obj = MiniJson.parseObject(body)
-                    obj.optObjList("tables").map { t ->
-                        ActiveTableSummary(
-                            tableId = t.reqLong("table_id"),
-                            roomCode = t.optStringOrNull("room_code"),
-                            tableName = t.optStringOrNull("table_name") ?: "Table",
-                            variant = t.optStringOrNull("variant") ?: "Nlh",
-                            smallBlind = t.optLongOrNull("small_blind") ?: 10L,
-                            bigBlind = t.optLongOrNull("big_blind") ?: 20L,
-                            minBuyin = t.optLongOrNull("min_buyin") ?: 400L,
-                            maxBuyin = t.optLongOrNull("max_buyin") ?: 2000L,
-                            maxSeats = t.optIntOrNull("max_seats") ?: 6,
-                            seatedPlayers = t.optIntOrNull("seated_players") ?: 0,
-                            clubId = t.optLongOrNull("club_id"),
-                            canTerminate = t.optBool("can_terminate", false),
-                            terminating = t.optBool("terminating", false),
-                        )
-                    }
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                obj.optObjList("tables").map { t ->
+                    ActiveTableSummary(
+                        tableId = t.reqLong("table_id"),
+                        roomCode = t.optStringOrNull("room_code"),
+                        tableName = t.optStringOrNull("table_name") ?: "Table",
+                        variant = t.optStringOrNull("variant") ?: "Nlh",
+                        smallBlind = t.optLongOrNull("small_blind") ?: 10L,
+                        bigBlind = t.optLongOrNull("big_blind") ?: 20L,
+                        minBuyin = t.optLongOrNull("min_buyin") ?: 400L,
+                        maxBuyin = t.optLongOrNull("max_buyin") ?: 2000L,
+                        maxSeats = t.optIntOrNull("max_seats") ?: 6,
+                        seatedPlayers = t.optIntOrNull("seated_players") ?: 0,
+                        clubId = t.optLongOrNull("club_id"),
+                        canTerminate = t.optBool("can_terminate", false),
+                        terminating = t.optBool("terminating", false),
+                    )
                 }
-            }
-        }
+            },
+        )
 
     suspend fun getTableView(
         serverUrl: String,
         token: String,
         tableIdOrCode: String,
-    ): Result<TableDetailView> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<TableDetailView> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                TableDetailView(
-                    tableId = obj.reqLong("table_id"),
-                    clubId = obj.optLongOrNull("club_id"),
-                    ownerId = obj.optLongOrNull("owner_id") ?: 0L,
-                    roomCode = obj.optStringOrNull("room_code"),
-                    tableName = obj.optStringOrNull("table_name") ?: "Table",
-                    variant = obj.optStringOrNull("variant") ?: "Nlh",
-                    maxSeats = obj.optIntOrNull("max_seats") ?: 6,
-                    smallBlind = obj.optLongOrNull("small_blind") ?: 10L,
-                    bigBlind = obj.optLongOrNull("big_blind") ?: 20L,
-                    minBuyin = obj.optLongOrNull("min_buyin") ?: 400L,
-                    maxBuyin = obj.optLongOrNull("max_buyin") ?: 2000L,
-                    phase = obj.optStringOrNull("phase") ?: "Waiting",
-                    handId = obj.optLongOrNull("hand_id"),
-                    street = obj.optStringOrNull("street") ?: "Waiting",
-                    potTotal = obj.optLongOrNull("pot_total") ?: 0L,
-                    seatedPlayers = obj.optIntOrNull("seated_players") ?: 0,
-                    canTerminate = obj.optBool("can_terminate", false),
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            TableDetailView(
+                tableId = obj.reqLong("table_id"),
+                clubId = obj.optLongOrNull("club_id"),
+                ownerId = obj.optLongOrNull("owner_id") ?: 0L,
+                roomCode = obj.optStringOrNull("room_code"),
+                tableName = obj.optStringOrNull("table_name") ?: "Table",
+                variant = obj.optStringOrNull("variant") ?: "Nlh",
+                maxSeats = obj.optIntOrNull("max_seats") ?: 6,
+                smallBlind = obj.optLongOrNull("small_blind") ?: 10L,
+                bigBlind = obj.optLongOrNull("big_blind") ?: 20L,
+                minBuyin = obj.optLongOrNull("min_buyin") ?: 400L,
+                maxBuyin = obj.optLongOrNull("max_buyin") ?: 2000L,
+                phase = obj.optStringOrNull("phase") ?: "Waiting",
+                handId = obj.optLongOrNull("hand_id"),
+                street = obj.optStringOrNull("street") ?: "Waiting",
+                potTotal = obj.optLongOrNull("pot_total") ?: 0L,
+                seatedPlayers = obj.optIntOrNull("seated_players") ?: 0,
+                canTerminate = obj.optBool("can_terminate", false),
+            )
+        },
+    )
 
     suspend fun terminateTable(
         serverUrl: String,
         token: String,
         tableIdOrCode: String,
-    ): Result<TerminateTableResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<TerminateTableResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .delete()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                TerminateTableResponse(
-                    tableId = obj.optLongOrNull("table_id") ?: 0L,
-                    terminated = obj.optBool("terminated", resp.code == 200),
-                    status = obj.optStringOrNull("status")
-                        ?: if (resp.code == 202) "terminating_after_hand" else "terminated",
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { code, body ->
+            val obj = MiniJson.parseObject(body)
+            TerminateTableResponse(
+                tableId = obj.optLongOrNull("table_id") ?: 0L,
+                terminated = obj.optBool("terminated", code == 200),
+                status = obj.optStringOrNull("status")
+                    ?: if (code == 202) "terminating_after_hand" else "terminated",
+            )
+        },
+    )
 
     suspend fun listTerminatedTables(
         baseUrl: String,
         authJwt: String,
-    ): Result<List<TerminatedTableSummary>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(baseUrl)
-            val req = Request.Builder()
+    ): Result<List<TerminatedTableSummary>> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/tables/terminated")
-                .header("Authorization", "Bearer ${authJwt.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                obj.optObjList("tables").map { t ->
-                    TerminatedTableSummary(
-                        tableId = t.reqLong("table_id"),
-                        tableName = t.optStringOrNull("table_name") ?: "Table",
-                        clubId = t.optLongOrNull("club_id"),
-                        roomCode = t.optStringOrNull("room_code"),
-                        variant = t.optStringOrNull("variant") ?: "Nlh",
-                        smallBlind = t.optLongOrNull("small_blind") ?: 10L,
-                        bigBlind = t.optLongOrNull("big_blind") ?: 20L,
-                        maxSeats = t.optIntOrNull("max_seats") ?: 6,
-                        createdAtMs = t.optLongOrNull("created_at_ms") ?: 0L,
-                        terminatedAtMs = t.optLongOrNull("terminated_at_ms"),
-                    )
-                }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optObjList("tables").map { t ->
+                TerminatedTableSummary(
+                    tableId = t.reqLong("table_id"),
+                    tableName = t.optStringOrNull("table_name") ?: "Table",
+                    clubId = t.optLongOrNull("club_id"),
+                    roomCode = t.optStringOrNull("room_code"),
+                    variant = t.optStringOrNull("variant") ?: "Nlh",
+                    smallBlind = t.optLongOrNull("small_blind") ?: 10L,
+                    bigBlind = t.optLongOrNull("big_blind") ?: 20L,
+                    maxSeats = t.optIntOrNull("max_seats") ?: 6,
+                    createdAtMs = t.optLongOrNull("created_at_ms") ?: 0L,
+                    terminatedAtMs = t.optLongOrNull("terminated_at_ms"),
+                )
             }
-        }
-    }
+        },
+    )
 
     suspend fun getTableLedger(
         serverUrl: String,
         token: String,
         tableIdOrCode: String,
-    ): Result<TableLedgerResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<TableLedgerResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/ledger")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                val rows = obj.optObjList("rows").map { r ->
-                    TableLedgerPlayerRow(
-                        userId = r.reqLong("user_id"),
-                        displayName = r.optStringOrNull("display_name") ?: "Player #${r.reqLong("user_id")}",
-                        chipsIn = r.optLongOrNull("chips_in") ?: 0L,
-                        chipsOut = r.optLongOrNull("chips_out") ?: 0L,
-                        netDelta = r.optLongOrNull("net_delta") ?: 0L,
-                        handsPlayed = r.optIntOrNull("hands_played") ?: 0,
-                        sessionsCount = r.optIntOrNull("sessions_count") ?: 1,
-                        isSeated = r.optBool("is_seated", false),
-                    )
-                }
-                TableLedgerResponse(
-                    tableId = obj.reqLong("table_id"),
-                    tableName = obj.optStringOrNull("table_name") ?: "Table",
-                    clubId = obj.optLongOrNull("club_id"),
-                    roomCode = obj.optStringOrNull("room_code"),
-                    status = obj.optStringOrNull("status") ?: "Running",
-                    variant = obj.optStringOrNull("variant") ?: "Nlh",
-                    smallBlind = obj.optLongOrNull("small_blind") ?: 10L,
-                    bigBlind = obj.optLongOrNull("big_blind") ?: 20L,
-                    createdAtMs = obj.optLongOrNull("created_at_ms") ?: 0L,
-                    terminatedAtMs = obj.optLongOrNull("terminated_at_ms"),
-                    totalBuyIn = obj.optLongOrNull("total_buy_in") ?: 0L,
-                    totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
-                    netCheck = obj.optLongOrNull("net_check") ?: 0L,
-                    rows = rows,
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val rows = obj.optObjList("rows").map { r ->
+                TableLedgerPlayerRow(
+                    userId = r.reqLong("user_id"),
+                    displayName = r.optStringOrNull("display_name") ?: "Player #${r.reqLong("user_id")}",
+                    chipsIn = r.optLongOrNull("chips_in") ?: 0L,
+                    chipsOut = r.optLongOrNull("chips_out") ?: 0L,
+                    netDelta = r.optLongOrNull("net_delta") ?: 0L,
+                    handsPlayed = r.optIntOrNull("hands_played") ?: 0,
+                    sessionsCount = r.optIntOrNull("sessions_count") ?: 1,
+                    isSeated = r.optBool("is_seated", false),
                 )
             }
-        }
-    }
+            TableLedgerResponse(
+                tableId = obj.reqLong("table_id"),
+                tableName = obj.optStringOrNull("table_name") ?: "Table",
+                clubId = obj.optLongOrNull("club_id"),
+                roomCode = obj.optStringOrNull("room_code"),
+                status = obj.optStringOrNull("status") ?: "Running",
+                variant = obj.optStringOrNull("variant") ?: "Nlh",
+                smallBlind = obj.optLongOrNull("small_blind") ?: 10L,
+                bigBlind = obj.optLongOrNull("big_blind") ?: 20L,
+                createdAtMs = obj.optLongOrNull("created_at_ms") ?: 0L,
+                terminatedAtMs = obj.optLongOrNull("terminated_at_ms"),
+                totalBuyIn = obj.optLongOrNull("total_buy_in") ?: 0L,
+                totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
+                netCheck = obj.optLongOrNull("net_check") ?: 0L,
+                rows = rows,
+            )
+        },
+    )
 
     suspend fun seatPlayer(
         baseUrl: String,
@@ -861,9 +1302,10 @@ class PokerApiClient(
         seat: Int,
         buyin: Long,
         displayName: String,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(baseUrl)
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(
                 MiniJson.objOf(
                     "seat" to seat,
@@ -871,33 +1313,28 @@ class PokerApiClient(
                     "display_name" to displayName,
                 ),
             )
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/seat")
-                .header("Authorization", "Bearer ${authJwt.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, _ -> Unit },
+    )
 
     suspend fun standUp(baseUrl: String, authJwt: String, tableIdOrCode: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(baseUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/stand")
-                    .header("Authorization", "Bearer ${authJwt.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .post("{}".toRequestBody(jsonMediaType))
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                }
-            }
-        }
+            },
+            parseResponse = { _, _ -> Unit },
+        )
 
     suspend fun topUpAtTable(
         baseUrl: String,
@@ -905,172 +1342,165 @@ class PokerApiClient(
         tableIdOrCode: String,
         amount: Long,
         grantId: Long = System.currentTimeMillis(),
-    ): Result<TopUpResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(baseUrl)
+    ): Result<TopUpResult> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(
                 MiniJson.objOf(
                     "amount" to amount,
                     "grant_id" to grantId,
                 ),
             )
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/topup")
-                .header("Authorization", "Bearer ${authJwt.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                TopUpResult(
-                    tableId = obj.optLongOrNull("table_id") ?: 0L,
-                    amount = obj.optLongOrNull("amount") ?: amount,
-                    pending = obj.optBool("pending", false),
-                    stack = obj.optLongOrNull("stack") ?: 0L,
-                    pendingTopup = obj.optLongOrNull("pending_topup") ?: 0L,
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            TopUpResult(
+                tableId = obj.optLongOrNull("table_id") ?: 0L,
+                amount = obj.optLongOrNull("amount") ?: amount,
+                pending = obj.optBool("pending", false),
+                stack = obj.optLongOrNull("stack") ?: 0L,
+                pendingTopup = obj.optLongOrNull("pending_topup") ?: 0L,
+            )
+        },
+    )
 
     suspend fun setSitOut(
         baseUrl: String,
         authJwt: String,
         tableIdOrCode: String,
         sittingOut: Boolean,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(baseUrl)
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(MiniJson.objOf("sitting_out" to sittingOut))
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/sit-out")
-                .header("Authorization", "Bearer ${authJwt.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-            }
-        }
-    }
+        },
+        parseResponse = { _, _ -> Unit },
+    )
 
     suspend fun startHand(baseUrl: String, authJwt: String, tableIdOrCode: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root = resolveBaseUrl(baseUrl)
-                val req = Request.Builder()
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
                     .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/start-hand")
-                    .header("Authorization", "Bearer ${authJwt.trim()}")
+                    .header("Authorization", "Bearer $jwt")
                     .post("{}".toRequestBody(jsonMediaType))
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(parseError(resp.code, body))
-                }
-            }
-        }
+            },
+            parseResponse = { _, _ -> Unit },
+        )
 
     suspend fun listTableHands(
         serverUrl: String,
         token: String,
         tableIdOrCode: String,
         cursor: Long? = null,
-    ): Result<List<HandSummaryItem>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<List<HandSummaryItem>> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val suffix = if (cursor != null) "?cursor=$cursor" else ""
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/hands$suffix")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                obj.optObjList("hands").map { h ->
-                    HandSummaryItem(
-                        handId = h.reqLong("hand_id"),
-                        timestampMs = h.optLongOrNull("timestamp_ms") ?: 0L,
-                        totalPot = h.optLongOrNull("total_pot") ?: 0L,
-                        viewerNetDelta = h.optLongOrNull("viewer_net_delta"),
-                        wentToShowdown = h.optBool("went_to_showdown", false),
-                        hasRabbitHunt = h.optBool("has_rabbit_hunt", false),
-                        bookmarked = h.optBool("bookmarked", false),
-                    )
-                }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optObjList("hands").map { h ->
+                HandSummaryItem(
+                    handId = h.reqLong("hand_id"),
+                    timestampMs = h.optLongOrNull("timestamp_ms") ?: 0L,
+                    totalPot = h.optLongOrNull("total_pot") ?: 0L,
+                    viewerNetDelta = h.optLongOrNull("viewer_net_delta"),
+                    wentToShowdown = h.optBool("went_to_showdown", false),
+                    hasRabbitHunt = h.optBool("has_rabbit_hunt", false),
+                    bookmarked = h.optBool("bookmarked", false),
+                )
             }
-        }
-    }
+        },
+    )
 
     suspend fun getHandReplay(
         serverUrl: String,
         token: String,
         handId: Long,
-    ): Result<HandReplayView> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<HandReplayView> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/hands/$handId/replay")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                val participants = obj.optObjList("participants").map { p ->
-                    ReplayParticipant(
-                        seat = p.optIntOrNull("seat") ?: 0,
-                        userId = p.optLongOrNull("user_id"),
-                        displayName = p.optStringOrNull("display_name") ?: "Player",
-                        avatarId = p.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
-                        startingStack = p.optLongOrNull("starting_stack") ?: 0L,
-                        endingStack = p.optLongOrNull("ending_stack") ?: 0L,
-                        netDelta = p.optLongOrNull("net_delta") ?: 0L,
-                        holeCards = p.optNullableIntList("hole_cards"),
-                        revealedMask = p.optIntOrNull("revealed_mask") ?: 0,
-                    )
-                }
-                val timeline = obj.optObjList("timeline").map { ev ->
-                    ReplayTimelineEvent(
-                        street = ev.optStringOrNull("street") ?: "Preflop",
-                        kind = ev.optStringOrNull("kind") ?: "",
-                        seat = ev.optIntOrNull("seat"),
-                        amount = ev.optLongOrNull("amount") ?: 0L,
-                        boardIndex = ev.optIntOrNull("board_index") ?: 0,
-                        cards = ev.optIntList("cards"),
-                        category = ev.optStringOrNull("category"),
-                        label = ev.optStringOrNull("label") ?: "",
-                    )
-                }
-                HandReplayView(
-                    handId = obj.reqLong("hand_id"),
-                    tableId = obj.optLongOrNull("table_id") ?: 0L,
-                    variant = obj.optStringOrNull("variant") ?: "Nlh",
-                    smallBlind = obj.optLongOrNull("small_blind") ?: 0L,
-                    bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
-                    dealerSeat = obj.optIntOrNull("dealer_seat") ?: 0,
-                    totalPot = obj.optLongOrNull("total_pot") ?: 0L,
-                    winnerNames = obj.optStringList("winner_names"),
-                    boardAWinnerNames = obj.optStringList("board_a_winner_names"),
-                    boardBWinnerNames = obj.optStringList("board_b_winner_names"),
-                    winningHand = obj.optStringOrNull("winning_hand") ?: "",
-                    winningCards = obj.optIntList("winning_cards"),
-                    winningHandB = obj.optStringOrNull("winning_hand_b")?.takeIf { it.isNotBlank() },
-                    winningCardsB = obj.optIntList("winning_cards_b"),
-                    boardA = obj.optIntList("board_a"),
-                    boardB = obj.optNullableIntListOrNull("board_b"),
-                    rabbitHuntCards = obj.optIntList("rabbit_hunt_cards"),
-                    participants = participants,
-                    timeline = timeline,
-                    anonymized = obj.optBool("anonymized", false),
-                    textSummary = obj.optStringOrNull("text_summary").orEmpty(),
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val participants = obj.optObjList("participants").map { p ->
+                ReplayParticipant(
+                    seat = p.optIntOrNull("seat") ?: 0,
+                    userId = p.optLongOrNull("user_id"),
+                    displayName = p.optStringOrNull("display_name") ?: "Player",
+                    avatarId = p.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+                    startingStack = p.optLongOrNull("starting_stack") ?: 0L,
+                    endingStack = p.optLongOrNull("ending_stack") ?: 0L,
+                    netDelta = p.optLongOrNull("net_delta") ?: 0L,
+                    holeCards = p.optNullableIntList("hole_cards"),
+                    revealedMask = p.optIntOrNull("revealed_mask") ?: 0,
                 )
             }
-        }
-    }
+            val timeline = obj.optObjList("timeline").map { ev ->
+                ReplayTimelineEvent(
+                    street = ev.optStringOrNull("street") ?: "Preflop",
+                    kind = ev.optStringOrNull("kind") ?: "",
+                    seat = ev.optIntOrNull("seat"),
+                    amount = ev.optLongOrNull("amount") ?: 0L,
+                    boardIndex = ev.optIntOrNull("board_index") ?: 0,
+                    cards = ev.optIntList("cards"),
+                    category = ev.optStringOrNull("category"),
+                    label = ev.optStringOrNull("label") ?: "",
+                )
+            }
+            HandReplayView(
+                handId = obj.reqLong("hand_id"),
+                tableId = obj.optLongOrNull("table_id") ?: 0L,
+                variant = obj.optStringOrNull("variant") ?: "Nlh",
+                smallBlind = obj.optLongOrNull("small_blind") ?: 0L,
+                bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
+                dealerSeat = obj.optIntOrNull("dealer_seat") ?: 0,
+                totalPot = obj.optLongOrNull("total_pot") ?: 0L,
+                winnerNames = obj.optStringList("winner_names"),
+                boardAWinnerNames = obj.optStringList("board_a_winner_names"),
+                boardBWinnerNames = obj.optStringList("board_b_winner_names"),
+                winningHand = obj.optStringOrNull("winning_hand") ?: "",
+                winningCards = obj.optIntList("winning_cards"),
+                winningHandB = obj.optStringOrNull("winning_hand_b")?.takeIf { it.isNotBlank() },
+                winningCardsB = obj.optIntList("winning_cards_b"),
+                boardA = obj.optIntList("board_a"),
+                boardB = obj.optNullableIntListOrNull("board_b"),
+                rabbitHuntCards = obj.optIntList("rabbit_hunt_cards"),
+                participants = participants,
+                timeline = timeline,
+                anonymized = obj.optBool("anonymized", false),
+                textSummary = obj.optStringOrNull("text_summary").orEmpty(),
+            )
+        },
+    )
 
     suspend fun shareHand(
         serverUrl: String,
@@ -1078,171 +1508,158 @@ class PokerApiClient(
         handId: Long,
         anonymizeNames: Boolean = false,
         showSharerHoleCards: Boolean = true,
-    ): Result<ShareLinkResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<ShareLinkResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(
                 MiniJson.objOf(
                     "anonymize_names" to anonymizeNames,
                     "show_sharer_hole_cards" to showSharerHoleCards,
                 ),
             )
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/hands/$handId/share")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                ShareLinkResponse(
-                    slug = obj.reqString("slug"),
-                    path = obj.optStringOrNull("path") ?: "/h/${obj.reqString("slug")}",
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            ShareLinkResponse(
+                slug = obj.reqString("slug"),
+                path = obj.optStringOrNull("path") ?: "/h/${obj.reqString("slug")}",
+            )
+        },
+    )
 
     suspend fun getClubLedgerCsv(
         serverUrl: String,
         token: String,
         clubId: Long,
         periodId: Long? = null,
-    ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<String> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val suffix = if (periodId != null) "?period_id=$periodId" else ""
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/clubs/$clubId/ledger.csv$suffix")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                body
-            }
-        }
-    }
+        },
+        parseResponse = { _, body -> body },
+    )
 
     suspend fun getClubLedgerPng(
         serverUrl: String,
         token: String,
         clubId: Long,
         periodId: Long? = null,
-    ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<ByteArray> = executeAuthenticatedBytes(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val suffix = if (periodId != null) "?period_id=$periodId" else ""
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/clubs/$clubId/ledger.png$suffix")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    val errBody = resp.body?.string().orEmpty()
-                    error(parseError(resp.code, errBody))
-                }
-                resp.body?.bytes() ?: ByteArray(0)
-            }
-        }
-    }
+        },
+    )
 
     suspend fun listClubLedgerCycles(
         serverUrl: String,
         token: String,
         clubId: Long,
-    ): Result<ClubLedgerCyclesResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<ClubLedgerCyclesResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/ledger/cycles")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                val cycles = obj.optObjList("cycles").map { c ->
-                    ClubLedgerCycleItem(
-                        periodId = c.reqLong("period_id"),
-                        status = c.optStringOrNull("status") ?: "Active",
-                        openedAtMs = c.optLongOrNull("opened_at_ms") ?: 0L,
-                        closedAtMs = c.optLongOrNull("closed_at_ms"),
-                        sessionCount = c.optIntOrNull("session_count") ?: 0,
-                    )
-                }
-                ClubLedgerCyclesResponse(
-                    clubId = obj.optLongOrNull("club_id") ?: clubId,
-                    canCloseCycle = obj.optBool("can_close_cycle", false),
-                    runningClubTables = obj.optIntOrNull("running_club_tables") ?: 0,
-                    cycles = cycles,
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val cycles = obj.optObjList("cycles").map { c ->
+                ClubLedgerCycleItem(
+                    periodId = c.reqLong("period_id"),
+                    status = c.optStringOrNull("status") ?: "Active",
+                    openedAtMs = c.optLongOrNull("opened_at_ms") ?: 0L,
+                    closedAtMs = c.optLongOrNull("closed_at_ms"),
+                    sessionCount = c.optIntOrNull("session_count") ?: 0,
                 )
             }
-        }
-    }
+            ClubLedgerCyclesResponse(
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                canCloseCycle = obj.optBool("can_close_cycle", false),
+                runningClubTables = obj.optIntOrNull("running_club_tables") ?: 0,
+                cycles = cycles,
+            )
+        },
+    )
 
     suspend fun closeClubLedgerCycle(
         serverUrl: String,
         token: String,
         clubId: Long,
-    ): Result<CloseClubCycleResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
-            val req = Request.Builder()
+    ): Result<CloseClubCycleResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/ledger/cycles/close")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                CloseClubCycleResponse(
-                    clubId = obj.optLongOrNull("club_id") ?: clubId,
-                    archivedPeriodId = obj.optLongOrNull("archived_period_id") ?: 0L,
-                    newPeriodId = obj.optLongOrNull("new_period_id") ?: 0L,
-                )
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            CloseClubCycleResponse(
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                archivedPeriodId = obj.optLongOrNull("archived_period_id") ?: 0L,
+                newPeriodId = obj.optLongOrNull("new_period_id") ?: 0L,
+            )
+        },
+    )
 
     suspend fun listClubCycleTables(
         serverUrl: String,
         token: String,
         clubId: Long,
         periodId: Long? = null,
-    ): Result<List<ClubCycleTableItem>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<List<ClubCycleTableItem>> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val suffix = periodId?.let { "?period_id=$it" }.orEmpty()
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/clubs/$clubId/ledger/tables$suffix")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                obj.optObjList("tables").map { t ->
-                    ClubCycleTableItem(
-                        tableId = t.reqLong("table_id"),
-                        tableName = t.optStringOrNull("table_name") ?: "Table #${t.reqLong("table_id")}",
-                        status = t.optStringOrNull("status") ?: "Terminated",
-                        playerCount = t.optIntOrNull("player_count") ?: 0,
-                        sessionCount = t.optIntOrNull("session_count") ?: 0,
-                        totalBuyIn = t.optLongOrNull("total_buy_in") ?: 0L,
-                        totalCashOut = t.optLongOrNull("total_cash_out") ?: 0L,
-                        lastActivityMs = t.optLongOrNull("last_activity_ms") ?: 0L,
-                    )
-                }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optObjList("tables").map { t ->
+                ClubCycleTableItem(
+                    tableId = t.reqLong("table_id"),
+                    tableName = t.optStringOrNull("table_name") ?: "Table #${t.reqLong("table_id")}",
+                    status = t.optStringOrNull("status") ?: "Terminated",
+                    playerCount = t.optIntOrNull("player_count") ?: 0,
+                    sessionCount = t.optIntOrNull("session_count") ?: 0,
+                    totalBuyIn = t.optLongOrNull("total_buy_in") ?: 0L,
+                    totalCashOut = t.optLongOrNull("total_cash_out") ?: 0L,
+                    lastActivityMs = t.optLongOrNull("last_activity_ms") ?: 0L,
+                )
             }
-        }
-    }
+        },
+    )
 
     suspend fun submitGrievance(
         serverUrl: String,
@@ -1250,9 +1667,10 @@ class PokerApiClient(
         category: String,
         subject: String,
         description: String,
-    ): Result<GrievanceReceipt> = withContext(Dispatchers.IO) {
-        runCatching {
-            val root = resolveBaseUrl(serverUrl)
+    ): Result<GrievanceReceipt> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
             val payload = MiniJson.stringify(
                 MiniJson.objOf(
                     "category" to category.trim(),
@@ -1260,17 +1678,15 @@ class PokerApiClient(
                     "description" to description.trim(),
                 ),
             )
-            val req = Request.Builder()
+            Request.Builder()
                 .url("$root/v1/compliance/grievances")
-                .header("Authorization", "Bearer ${token.trim()}")
+                .header("Authorization", "Bearer $jwt")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseError(resp.code, body))
-                val obj = MiniJson.parseObject(body)
-                GrievanceReceipt(ticketId = obj.reqLong("ticket_id"))
-            }
-        }
-    }
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            GrievanceReceipt(ticketId = obj.reqLong("ticket_id"))
+        },
+    )
 }

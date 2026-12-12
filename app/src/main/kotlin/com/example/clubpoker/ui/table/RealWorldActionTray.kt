@@ -380,7 +380,7 @@ fun RealWorldSplitTableLayout(
     feedback: PokerFeedbackEngine,
     onAction: (ActionKind, Long) -> Unit,
     onRit: (Boolean) -> Unit,
-    onShowCards: (ShowMask) -> Unit,
+    onShowCards: (ShowMask, Int) -> Unit,
     onRabbitHunt: () -> Unit,
     onOpenTopUp: () -> Unit,
     onSaveWheelPosition: (Float, Float) -> Unit,
@@ -674,6 +674,8 @@ fun RealWorldSplitTableLayout(
                             }
                         }
                         if (showMuckPending) {
+                            val isPlo = state.variant == com.example.clubpoker.proto.GameVariant.PLO4 ||
+                                (hero?.holeCards?.size ?: 0) > 2
                             Row(
                                 modifier = Modifier
                                     .horizontalScroll(rememberScrollState())
@@ -688,28 +690,51 @@ fun RealWorldSplitTableLayout(
                                 )
                                 FilterChip(
                                     selected = false,
-                                    onClick = { onShowCards(ShowMask.FIRST) },
+                                    onClick = { onShowCards(ShowMask.FIRST, 0) },
                                     colors = chipColors,
                                     label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.height(28.dp),
                                 )
                                 FilterChip(
                                     selected = false,
-                                    onClick = { onShowCards(ShowMask.SECOND) },
+                                    onClick = { onShowCards(ShowMask.SECOND, 0) },
                                     colors = chipColors,
                                     label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.height(28.dp),
                                 )
+                                if (isPlo) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { onShowCards(ShowMask.CUSTOM, 0b0100) },
+                                        colors = chipColors,
+                                        label = { Text("Show 3", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                        modifier = Modifier.height(28.dp),
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { onShowCards(ShowMask.CUSTOM, 0b1000) },
+                                        colors = chipColors,
+                                        label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                        modifier = Modifier.height(28.dp),
+                                    )
+                                }
                                 FilterChip(
                                     selected = false,
-                                    onClick = { onShowCards(ShowMask.BOTH) },
+                                    onClick = { onShowCards(ShowMask.BOTH, 0) },
                                     colors = chipColors,
-                                    label = { Text("Show Both", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                    label = {
+                                        Text(
+                                            text = if (isPlo) "Show All" else "Show Both",
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    },
                                     modifier = Modifier.height(28.dp),
                                 )
                                 FilterChip(
                                     selected = false,
-                                    onClick = { onShowCards(ShowMask.MUCK) },
+                                    onClick = { onShowCards(ShowMask.MUCK, 0) },
                                     colors = chipColors,
                                     label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.height(28.dp),
@@ -732,6 +757,7 @@ fun RealWorldSplitTableLayout(
                         showMuckChoice = state.showMuckChoice,
                         decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
                         hasWinningCombo = heroWinningCards.isNotEmpty(),
+                        showMuckCustomMask = state.showMuckCustomMask,
                     )
                     val canDragToFold = state.isHeroTurn && toCall > 0L && enabled
                     val isTwoCard = hero.holeCards.size == 2

@@ -42,6 +42,7 @@ class PokerWebSocketClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build(),
+    private val defaultTokenProvider: (suspend (failedJwt: String?) -> String?)? = null,
 ) {
     private val _connectionState = MutableStateFlow(WsConnectionState.DISCONNECTED)
     val connectionState: StateFlow<WsConnectionState> = _connectionState.asStateFlow()
@@ -56,7 +57,9 @@ class PokerWebSocketClient(
     @Volatile private var socket: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
+    private var tokenResolveJob: Job? = null
     private val msgIdCounter = AtomicLong(1L)
+    private val openAttemptCounter = AtomicLong(0L)
 
     @Volatile private var closedByUser = false
     @Volatile private var lastSeenSeq = 0L
@@ -64,14 +67,28 @@ class PokerWebSocketClient(
     @Volatile private var targetBaseUrl = ""
     @Volatile private var targetTableId = ""
     @Volatile private var targetJwt = ""
+    @Volatile private var activeTokenProvider: (suspend (failedJwt: String?) -> String?)? = defaultTokenProvider
+    @Volatile private var receivedFrameSinceOpen = false
+    @Volatile private var lastDisconnectMayBeAuth = false
 
     fun connect(baseUrl: String, tableIdOrCode: String, authJwt: String) {
+        connect(baseUrl, tableIdOrCode, authJwt, defaultTokenProvider)
+    }
+
+    fun connect(
+        baseUrl: String,
+        tableIdOrCode: String,
+        authJwt: String,
+        tokenProvider: (suspend (failedJwt: String?) -> String?)?,
+    ) {
         closedByUser = false
         targetBaseUrl = baseUrl.trim().trimEnd('/')
         targetTableId = tableIdOrCode.trim()
         targetJwt = authJwt.trim()
+        activeTokenProvider = tokenProvider ?: defaultTokenProvider
         lastSeenSeq = 0L
         reconnectAttempts = 0
+        lastDisconnectMayBeAuth = false
         openSocket(isReconnect = false)
     }
 
@@ -85,6 +102,7 @@ class PokerWebSocketClient(
     private fun openSocket(isReconnect: Boolean) {
         reconnectJob?.cancel()
         heartbeatJob?.cancel()
+        tokenResolveJob?.cancel()
         val oldSocket = synchronized(socketLock) {
             val prev = socket
             socket = null
@@ -93,6 +111,33 @@ class PokerWebSocketClient(
         oldSocket?.close(1000, "Reopening")
 
         _connectionState.value = if (isReconnect) WsConnectionState.RECONNECTING else WsConnectionState.CONNECTING
+        receivedFrameSinceOpen = false
+
+        val attemptId = openAttemptCounter.incrementAndGet()
+        val provider = activeTokenProvider
+        if (provider != null && (isReconnect || targetJwt.isBlank() || isJwtExpiringSoon(targetJwt))) {
+            val failedArg = if (isReconnect && (lastDisconnectMayBeAuth || isJwtExpiringSoon(targetJwt))) {
+                targetJwt.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            tokenResolveJob = scope.launch(Dispatchers.IO) {
+                val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
+                if (!resolved.isNullOrEmpty()) {
+                    targetJwt = resolved
+                    lastDisconnectMayBeAuth = false
+                }
+                if (!closedByUser && openAttemptCounter.get() == attemptId) {
+                    launchWebSocket(attemptId)
+                }
+            }
+        } else {
+            launchWebSocket(attemptId)
+        }
+    }
+
+    private fun launchWebSocket(attemptId: Long) {
+        if (closedByUser || openAttemptCounter.get() != attemptId) return
 
         val url = toWebSocketUrl(targetBaseUrl, targetTableId)
         val request = Request.Builder().url(url).build()
@@ -119,18 +164,46 @@ class PokerWebSocketClient(
                     .onFailure { logWarn("Decode failed: ${it.message}") }
                     .getOrNull() ?: return
 
+                receivedFrameSinceOpen = true
+                lastDisconnectMayBeAuth = false
+
                 val notice = (env.payload as? ServerPayload.Notice)?.notice
                 when (notice) {
                     is SessionNotice.NeedsSnapshotResync -> {
                         lastSeenSeq = 0L
-                        val resyncFrame = ProtoCodec.encodeJoinOrResume(
-                            clientMsgId = msgIdCounter.getAndIncrement(),
-                            tableId = targetTableId,
-                            authJwt = targetJwt,
-                            lastSeenServerSeq = 0L,
-                            takeOver = true,
-                        )
-                        webSocket.send(ByteString.of(*resyncFrame))
+                        val provider = activeTokenProvider
+                        if (provider != null) {
+                            scope.launch(Dispatchers.IO) {
+                                val failedArg = if (isJwtExpiringSoon(targetJwt)) {
+                                    targetJwt.takeIf { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
+                                val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
+                                if (!resolved.isNullOrEmpty()) {
+                                    targetJwt = resolved
+                                }
+                                if (isCurrentSocket(webSocket) && !closedByUser) {
+                                    val resyncFrame = ProtoCodec.encodeJoinOrResume(
+                                        clientMsgId = msgIdCounter.getAndIncrement(),
+                                        tableId = targetTableId,
+                                        authJwt = targetJwt,
+                                        lastSeenServerSeq = 0L,
+                                        takeOver = true,
+                                    )
+                                    webSocket.send(ByteString.of(*resyncFrame))
+                                }
+                            }
+                        } else {
+                            val resyncFrame = ProtoCodec.encodeJoinOrResume(
+                                clientMsgId = msgIdCounter.getAndIncrement(),
+                                tableId = targetTableId,
+                                authJwt = targetJwt,
+                                lastSeenServerSeq = 0L,
+                                takeOver = true,
+                            )
+                            webSocket.send(ByteString.of(*resyncFrame))
+                        }
                         _envelopes.tryEmit(env)
                         return
                     }
@@ -139,6 +212,7 @@ class PokerWebSocketClient(
                         closedByUser = true
                         reconnectJob?.cancel()
                         heartbeatJob?.cancel()
+                        tokenResolveJob?.cancel()
                         _connectionState.value = WsConnectionState.DISCONNECTED
                         _envelopes.tryEmit(env)
                         return
@@ -168,12 +242,18 @@ class PokerWebSocketClient(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrentSocket(webSocket)) return
+                if (isAuthCloseReason(code, reason)) {
+                    lastDisconnectMayBeAuth = true
+                }
                 webSocket.close(1000, null)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrentSocket(webSocket)) return
                 heartbeatJob?.cancel()
+                if (!receivedFrameSinceOpen || isAuthCloseReason(code, reason)) {
+                    lastDisconnectMayBeAuth = true
+                }
                 synchronized(socketLock) {
                     if (socket === webSocket) socket = null
                 }
@@ -188,6 +268,9 @@ class PokerWebSocketClient(
                 if (!isCurrentSocket(webSocket)) return
                 logWarn("WS failure: ${t.message}")
                 heartbeatJob?.cancel()
+                if (response?.code == 401 || response?.code == 403 || !receivedFrameSinceOpen) {
+                    lastDisconnectMayBeAuth = true
+                }
                 synchronized(socketLock) {
                     if (socket === webSocket) socket = null
                 }
@@ -200,10 +283,17 @@ class PokerWebSocketClient(
         }
 
         synchronized(socketLock) {
-            if (closedByUser) return
+            if (closedByUser || openAttemptCounter.get() != attemptId) return
             socket = okHttp.newWebSocket(request, listener)
         }
     }
+
+    private fun isAuthCloseReason(code: Int, reason: String): Boolean =
+        code == 1008 ||
+            reason.contains("auth", ignoreCase = true) ||
+            reason.contains("token", ignoreCase = true) ||
+            reason.contains("expired", ignoreCase = true) ||
+            reason.contains("unauthorized", ignoreCase = true)
 
     private fun startHeartbeat(ws: WebSocket) {
         heartbeatJob?.cancel()
@@ -239,8 +329,8 @@ class PokerWebSocketClient(
         socket?.send(ByteString.of(*frame))
     }
 
-    fun sendShowCards(handId: Long, mask: ShowMask) {
-        val frame = ProtoCodec.encodeShowCards(msgIdCounter.getAndIncrement(), handId, mask)
+    fun sendShowCards(handId: Long, mask: ShowMask, customMask: Int = 0) {
+        val frame = ProtoCodec.encodeShowCards(msgIdCounter.getAndIncrement(), handId, mask, customMask)
         socket?.send(ByteString.of(*frame))
     }
 
@@ -273,6 +363,8 @@ class PokerWebSocketClient(
 
     fun disconnect() {
         closedByUser = true
+        openAttemptCounter.incrementAndGet()
+        tokenResolveJob?.cancel()
         reconnectJob?.cancel()
         heartbeatJob?.cancel()
         val oldSocket = synchronized(socketLock) {
@@ -285,6 +377,15 @@ class PokerWebSocketClient(
     }
 
     companion object {
+        fun isJwtExpiringSoon(
+            jwt: String,
+            leewaySecs: Long = 30L,
+            nowEpochSecs: Long = System.currentTimeMillis() / 1000L,
+        ): Boolean {
+            val exp = AuthSessionManager.decodeJwtExpEpochSecs(jwt) ?: return false
+            return nowEpochSecs + leewaySecs >= exp
+        }
+
         fun toWebSocketUrl(baseUrl: String, tableIdOrCode: String): String {
             val trimmed = baseUrl.trim().trimEnd('/')
             val wsBase = when {

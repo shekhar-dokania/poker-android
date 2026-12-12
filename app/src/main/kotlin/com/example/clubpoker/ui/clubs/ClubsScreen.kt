@@ -880,6 +880,8 @@ internal fun LaunchClubTableSheet(
     var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
     var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
     var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
+    var allowUtgStraddle by remember { mutableStateOf(saved.allowUtgStraddle) }
+    var allowMissStraddle by remember { mutableStateOf(saved.allowMississippiStraddle) }
     var launching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -1032,6 +1034,24 @@ internal fun LaunchClubTableSheet(
                 Switch(checked = allowRabbit, onCheckedChange = { allowRabbit = it })
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowUtgStraddle, onCheckedChange = { allowUtgStraddle = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowMissStraddle, onCheckedChange = { allowMissStraddle = it })
+            }
+
             if (error != null) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
@@ -1080,6 +1100,8 @@ internal fun LaunchClubTableSheet(
                                     disconnectGraceMs = disconnectGraceMs,
                                     allowRunItTwice = allowRit,
                                     allowRabbitHunt = allowRabbit,
+                                    allowUtgStraddle = allowUtgStraddle,
+                                    allowMississippiStraddle = allowMissStraddle,
                                 ).onSuccess { created ->
                                     userPrefs.saveTableCreationDefaults(
                                         TableCreationDefaults(
@@ -1093,6 +1115,8 @@ internal fun LaunchClubTableSheet(
                                             disconnectGraceMs = disconnectGraceMs,
                                             allowRunItTwice = allowRit,
                                             allowRabbitHunt = allowRabbit,
+                                            allowUtgStraddle = allowUtgStraddle,
+                                            allowMississippiStraddle = allowMissStraddle,
                                         ),
                                     )
                                     launching = false

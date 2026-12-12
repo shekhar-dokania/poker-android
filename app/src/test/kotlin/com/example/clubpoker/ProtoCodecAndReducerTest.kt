@@ -25,6 +25,7 @@ import com.example.clubpoker.proto.Street
 import com.example.clubpoker.proto.TableDelta
 import com.example.clubpoker.proto.TableDeltaKind
 import com.example.clubpoker.proto.TableSnapshot
+import com.example.clubpoker.ui.table.LowCreditsAlert
 import com.example.clubpoker.ui.table.PresetReaction
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
@@ -645,5 +646,108 @@ class ProtoCodecAndReducerTest {
         assertEquals(Street.TURN, afterStaleDelta.street)
         assertEquals(500L, afterStaleDelta.potTotal)
         assertEquals(1, afterStaleDelta.actingSeat)
+    }
+
+    @Test
+    fun lowCreditsAndZeroBalancePauseNoticesUpdateAndClearOnResumeSnapshot() {
+        val initial = TableUiState(
+            tableIdOrCode = "ROOM01",
+            heroUserId = 10L,
+            ownerId = 10L,
+        )
+
+        // 1. LowCredits sets persistent lowCreditsAlert AND preserves noticeBanner
+        val afterLowCredits = TableStateReducer.reduce(
+            initial,
+            ServerEnvelope(
+                serverSeq = 1L,
+                payload = ServerPayload.Notice(
+                    SessionNotice.LowCredits(remainingMinutes = 15, balanceCentiCredits = 25L),
+                ),
+            ),
+        )
+        assertEquals(
+            LowCreditsAlert(remainingMinutes = 15, balanceCentiCredits = 25L, dismissed = false),
+            afterLowCredits.lowCreditsAlert,
+        )
+        assertEquals("Low hosting credits: ~15m remaining", afterLowCredits.noticeBanner)
+        assertTrue(afterLowCredits.showLowCreditsAlertPill)
+
+        // Dismissed alert is re-activated if a newer LowCredits notice arrives (e.g. 5m threshold)
+        val dismissedState = afterLowCredits.copy(
+            lowCreditsAlert = afterLowCredits.lowCreditsAlert?.copy(dismissed = true),
+        )
+        assertFalse(dismissedState.showLowCreditsAlertPill)
+
+        val afterFiveMinWarning = TableStateReducer.reduce(
+            dismissedState,
+            ServerEnvelope(
+                serverSeq = 2L,
+                payload = ServerPayload.Notice(
+                    SessionNotice.LowCredits(remainingMinutes = 5, balanceCentiCredits = 5L),
+                ),
+            ),
+        )
+        assertEquals(
+            LowCreditsAlert(remainingMinutes = 5, balanceCentiCredits = 5L, dismissed = false),
+            afterFiveMinWarning.lowCreditsAlert,
+        )
+        assertEquals("Low hosting credits: ~5m remaining", afterFiveMinWarning.noticeBanner)
+
+        // 2. TablePaused(zeroBalance = true) sets isPaused, pauseReason, and pausedZeroBalance
+        val afterZeroPaused = TableStateReducer.reduce(
+            afterFiveMinWarning,
+            ServerEnvelope(
+                serverSeq = 3L,
+                payload = ServerPayload.Notice(
+                    SessionNotice.TablePaused(reason = "Hosting credits depleted", zeroBalance = true),
+                ),
+            ),
+        )
+        assertTrue(afterZeroPaused.isPaused)
+        assertTrue(afterZeroPaused.pausedZeroBalance)
+        assertEquals("Hosting credits depleted", afterZeroPaused.pauseReason)
+
+        // Snapshot while still paused preserves pausedZeroBalance and pauseReason
+        val pausedSnap = TableStateReducer.reduce(
+            afterZeroPaused,
+            ServerEnvelope(
+                serverSeq = 4L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(tableId = "100", isPaused = true),
+                ),
+            ),
+        )
+        assertTrue(pausedSnap.isPaused)
+        assertTrue(pausedSnap.pausedZeroBalance)
+        assertEquals("Hosting credits depleted", pausedSnap.pauseReason)
+
+        // 3. Snapshot with isPaused = false clears pausedZeroBalance and pauseReason
+        val resumedSnap = TableStateReducer.reduce(
+            pausedSnap,
+            ServerEnvelope(
+                serverSeq = 5L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(tableId = "100", isPaused = false),
+                ),
+            ),
+        )
+        assertFalse(resumedSnap.isPaused)
+        assertFalse(resumedSnap.pausedZeroBalance)
+        assertNull(resumedSnap.pauseReason)
+
+        // 4. Non-zero-balance floor pause sets pausedZeroBalance = false
+        val floorPaused = TableStateReducer.reduce(
+            resumedSnap,
+            ServerEnvelope(
+                serverSeq = 6L,
+                payload = ServerPayload.Notice(
+                    SessionNotice.TablePaused(reason = "Paused by host", zeroBalance = false),
+                ),
+            ),
+        )
+        assertTrue(floorPaused.isPaused)
+        assertFalse(floorPaused.pausedZeroBalance)
+        assertEquals("Paused by host", floorPaused.pauseReason)
     }
 }

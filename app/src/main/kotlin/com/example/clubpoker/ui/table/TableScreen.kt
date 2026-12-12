@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,18 +48,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +78,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -103,11 +111,16 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.billing.StoreProductInfo
 import com.example.clubpoker.data.BuyInPreference
+import com.example.clubpoker.data.CreditCatalogResponse
+import com.example.clubpoker.data.CreditPackItem
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.TableControlMode
@@ -119,10 +132,18 @@ import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.SignalQuality
 import com.example.clubpoker.proto.Street
+import com.example.clubpoker.ui.billing.HOSTING_CREDITS_DISCLOSURE
+import com.example.clubpoker.ui.billing.PurchaseMode
+import com.example.clubpoker.ui.billing.findActivity
+import com.example.clubpoker.ui.billing.formatCredits
+import com.example.clubpoker.ui.billing.formatHourlyRateSubtitle
+import com.example.clubpoker.ui.billing.resolvePackDisplayPrice
+import com.example.clubpoker.ui.billing.resolvePurchaseMode
 import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
 import com.example.clubpoker.ui.common.PokerAvatarBadge
 import com.example.clubpoker.ui.common.PokerAvatarCatalog
 import com.example.clubpoker.ui.theme.PokerColors
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -142,7 +163,9 @@ fun TableScreen(
     onLeaveTable: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val storeProducts by viewModel.storeProducts.collectAsState()
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val haptic = LocalHapticFeedback.current
     val effectivePrefs = remember(userPrefs, context) { userPrefs ?: UserPreferencesStore(context) }
     val feedback = remember(context) { PokerFeedbackEngine(context) }
@@ -302,6 +325,8 @@ fun TableScreen(
                     },
                     onTogglePause = { viewModel.togglePause() },
                     onBombPot = { viewModel.queueBombPot() },
+                    onToggleStraddle = { viewModel.toggleStraddle(!state.heroStraddleOptIn) },
+                    onOpenRefill = { viewModel.openRefillSheet() },
                     onRequestTerminate = { showTerminateDialog = true },
                 )
 
@@ -326,41 +351,63 @@ fun TableScreen(
                             onTapHeroSeat = { topUpOpen = true },
                             onDealNextHand = { viewModel.startHand() },
                             onResumeTable = { viewModel.pauseTable(false) },
+                            onOpenRefill = { viewModel.openRefillSheet() },
                         )
 
-                        // Floating Notice / Error overlay pill so it never shifts the table down
+                        // Floating Low-Credits Alert Pill (funding owner only) & Notice / Error overlay pill
                         val notice = state.noticeBanner
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = notice != null,
-                            enter = fadeIn(tween(120)),
-                            exit = fadeOut(tween(120)),
+                        val showTransientNotice = notice != null &&
+                            !(notice.startsWith("Low hosting credits:") && (state.showLowCreditsAlertPill || !state.isFundingOwner))
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 4.dp, start = 8.dp, end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xEE182620))
-                                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            val alert = state.lowCreditsAlert
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = state.showLowCreditsAlertPill && alert != null,
+                                enter = fadeIn(tween(120)),
+                                exit = fadeOut(tween(120)),
                             ) {
-                                Text(
-                                    text = notice.orEmpty(),
-                                    color = PokerColors.Gold,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                TextButton(
-                                    onClick = { viewModel.dismissNotice() },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                if (alert != null) {
+                                    LowCreditsAlertPill(
+                                        alert = alert,
+                                        onRefill = { viewModel.openRefillSheet() },
+                                        onDismiss = { viewModel.dismissLowCreditsAlert() },
+                                    )
+                                }
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showTransientNotice,
+                                enter = fadeIn(tween(120)),
+                                exit = fadeOut(tween(120)),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xEE182620))
+                                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("OK", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = notice.orEmpty(),
+                                        color = PokerColors.Gold,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    TextButton(
+                                        onClick = { viewModel.dismissNotice() },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("OK", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -376,7 +423,7 @@ fun TableScreen(
                         feedback = feedback,
                         onAction = { kind, amt -> viewModel.sendAction(kind, amt) },
                         onRit = { accept -> viewModel.respondRit(accept) },
-                        onShowCards = { mask -> viewModel.showCards(mask) },
+                        onShowCards = { mask, customMask -> viewModel.showCards(mask, customMask) },
                         onRabbitHunt = { viewModel.requestRabbitHunt() },
                         onOpenTopUp = { topUpOpen = true },
                         onSaveWheelPosition = { nx, ny ->
@@ -403,7 +450,7 @@ fun TableScreen(
                         displayPrefs = displayPrefs,
                         feedback = feedback,
                         onRit = { accept -> viewModel.respondRit(accept) },
-                        onShowCards = { mask -> viewModel.showCards(mask) },
+                        onShowCards = { mask, customMask -> viewModel.showCards(mask, customMask) },
                         onRabbitHunt = { viewModel.requestRabbitHunt() },
                         onFoldByMuck = { viewModel.sendAction(ActionKind.FOLD, 0L) },
                         onOpenTopUp = { topUpOpen = true },
@@ -594,6 +641,14 @@ fun TableScreen(
                 null
             },
             onDismiss = { settingsOpen = false },
+            straddleEnabled = state.straddleEnabled && state.heroSeat != null,
+            straddleSubtitle = when {
+                state.allowUtgStraddle && state.allowMississippiStraddle -> "Auto-post 2×BB on UTG or Button (3+ players)"
+                state.allowMississippiStraddle -> "Auto-post 2×BB on the Button (3+ players)"
+                else -> "Auto-post 2×BB under the gun (3+ players)"
+            },
+            heroStraddleOptIn = state.heroStraddleOptIn,
+            onToggleStraddle = { enabled -> viewModel.toggleStraddle(enabled) },
             onSelectControlMode = { mode ->
                 effectivePrefs.setTableControlMode(mode)
                 displayPrefs = displayPrefs.copy(controlMode = mode)
@@ -662,6 +717,400 @@ fun TableScreen(
             },
         )
     }
+
+    if (state.refillSheetOpen && state.isFundingOwner) {
+        InTableRefillBottomSheet(
+            walletCenti = state.refillWalletCenti ?: state.lowCreditsAlert?.balanceCentiCredits,
+            catalog = state.refillCatalog,
+            storeProducts = storeProducts,
+            loading = state.refillLoading,
+            submitting = state.refillSubmitting,
+            error = state.refillError,
+            pausedForZeroBalance = state.isPaused && state.pausedZeroBalance,
+            onDismiss = { viewModel.closeRefillSheet() },
+            onRetryLoad = { viewModel.reloadRefillData() },
+            onPurchasePack = { pack -> viewModel.purchaseRefillPack(pack, activity) },
+            onRedeemPromo = { code -> viewModel.redeemRefillPromo(code) },
+        )
+    }
+}
+
+internal enum class PausedTableCardAction {
+    RESUME_FLOOR,
+    REFILL_AND_RESUME,
+    WAITING_FOR_HOST_REFILL,
+}
+
+internal fun resolvePausedTableCardAction(state: TableUiState): PausedTableCardAction = when {
+    !state.pausedZeroBalance -> PausedTableCardAction.RESUME_FLOOR
+    state.isFundingOwner -> PausedTableCardAction.REFILL_AND_RESUME
+    else -> PausedTableCardAction.WAITING_FOR_HOST_REFILL
+}
+
+@Composable
+private fun LowCreditsAlertPill(
+    alert: LowCreditsAlert,
+    onRefill: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xF02B1B07))
+            .border(1.dp, PokerColors.SignalFair, RoundedCornerShape(12.dp))
+            .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Warning,
+            contentDescription = null,
+            tint = PokerColors.SignalFair,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = "Low credits: ~${alert.remainingMinutes}m left (${formatCredits(alert.balanceCentiCredits)} cr)",
+            color = Color(0xFFFFE082),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Button(
+            onClick = onRefill,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PokerColors.Gold,
+                contentColor = Color(0xFF1A1304),
+            ),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.height(30.dp),
+        ) {
+            Text("Refill", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.size(28.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Dismiss low credits alert",
+                tint = PokerColors.TextMuted,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InTableRefillBottomSheet(
+    walletCenti: Long?,
+    catalog: CreditCatalogResponse?,
+    storeProducts: Map<String, StoreProductInfo>,
+    loading: Boolean,
+    submitting: Boolean,
+    error: String?,
+    pausedForZeroBalance: Boolean,
+    onDismiss: () -> Unit,
+    onRetryLoad: () -> Unit,
+    onPurchasePack: (CreditPackItem) -> Unit,
+    onRedeemPromo: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var promoCode by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = PokerColors.Gold,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Refill Hosting Credits",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PokerColors.TextPrimary,
+                    )
+                }
+                if (walletCenti != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PokerColors.GoldSoft)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "${formatCredits(walletCenti)} cr",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.Gold,
+                        )
+                    }
+                }
+            }
+
+            if (pausedForZeroBalance) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x33FBBF24))
+                        .border(1.dp, PokerColors.SignalFair.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "Table is paused with 0 hosting credits. Top up below to resume immediately without leaving the table.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFE082),
+                    )
+                }
+            }
+
+            if (error != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x33B22A30))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFB4AB),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (catalog == null && !loading) {
+                        TextButton(onClick = onRetryLoad) {
+                            Text("Retry", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (loading && catalog == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        color = PokerColors.Gold,
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Loading credit packs…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.TextMuted,
+                    )
+                }
+            } else if (catalog != null) {
+                Text(
+                    text = formatHourlyRateSubtitle(
+                        hourlyRateCentiCredits = catalog.hourlyRateCentiCredits,
+                        tickCostCentiCredits = catalog.tickCostCentiCredits,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PokerColors.TextMuted,
+                )
+
+                val anyStoreProduct = catalog.packs.any { storeProducts[it.sku] != null }
+                val anyPackAvailable = catalog.packs.any {
+                    resolvePurchaseMode(
+                        hasStoreProduct = storeProducts[it.sku] != null,
+                        betaPurchaseEnabled = catalog.betaPurchaseEnabled,
+                    ) != PurchaseMode.Unavailable
+                }
+                if (anyPackAvailable) {
+                    Text(
+                        text = if (anyStoreProduct) "Quick Top-Up (Google Play)" else "Quick Top-Up (Beta Sandbox)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PokerColors.TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        catalog.packs.forEach { pack ->
+                            val purchaseMode = resolvePurchaseMode(
+                                hasStoreProduct = storeProducts[pack.sku] != null,
+                                betaPurchaseEnabled = catalog.betaPurchaseEnabled,
+                            )
+                            val displayPrice = resolvePackDisplayPrice(pack, storeProducts)
+                            OutlinedButton(
+                                onClick = { onPurchasePack(pack) },
+                                enabled = purchaseMode != PurchaseMode.Unavailable && !submitting,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    width = if (pack.badge != null) 1.5.dp else 1.dp,
+                                    color = PokerColors.GoldSoft,
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = PokerColors.SurfaceElevated,
+                                    contentColor = PokerColors.TextPrimary,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "+${pack.credits} cr",
+                                        color = PokerColors.Gold,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = displayPrice,
+                                        color = PokerColors.TextMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PokerColors.SurfaceElevated)
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = "Direct pack purchases are currently unavailable. Redeem a promo or voucher code below to refill.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                }
+
+                Text(
+                    text = HOSTING_CREDITS_DISCLOSURE,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+
+            Text(
+                text = "Or Redeem Promo / Voucher Code",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = PokerColors.TextPrimary,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = promoCode,
+                    onValueChange = { promoCode = it.uppercase(Locale.US) },
+                    label = { Text("Promo code") },
+                    placeholder = { Text("e.g. HOMEGAME10") },
+                    singleLine = true,
+                    enabled = !submitting,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!submitting && promoCode.isNotBlank()) onRedeemPromo(promoCode) },
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PokerColors.Gold,
+                        unfocusedBorderColor = PokerColors.SurfaceElevated,
+                        focusedTextColor = PokerColors.TextPrimary,
+                        unfocusedTextColor = PokerColors.TextPrimary,
+                        focusedLabelColor = PokerColors.Gold,
+                        unfocusedLabelColor = PokerColors.TextMuted,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = { onRedeemPromo(promoCode) },
+                    enabled = !submitting && promoCode.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    if (submitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFF1A1304),
+                        )
+                    } else {
+                        Text("Redeem", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (submitting) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        color = PokerColors.Gold,
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (pausedForZeroBalance) "Refilling & resuming table…" else "Applying refill…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.Gold,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
 }
 
 internal fun formatCompactTableCode(roomCode: String?, tableIdOrCode: String): String {
@@ -690,6 +1139,8 @@ private fun TableTopBar(
     onToggleSitOut: () -> Unit,
     onTogglePause: () -> Unit,
     onBombPot: () -> Unit,
+    onToggleStraddle: () -> Unit,
+    onOpenRefill: () -> Unit,
     onRequestTerminate: () -> Unit,
 ) {
     val canManage = state.canTerminate || (state.ownerId != null && state.ownerId == state.heroUserId)
@@ -745,6 +1196,32 @@ private fun TableTopBar(
             }
         }
 
+        if (state.straddleEnabled && state.heroSeat != null) {
+            val active = state.heroStraddleOptIn
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (active) Color(0xFF7C3AED) else Color(0xFF13261F))
+                    .border(
+                        width = 1.dp,
+                        color = if (active) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(999.dp),
+                    )
+                    .clickable { onToggleStraddle() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "STR",
+                    color = if (active) Color.White else PokerColors.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+            }
+        }
+
         IconButton(onClick = onOpenChat, modifier = Modifier.size(38.dp)) {
             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
         }
@@ -789,12 +1266,20 @@ private fun TableTopBar(
                     text = { Text("Report Issue") },
                     onClick = { onMenuToggle(false); onOpenGrievance() },
                 )
+                if (state.isFundingOwner) {
+                    DropdownMenuItem(
+                        text = { Text("Hosting Credits / Refill", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
+                        onClick = { onMenuToggle(false); onOpenRefill() },
+                    )
+                }
                 if (canManage) {
                     HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.2f))
-                    DropdownMenuItem(
-                        text = { Text(if (state.isPaused) "Resume Table (Floor)" else "Pause Table (Floor)") },
-                        onClick = { onMenuToggle(false); onTogglePause() },
-                    )
+                    if (!(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner)) {
+                        DropdownMenuItem(
+                            text = { Text(if (state.isPaused) "Resume Table (Floor)" else "Pause Table (Floor)") },
+                            onClick = { onMenuToggle(false); onTogglePause() },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Queue Bomb Pot (Floor)") },
                         onClick = { onMenuToggle(false); onBombPot() },
@@ -1026,6 +1511,7 @@ private fun PortraitPokerFelt(
     onTapHeroSeat: () -> Unit,
     onDealNextHand: () -> Unit,
     onResumeTable: () -> Unit,
+    onOpenRefill: () -> Unit = {},
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wDp = maxWidth.value
@@ -1289,6 +1775,7 @@ private fun PortraitPokerFelt(
 
             // Paused Table overlay card OR Deal Next Hand CTA
             if (state.isPaused && !state.tableTerminated) {
+                val pausedAction = resolvePausedTableCardAction(state)
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
@@ -1299,27 +1786,55 @@ private fun PortraitPokerFelt(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "Table Paused",
+                        text = if (state.pausedZeroBalance) "Hosting Credits Depleted" else "Table Paused",
                         color = PokerColors.Gold,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        text = state.pauseReason?.ifBlank { null } ?: "Paused by floor",
+                        text = state.pauseReason?.ifBlank { null }
+                            ?: if (state.pausedZeroBalance) "Hosting credits depleted" else "Paused by floor",
                         color = PokerColors.TextMuted,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 2,
+                        textAlign = TextAlign.Center,
                     )
-                    Button(
-                        onClick = onResumeTable,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PokerColors.Gold,
-                            contentColor = Color(0xFF1A1304),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                    ) {
-                        Text("Resume Table", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    when (pausedAction) {
+                        PausedTableCardAction.REFILL_AND_RESUME -> {
+                            Button(
+                                onClick = onOpenRefill,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = Color(0xFF1A1304),
+                                ),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                            ) {
+                                Text("Refill & Resume", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                        PausedTableCardAction.WAITING_FOR_HOST_REFILL -> {
+                            Text(
+                                text = "Waiting for host to refill hosting credits",
+                                color = PokerColors.Gold,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        PausedTableCardAction.RESUME_FLOOR -> {
+                            Button(
+                                onClick = onResumeTable,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = Color(0xFF1A1304),
+                                ),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                            ) {
+                                Text("Resume Table", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             } else if (state.canDealNextHand) {
@@ -1601,12 +2116,17 @@ private fun SeatNode(
                     }
 
                     val blindLabel = when {
+                        seat.isStraddling -> "STR"
                         isSmallBlind -> "SB"
                         isBigBlind -> "BB"
                         else -> null
                     }
                     if (blindLabel != null) {
-                        val blindBg = if (isSmallBlind) Color(0xFF1D6FA5) else Color(0xFFD97706)
+                        val blindBg = when {
+                            seat.isStraddling -> Color(0xFF7C3AED) // Royal purple live straddle badge
+                            isSmallBlind -> Color(0xFF1D6FA5)
+                            else -> Color(0xFFD97706)
+                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -1900,7 +2420,7 @@ private fun HeroZone(
     displayPrefs: GameplayDisplayPrefs,
     feedback: PokerFeedbackEngine,
     onRit: (Boolean) -> Unit,
-    onShowCards: (ShowMask) -> Unit,
+    onShowCards: (ShowMask, Int) -> Unit,
     onRabbitHunt: () -> Unit,
     onFoldByMuck: () -> Unit,
     onOpenTopUp: () -> Unit,
@@ -1949,28 +2469,41 @@ private fun HeroZone(
             }
         }
         if (showMuckPending) {
+            val isPlo = state.variant == com.example.clubpoker.proto.GameVariant.PLO4 || hero.holeCards.size > 2
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 FilterChip(
                     selected = false,
-                    onClick = { onShowCards(ShowMask.FIRST) },
+                    onClick = { onShowCards(ShowMask.FIRST, 0) },
                     label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                 )
                 FilterChip(
                     selected = false,
-                    onClick = { onShowCards(ShowMask.SECOND) },
+                    onClick = { onShowCards(ShowMask.SECOND, 0) },
                     label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                 )
+                if (isPlo) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onShowCards(ShowMask.CUSTOM, 0b0100) },
+                        label = { Text("Show 3", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { onShowCards(ShowMask.CUSTOM, 0b1000) },
+                        label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    )
+                }
                 FilterChip(
                     selected = false,
-                    onClick = { onShowCards(ShowMask.BOTH) },
-                    label = { Text("Show Both", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    onClick = { onShowCards(ShowMask.BOTH, 0) },
+                    label = { Text(if (isPlo) "Show All" else "Show Both", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                 )
                 FilterChip(
                     selected = false,
-                    onClick = { onShowCards(ShowMask.MUCK) },
+                    onClick = { onShowCards(ShowMask.MUCK, 0) },
                     label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                 )
             }
@@ -2007,6 +2540,7 @@ private fun HeroZone(
                 showMuckChoice = state.showMuckChoice,
                 decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
                 hasWinningCombo = heroWinningCards.isNotEmpty(),
+                showMuckCustomMask = state.showMuckCustomMask,
             )
             val toCall = (state.currentBet - hero.streetBet).coerceAtLeast(0L)
             val canDragToFold = displayPrefs.controlMode == TableControlMode.REAL_WORLD &&
@@ -2705,6 +3239,10 @@ private fun TableSettingsBottomSheet(
     heroDisplayName: String = "",
     onOpenAvatarPicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
+    straddleEnabled: Boolean = false,
+    straddleSubtitle: String = "Auto-post 2×BB when eligible",
+    heroStraddleOptIn: Boolean = false,
+    onToggleStraddle: (Boolean) -> Unit = {},
     onSelectControlMode: (TableControlMode) -> Unit,
     onToggleHideHoleCards: (Boolean) -> Unit,
     onToggleFourColor: (Boolean) -> Unit,
@@ -2842,6 +3380,15 @@ private fun TableSettingsBottomSheet(
                 checked = displayPrefs.displayInBigBlinds,
                 onCheckedChange = onToggleBigBlinds,
             )
+
+            if (straddleEnabled) {
+                TableSettingSwitchRow(
+                    title = "Auto-Straddle (2×BB)",
+                    subtitle = straddleSubtitle,
+                    checked = heroStraddleOptIn,
+                    onCheckedChange = onToggleStraddle,
+                )
+            }
 
             HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
 

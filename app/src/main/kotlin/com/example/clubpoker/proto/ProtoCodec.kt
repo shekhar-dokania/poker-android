@@ -317,6 +317,9 @@ object ProtoCodec {
         var ritOffered = false
         var ritRemainingMs = 0
         var rabbitHuntAvailable = false
+        var allowUtgStraddle = false
+        var allowMississippiStraddle = false
+        var viewerStraddleOptIn = false
 
         r.forEachField { field, wire ->
             when (field) {
@@ -346,6 +349,9 @@ object ProtoCodec {
                 24 -> { ritOffered = r.readVarint() != 0L; true }
                 25 -> { ritRemainingMs = r.readVarint().toInt(); true }
                 26 -> { rabbitHuntAvailable = r.readVarint() != 0L; true }
+                27 -> { allowUtgStraddle = r.readVarint() != 0L; true }
+                28 -> { allowMississippiStraddle = r.readVarint() != 0L; true }
+                29 -> { viewerStraddleOptIn = r.readVarint() != 0L; true }
                 else -> false
             }
         }
@@ -376,6 +382,9 @@ object ProtoCodec {
             ritOffered = ritOffered,
             ritRemainingMs = ritRemainingMs,
             rabbitHuntAvailable = rabbitHuntAvailable,
+            allowUtgStraddle = allowUtgStraddle,
+            allowMississippiStraddle = allowMississippiStraddle,
+            viewerStraddleOptIn = viewerStraddleOptIn,
         )
     }
 

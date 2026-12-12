@@ -27,6 +27,8 @@ data class TableCreationDefaults(
     val disconnectGraceMs: Long = 60_000L,
     val allowRunItTwice: Boolean = true,
     val allowRabbitHunt: Boolean = true,
+    val allowUtgStraddle: Boolean = false,
+    val allowMississippiStraddle: Boolean = false,
 )
 
 enum class TableControlMode(val key: String) {
@@ -132,6 +134,8 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             disconnectGraceMs = prefs.getLong(KEY_TBL_GRACE_MS, 60_000L).coerceIn(15_000L, 180_000L),
             allowRunItTwice = prefs.getBoolean(KEY_TBL_RIT, true),
             allowRabbitHunt = prefs.getBoolean(KEY_TBL_RABBIT, true),
+            allowUtgStraddle = prefs.getBoolean(KEY_TBL_UTG_STRADDLE, false),
+            allowMississippiStraddle = prefs.getBoolean(KEY_TBL_MISS_STRADDLE, false),
         )
     }
 
@@ -147,6 +151,8 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             .putLong(KEY_TBL_GRACE_MS, defaults.disconnectGraceMs)
             .putBoolean(KEY_TBL_RIT, defaults.allowRunItTwice)
             .putBoolean(KEY_TBL_RABBIT, defaults.allowRabbitHunt)
+            .putBoolean(KEY_TBL_UTG_STRADDLE, defaults.allowUtgStraddle)
+            .putBoolean(KEY_TBL_MISS_STRADDLE, defaults.allowMississippiStraddle)
             .apply()
     }
 
@@ -171,5 +177,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_TBL_GRACE_MS = "tbl_grace_ms"
         private const val KEY_TBL_RIT = "tbl_rit"
         private const val KEY_TBL_RABBIT = "tbl_rabbit"
+        private const val KEY_TBL_UTG_STRADDLE = "tbl_utg_straddle"
+        private const val KEY_TBL_MISS_STRADDLE = "tbl_miss_straddle"
     }
 }

@@ -92,11 +92,15 @@ import com.example.clubpoker.data.TerminatedTableSummary
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.proto.GameVariant
+import com.example.clubpoker.ui.billing.formatCredits
 import com.example.clubpoker.ui.common.ActiveServerPill
 import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
 import com.example.clubpoker.ui.common.PokerAvatarBadge
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
+
+internal fun formatLobbyWalletLabel(walletCenti: Long?): String =
+    walletCenti?.let { "${formatCredits(it)} Credits • Runway ›" } ?: "Hosting Credits ›"
 
 object LobbyInputValidator {
     const val MAX_CODE_OR_ID_LENGTH = 20
@@ -254,7 +258,7 @@ fun LobbyScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = walletCenti?.let { "${it / 100} Credits • Runway ›" } ?: "Hosting Credits ›",
+                                    text = formatLobbyWalletLabel(walletCenti),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = PokerColors.Gold,
                                     modifier = Modifier.clickable { onOpenBilling() },
@@ -1013,6 +1017,8 @@ private fun CreateTableBottomSheet(
     var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
     var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
     var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
+    var allowUtgStraddle by remember { mutableStateOf(saved.allowUtgStraddle) }
+    var allowMissStraddle by remember { mutableStateOf(saved.allowMississippiStraddle) }
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -1185,6 +1191,24 @@ private fun CreateTableBottomSheet(
                 Switch(checked = allowRabbit, onCheckedChange = { allowRabbit = it })
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowUtgStraddle, onCheckedChange = { allowUtgStraddle = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = allowMissStraddle, onCheckedChange = { allowMissStraddle = it })
+            }
+
             if (error != null) {
                 Text(error.orEmpty(), color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall)
             }
@@ -1232,6 +1256,8 @@ private fun CreateTableBottomSheet(
                             disconnectGraceMs = disconnectGraceMs,
                             allowRunItTwice = allowRit,
                             allowRabbitHunt = allowRabbit,
+                            allowUtgStraddle = allowUtgStraddle,
+                            allowMississippiStraddle = allowMissStraddle,
                         )
                         api.createStandaloneTable(session.serverUrl, session.accessToken, params)
                             .onSuccess {
@@ -1247,6 +1273,8 @@ private fun CreateTableBottomSheet(
                                         disconnectGraceMs = disconnectGraceMs,
                                         allowRunItTwice = allowRit,
                                         allowRabbitHunt = allowRabbit,
+                                        allowUtgStraddle = allowUtgStraddle,
+                                        allowMississippiStraddle = allowMissStraddle,
                                     ),
                                 )
                                 onCreated(it, trimmedName)

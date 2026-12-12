@@ -1,7 +1,12 @@
 package com.example.clubpoker.ui.table
 
+import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.clubpoker.billing.StoreBillingPort
+import com.example.clubpoker.billing.StoreProductInfo
+import com.example.clubpoker.billing.StorePurchaseResult
+import com.example.clubpoker.data.CreditPackItem
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.PokerWebSocketClient
 import com.example.clubpoker.data.UserSession
@@ -11,7 +16,16 @@ import com.example.clubpoker.proto.ChatContent
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.TableDeltaKind
+import com.example.clubpoker.ui.billing.PurchaseMode
+import com.example.clubpoker.ui.billing.TopUpIdempotencyTracker
+import com.example.clubpoker.ui.billing.formatBillingErrorMessage
+import com.example.clubpoker.ui.billing.formatCredits
+import com.example.clubpoker.ui.billing.normalizePromoCodeInput
+import com.example.clubpoker.ui.billing.resolvePurchaseMode
+import com.example.clubpoker.ui.billing.validatePromoCodeInput
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,10 +41,32 @@ class TableViewModel(
     roomCode: String?,
     initialTableName: String? = null,
     initialNumericTableId: Long? = tableIdOrCode.trim().toLongOrNull(),
+    private val storeBilling: StoreBillingPort? = null,
     private val onResolvedTableInfo: (numericTableId: Long, tableName: String) -> Unit = { _, _ -> },
 ) : ViewModel() {
 
-    private val ws = PokerWebSocketClient(viewModelScope, api.httpClient)
+    val storeProducts: StateFlow<Map<String, StoreProductInfo>> =
+        storeBilling?.products ?: MutableStateFlow(emptyMap())
+
+    private val wsTokenProvider: suspend (String?) -> String? = { failedJwt ->
+        val mgr = api.sessionManagerOrNull()
+        if (mgr != null) {
+            if (failedJwt != null || mgr.isAccessTokenExpiringSoon()) {
+                mgr.refreshIfNeeded(failedAccessToken = failedJwt).getOrNull()?.accessToken
+                    ?: mgr.currentAccessToken()
+            } else {
+                mgr.currentAccessToken()
+            }
+        } else {
+            session.accessToken
+        }
+    }
+
+    private val ws = PokerWebSocketClient(
+        scope = viewModelScope,
+        okHttp = api.httpClient,
+        defaultTokenProvider = wsTokenProvider,
+    )
 
     private val _uiState = MutableStateFlow(
         TableUiState(
@@ -48,6 +84,7 @@ class TableViewModel(
     private var noticeJob: Job? = null
     private var pendingActionTimeoutJob: Job? = null
     private val reactionJobs = mutableMapOf<Int, Job>()
+    private val refillIdempotencyTracker = TopUpIdempotencyTracker()
 
     init {
         viewModelScope.launch {
@@ -131,7 +168,8 @@ class TableViewModel(
         }
         startCountdownTicker()
         loadTableMetadata()
-        ws.connect(session.serverUrl, tableIdOrCode, session.accessToken)
+        val initialJwt = api.sessionManagerOrNull()?.currentAccessToken() ?: session.accessToken
+        ws.connect(session.serverUrl, tableIdOrCode, initialJwt, wsTokenProvider)
     }
 
     private fun loadTableMetadata() {
@@ -182,7 +220,8 @@ class TableViewModel(
     fun retryConnection() {
         _uiState.update { it.copy(tableLoadError = null, takenOverByOtherDevice = false) }
         loadTableMetadata()
-        ws.connect(session.serverUrl, _uiState.value.tableIdOrCode, session.accessToken)
+        val currentJwt = api.sessionManagerOrNull()?.currentAccessToken() ?: session.accessToken
+        ws.connect(session.serverUrl, _uiState.value.tableIdOrCode, currentJwt, wsTokenProvider)
     }
 
     private fun startCountdownTicker() {
@@ -324,9 +363,9 @@ class TableViewModel(
         _uiState.update { it.copy(ritOffered = false) }
     }
 
-    fun showCards(mask: ShowMask) {
+    fun showCards(mask: ShowMask, customMask: Int = 0) {
         val currentHandId = _uiState.value.handId
-        ws.sendShowCards(currentHandId, mask)
+        ws.sendShowCards(currentHandId, mask, customMask)
         val suffix = if (_uiState.value.isTerminating) "Table closing..." else "Next hand dealing..."
         val banner = if (mask == ShowMask.MUCK) {
             "You mucked • $suffix"
@@ -336,6 +375,7 @@ class TableViewModel(
         _uiState.update {
             it.copy(
                 showMuckChoice = mask,
+                showMuckCustomMask = customMask,
                 showMuckDecidedHandId = currentHandId,
                 lastActionBanner = banner,
             )
@@ -362,10 +402,233 @@ class TableViewModel(
         pauseTable(!_uiState.value.isPaused)
     }
 
+    fun dismissLowCreditsAlert() {
+        _uiState.update { st ->
+            st.copy(lowCreditsAlert = st.lowCreditsAlert?.copy(dismissed = true))
+        }
+    }
+
+    fun openRefillSheet() {
+        if (!_uiState.value.isFundingOwner) return
+        _uiState.update { st ->
+            st.copy(
+                refillSheetOpen = true,
+                refillError = null,
+            )
+        }
+        reloadRefillData()
+    }
+
+    fun closeRefillSheet() {
+        if (_uiState.value.refillSubmitting) return
+        _uiState.update { st ->
+            st.copy(
+                refillSheetOpen = false,
+                refillError = null,
+            )
+        }
+    }
+
+    fun reloadRefillData() {
+        if (!_uiState.value.isFundingOwner) return
+        if (storeBilling != null && storeProducts.value.isEmpty()) {
+            viewModelScope.launch {
+                storeBilling.queryProductDetails()
+            }
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(refillLoading = true, refillError = null) }
+            try {
+                val (catalogRes, walletRes) = coroutineScope {
+                    val cat = async { api.getBillingCatalog(session.serverUrl, session.accessToken) }
+                    val wal = async { api.getWallet(session.serverUrl, session.accessToken) }
+                    cat.await() to wal.await()
+                }
+                val errMsg = catalogRes.exceptionOrNull()?.message
+                    ?: walletRes.exceptionOrNull()?.message
+                _uiState.update { st ->
+                    st.copy(
+                        refillCatalog = catalogRes.getOrNull() ?: st.refillCatalog,
+                        refillWalletCenti = walletRes.getOrNull()?.balanceCentiCredits ?: st.refillWalletCenti,
+                        refillLoading = false,
+                        refillError = errMsg?.let { formatBillingErrorMessage(it) },
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { st ->
+                    st.copy(
+                        refillLoading = false,
+                        refillError = formatBillingErrorMessage(e.message),
+                    )
+                }
+            }
+        }
+    }
+
+    fun purchaseRefillPack(pack: CreditPackItem, activity: Activity? = null) {
+        val st = _uiState.value
+        if (!st.isFundingOwner || st.refillSubmitting) return
+        val hasStoreProduct = storeProducts.value[pack.sku] != null
+        val betaEnabled = st.refillCatalog?.betaPurchaseEnabled == true
+        when (resolvePurchaseMode(hasStoreProduct = hasStoreProduct, betaPurchaseEnabled = betaEnabled)) {
+            PurchaseMode.StoreIap -> {
+                val billing = storeBilling
+                if (activity == null || billing == null) {
+                    if (betaEnabled) {
+                        executeBetaRefillPurchase(pack)
+                    } else {
+                        _uiState.update {
+                            it.copy(refillError = "Google Play Billing is unavailable in this context.")
+                        }
+                    }
+                    return
+                }
+                viewModelScope.launch {
+                    _uiState.update { it.copy(refillSubmitting = true, refillError = null) }
+                    when (val result = billing.launchPurchase(activity, session, pack.sku)) {
+                        is StorePurchaseResult.Success -> {
+                            val res = result.response
+                            val msg = if (res.alreadyProcessed) {
+                                "${pack.title} already credited • Balance: ${formatCredits(res.newBalanceCentiCredits)} cr"
+                            } else {
+                                "Added +${formatCredits(res.creditedCentiCredits)} Credits • Balance: ${formatCredits(res.newBalanceCentiCredits)} cr"
+                            }
+                            handleRefillSuccess(res.newBalanceCentiCredits, msg)
+                        }
+                        StorePurchaseResult.Cancelled -> {
+                            _uiState.update { it.copy(refillSubmitting = false) }
+                        }
+                        StorePurchaseResult.Pending -> {
+                            _uiState.update { it.copy(refillSubmitting = false, refillError = null) }
+                            showTransientNotice("Purchase pending Google Play confirmation.")
+                        }
+                        StorePurchaseResult.Unavailable -> {
+                            if (betaEnabled) {
+                                runBetaRefillPurchaseSuspended(pack)
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        refillSubmitting = false,
+                                        refillError = "Google Play Billing is unavailable on this device.",
+                                    )
+                                }
+                            }
+                        }
+                        is StorePurchaseResult.Error -> {
+                            _uiState.update {
+                                it.copy(
+                                    refillSubmitting = false,
+                                    refillError = formatBillingErrorMessage(result.message),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            PurchaseMode.BetaSandbox -> executeBetaRefillPurchase(pack)
+            PurchaseMode.Unavailable -> {
+                _uiState.update {
+                    it.copy(refillError = "Direct pack purchases are unavailable on this server.")
+                }
+            }
+        }
+    }
+
+    private fun executeBetaRefillPurchase(pack: CreditPackItem) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(refillSubmitting = true, refillError = null) }
+            runBetaRefillPurchaseSuspended(pack)
+        }
+    }
+
+    private suspend fun runBetaRefillPurchaseSuspended(pack: CreditPackItem) {
+        val idempotencyKey = refillIdempotencyTracker.keyForAttempt(pack.sku)
+        api.purchaseCreditPack(
+            serverUrl = session.serverUrl,
+            token = session.accessToken,
+            productSku = pack.sku,
+            idempotencyKey = idempotencyKey,
+        ).onSuccess { res ->
+            refillIdempotencyTracker.markResolved(pack.sku)
+            val msg = if (res.alreadyProcessed) {
+                "${pack.title} already credited • Balance: ${formatCredits(res.newBalanceCentiCredits)} cr"
+            } else {
+                "Added +${formatCredits(res.creditedCentiCredits)} Credits • Balance: ${formatCredits(res.newBalanceCentiCredits)} cr"
+            }
+            handleRefillSuccess(res.newBalanceCentiCredits, msg)
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    refillSubmitting = false,
+                    refillError = formatBillingErrorMessage(err.message),
+                )
+            }
+        }
+    }
+
+    fun redeemRefillPromo(rawCode: String) {
+        val st = _uiState.value
+        if (!st.isFundingOwner || st.refillSubmitting) return
+        val validationErr = validatePromoCodeInput(rawCode)
+        if (validationErr != null) {
+            _uiState.update { it.copy(refillError = validationErr) }
+            return
+        }
+        val normalized = normalizePromoCodeInput(rawCode)
+        viewModelScope.launch {
+            _uiState.update { it.copy(refillSubmitting = true, refillError = null) }
+            api.redeemPromoCode(
+                serverUrl = session.serverUrl,
+                token = session.accessToken,
+                code = normalized,
+            ).onSuccess { res ->
+                val msg = "Redeemed ${res.code}: +${formatCredits(res.creditedCentiCredits)} cr • Balance: ${formatCredits(res.newBalanceCentiCredits)} cr"
+                handleRefillSuccess(res.newBalanceCentiCredits, msg)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        refillSubmitting = false,
+                        refillError = formatBillingErrorMessage(err.message),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleRefillSuccess(newBalanceCenti: Long, message: String) {
+        val shouldResume = _uiState.value.let { it.isPaused && it.pausedZeroBalance }
+        _uiState.update { st ->
+            st.copy(
+                refillWalletCenti = newBalanceCenti,
+                lowCreditsAlert = null,
+                refillSheetOpen = false,
+                refillSubmitting = false,
+                refillError = null,
+            )
+        }
+        showTransientNotice(message)
+        if (shouldResume) {
+            ws.sendFloorPause(false, "Resumed after credit refill")
+        }
+    }
+
     fun queueBombPot() {
         val ante = (_uiState.value.bigBlind * 2).coerceAtLeast(20L)
         ws.sendFloorBombPot(ante = ante, doubleBoard = false)
         showTransientNotice("Bomb Pot queued (ante $ante)")
+    }
+
+    fun toggleStraddle(enabled: Boolean) {
+        val st = _uiState.value
+        if (!st.straddleEnabled || st.heroSeat == null) return
+        ws.sendPlayerAction(
+            handId = st.handId,
+            turnToken = st.turnToken,
+            kind = ActionKind.POST_STRADDLE,
+            amount = if (enabled) 1L else 0L,
+        )
+        _uiState.update { it.copy(heroStraddleOptIn = enabled) }
+        showTransientNotice(if (enabled) "Auto-Straddle (2×BB) ON" else "Auto-Straddle OFF")
     }
 
     fun terminateTable(onTerminated: () -> Unit) {

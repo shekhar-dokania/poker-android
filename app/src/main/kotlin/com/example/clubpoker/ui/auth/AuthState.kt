@@ -31,6 +31,11 @@ object AuthFlowReducer {
             displayName = auth.displayName,
             ageVerified = auth.ageVerified,
             avatarId = auth.avatarId,
+            refreshToken = auth.refreshToken,
+            expiresAtSecs = auth.expiresAtSecs,
+            refreshExpiresAtSecs = auth.refreshExpiresAtSecs,
+            sessionId = auth.sessionId,
+            provider = auth.provider,
         )
         return if (session.ageVerified) {
             AuthOutcome.Authenticated(session)
@@ -49,9 +54,30 @@ object AuthFlowReducer {
     fun startAgeConfirm(state: AuthGateState): AuthGateState =
         state.copy(loading = true, ageDialogError = null)
 
-    fun completeAgeConfirm(state: AuthGateState): Pair<AuthGateState, UserSession?> {
+    fun completeAgeConfirm(state: AuthGateState): Pair<AuthGateState, UserSession?> =
+        completeAgeConfirm(state, refreshedAuth = null)
+
+    fun completeAgeConfirm(
+        state: AuthGateState,
+        refreshedAuth: AuthResponse?,
+    ): Pair<AuthGateState, UserSession?> {
         val target = state.pendingAgeSession ?: return state.copy(loading = false) to null
-        val verified = target.copy(ageVerified = true)
+        val verified = if (refreshedAuth != null) {
+            target.copy(
+                accessToken = refreshedAuth.accessToken,
+                userId = refreshedAuth.userId,
+                displayName = refreshedAuth.displayName,
+                ageVerified = true,
+                avatarId = refreshedAuth.avatarId ?: target.avatarId,
+                refreshToken = refreshedAuth.refreshToken ?: target.refreshToken,
+                expiresAtSecs = refreshedAuth.expiresAtSecs ?: target.expiresAtSecs,
+                refreshExpiresAtSecs = refreshedAuth.refreshExpiresAtSecs ?: target.refreshExpiresAtSecs,
+                sessionId = refreshedAuth.sessionId ?: target.sessionId,
+                provider = refreshedAuth.provider ?: target.provider,
+            )
+        } else {
+            target.copy(ageVerified = true)
+        }
         return state.copy(
             loading = false,
             pendingAgeSession = null,

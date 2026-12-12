@@ -152,6 +152,7 @@ internal fun resolveHeroShowdownCardVisibility(
     showMuckChoice: com.example.clubpoker.proto.ShowMask?,
     decidedThisHand: Boolean,
     hasWinningCombo: Boolean,
+    showMuckCustomMask: Int = 0,
 ): Pair<Boolean, Set<Int>> {
     val choice = if (decidedThisHand) showMuckChoice else null
     return when {
@@ -159,6 +160,10 @@ internal fun resolveHeroShowdownCardVisibility(
         heroAlreadyShown || choice == com.example.clubpoker.proto.ShowMask.BOTH || hasWinningCombo -> false to emptySet()
         choice == com.example.clubpoker.proto.ShowMask.FIRST -> hideByDefaultPref to setOf(0)
         choice == com.example.clubpoker.proto.ShowMask.SECOND -> hideByDefaultPref to setOf(1)
+        choice == com.example.clubpoker.proto.ShowMask.CUSTOM -> {
+            val revealed = (0 until 4).filter { (showMuckCustomMask and (1 shl it)) != 0 }.toSet()
+            hideByDefaultPref to revealed
+        }
         else -> hideByDefaultPref to emptySet()
     }
 }

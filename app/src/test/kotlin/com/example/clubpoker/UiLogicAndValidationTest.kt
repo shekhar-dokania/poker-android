@@ -11,12 +11,16 @@ import com.example.clubpoker.ui.auth.AuthOutcome
 import com.example.clubpoker.ui.history.HAND_HISTORY_PAGE_SIZE
 import com.example.clubpoker.ui.history.hasMoreHandHistoryPages
 import com.example.clubpoker.ui.lobby.LobbyInputValidator
+import com.example.clubpoker.ui.lobby.formatLobbyWalletLabel
+import com.example.clubpoker.ui.table.LowCreditsAlert
+import com.example.clubpoker.ui.table.PausedTableCardAction
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
 import com.example.clubpoker.ui.table.TableViewModel
 import com.example.clubpoker.ui.table.computeBetChipCenter
 import com.example.clubpoker.ui.table.computeSeatRingGeometry
 import com.example.clubpoker.ui.table.formatCompactTableCode
+import com.example.clubpoker.ui.table.resolvePausedTableCardAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -262,5 +266,67 @@ class UiLogicAndValidationTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun lobbyWalletLabelFormatsDecimalCreditsAccurately() {
+        assertEquals("4.00 Credits • Runway ›", formatLobbyWalletLabel(400L))
+        assertEquals("3.75 Credits • Runway ›", formatLobbyWalletLabel(375L))
+        assertEquals("0.25 Credits • Runway ›", formatLobbyWalletLabel(25L))
+        assertEquals("0.00 Credits • Runway ›", formatLobbyWalletLabel(0L))
+        assertEquals("Hosting Credits ›", formatLobbyWalletLabel(null))
+    }
+
+    @Test
+    fun fundingOwnerGuardControlsLowCreditsAlertAndZeroBalancePausedCard() {
+        val alert = LowCreditsAlert(remainingMinutes = 10, balanceCentiCredits = 25L)
+
+        // 1. Funding owner (ownerId == heroUserId)
+        val ownerState = TableUiState(
+            heroUserId = 42L,
+            ownerId = 42L,
+            lowCreditsAlert = alert,
+        )
+        assertTrue(ownerState.isFundingOwner)
+        assertTrue(ownerState.showLowCreditsAlertPill)
+        assertFalse(ownerState.copy(lowCreditsAlert = alert.copy(dismissed = true)).showLowCreditsAlertPill)
+        assertFalse(ownerState.copy(tableTerminated = true).showLowCreditsAlertPill)
+
+        val ownerZeroPaused = ownerState.copy(isPaused = true, pausedZeroBalance = true)
+        assertEquals(PausedTableCardAction.REFILL_AND_RESUME, resolvePausedTableCardAction(ownerZeroPaused))
+        assertFalse(ownerZeroPaused.showLowCreditsAlertPill)
+
+        // 2. Non-owner seated player or club manager (ownerId != heroUserId)
+        val nonOwnerState = TableUiState(
+            heroUserId = 99L,
+            ownerId = 42L,
+            canTerminate = true, // e.g. club manager who can manage table but is NOT funding owner
+            lowCreditsAlert = alert,
+        )
+        assertFalse(nonOwnerState.isFundingOwner)
+        assertFalse(nonOwnerState.showLowCreditsAlertPill)
+        assertEquals(
+            PausedTableCardAction.WAITING_FOR_HOST_REFILL,
+            resolvePausedTableCardAction(nonOwnerState.copy(isPaused = true, pausedZeroBalance = true)),
+        )
+
+        // 3. Unknown ownerId (metadata not yet loaded)
+        val unknownOwnerState = TableUiState(
+            heroUserId = 42L,
+            ownerId = null,
+            lowCreditsAlert = alert,
+        )
+        assertFalse(unknownOwnerState.isFundingOwner)
+        assertFalse(unknownOwnerState.showLowCreditsAlertPill)
+        assertEquals(
+            PausedTableCardAction.WAITING_FOR_HOST_REFILL,
+            resolvePausedTableCardAction(unknownOwnerState.copy(isPaused = true, pausedZeroBalance = true)),
+        )
+
+        // 4. Normal floor pause (pausedZeroBalance == false) keeps Resume Table action
+        assertEquals(
+            PausedTableCardAction.RESUME_FLOOR,
+            resolvePausedTableCardAction(nonOwnerState.copy(isPaused = true, pausedZeroBalance = false)),
+        )
     }
 }

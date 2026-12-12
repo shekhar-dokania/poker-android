@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,6 +33,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.clubpoker.billing.GooglePlayBillingManager
+import com.example.clubpoker.data.AuthSessionManager
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.MiniJson
 import com.example.clubpoker.data.PokerApiClient
@@ -40,6 +43,7 @@ import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.optLongOrNull
 import com.example.clubpoker.data.optStringOrNull
 import com.example.clubpoker.ui.auth.AuthScreen
+import com.example.clubpoker.ui.auth.SocialAuthCallbackBus
 import com.example.clubpoker.ui.billing.BillingRunwayScreen
 import com.example.clubpoker.ui.clubs.ClubDetailScreen
 import com.example.clubpoker.ui.clubs.ClubLedgerScreen
@@ -52,6 +56,7 @@ import com.example.clubpoker.ui.table.TableLedgerScreen
 import com.example.clubpoker.ui.table.TableScreen
 import com.example.clubpoker.ui.table.TableViewModel
 import com.example.clubpoker.ui.theme.ClubPokerTheme
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 internal sealed interface AppRoute {
@@ -206,8 +211,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val uri = intent?.data?.toString() ?: return
-        val code = extractClubInviteCode(uri)
+        val dataUri = intent?.data ?: return
+        if (dataUri.scheme.equals("clubpoker", ignoreCase = true) &&
+            dataUri.host.equals("auth", ignoreCase = true)
+        ) {
+            SocialAuthCallbackBus.shared.dispatchUri(dataUri.toString())
+            return
+        }
+        val code = extractClubInviteCode(dataUri.toString())
         if (!code.isNullOrBlank()) {
             pendingInviteCodeState.value = code
         }
@@ -220,10 +231,15 @@ private fun ClubPokerRoot(
     onConsumeInviteCode: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val appScope = rememberCoroutineScope()
     val sessionStore = remember { SessionStore(context.applicationContext) }
     val api = remember { PokerApiClient() }
+    val authSessionManager = remember(sessionStore, api) {
+        AuthSessionManager(sessionStore, api).also { api.attachSessionManager(it) }
+    }
+    val playBilling = remember { GooglePlayBillingManager(context.applicationContext, api) }
 
-    var session by remember { mutableStateOf(sessionStore.load()) }
+    var session by remember { mutableStateOf(authSessionManager.currentSession()) }
     var recentCodes by remember { mutableStateOf(sessionStore.recentRoomCodes(session.serverUrl)) }
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
     var backStack by rememberSaveable(stateSaver = AppRouteListSaver) {
@@ -233,9 +249,40 @@ private fun ClubPokerRoot(
     }
     val tableStores = remember { mutableMapOf<String, ViewModelStore>() }
 
+    LaunchedEffect(authSessionManager) {
+        authSessionManager.sessionFlow.collect { updated ->
+            session = updated
+        }
+    }
+
+    LaunchedEffect(authSessionManager) {
+        authSessionManager.sessionInvalidatedEvents.collect {
+            tableStores.values.forEach { it.clear() }
+            tableStores.clear()
+            backStack = listOf(AppRoute.Auth)
+        }
+    }
+
     LaunchedEffect(session.serverUrl, session.userId) {
         recentCodes = sessionStore.recentRoomCodes(session.serverUrl)
         recentTables = sessionStore.recentTableIds(session.serverUrl)
+    }
+
+    LaunchedEffect(playBilling) {
+        playBilling.queryProductDetails()
+    }
+
+    LaunchedEffect(session.serverUrl, session.userId, session.accessToken, session.ageVerified) {
+        playBilling.updateSession(session)
+        if (session.isSignedIn && session.ageVerified && session.accessToken.isNotBlank()) {
+            playBilling.recoverUnconsumedPurchases(session)
+        }
+    }
+
+    DisposableEffect(playBilling) {
+        onDispose {
+            playBilling.close()
+        }
     }
 
     DisposableEffect(Unit) {
@@ -302,17 +349,30 @@ private fun ClubPokerRoot(
     }
 
     fun performSignOutAndSwitchServer(targetServerUrl: String?) {
-        sessionStore.clearAuth()
+        val previous = authSessionManager.currentSession()
+        authSessionManager.clearSession()
         if (!targetServerUrl.isNullOrBlank()) {
-            sessionStore.saveServerUrl(targetServerUrl)
+            authSessionManager.saveServerUrl(targetServerUrl)
         }
-        val nextSession = sessionStore.load()
+        val nextSession = authSessionManager.currentSession()
         session = nextSession
         recentCodes = sessionStore.recentRoomCodes(nextSession.serverUrl)
         recentTables = sessionStore.recentTableIds(nextSession.serverUrl)
         tableStores.values.forEach { it.clear() }
         tableStores.clear()
         setBackStack(listOf(AppRoute.Auth))
+
+        val hasCredentials = previous.accessToken.isNotBlank() || !previous.refreshToken.isNullOrBlank()
+        if (previous.serverUrl.isNotBlank() && hasCredentials) {
+            appScope.launch {
+                api.logout(
+                    baseUrl = previous.serverUrl,
+                    accessToken = previous.accessToken.takeIf { it.isNotBlank() },
+                    refreshToken = previous.refreshToken,
+                    allSessions = false,
+                )
+            }
+        }
     }
 
     BackHandler(enabled = backStack.size > 1) {
@@ -340,14 +400,14 @@ private fun ClubPokerRoot(
             api = api,
             initialServerUrl = session.serverUrl,
             onServerUrlChanged = { normalized ->
-                sessionStore.saveServerUrl(normalized)
-                session = session.copy(serverUrl = normalized)
+                authSessionManager.saveServerUrl(normalized)
+                session = authSessionManager.currentSession()
                 recentCodes = sessionStore.recentRoomCodes(normalized)
                 recentTables = sessionStore.recentTableIds(normalized)
             },
             onAuthenticated = { authed ->
-                sessionStore.save(authed)
-                session = authed
+                authSessionManager.updateSession(authed)
+                session = authSessionManager.currentSession()
                 recentCodes = sessionStore.recentRoomCodes(authed.serverUrl)
                 recentTables = sessionStore.recentTableIds(authed.serverUrl)
                 setBackStack(listOf(AppRoute.Lobby))
@@ -360,8 +420,8 @@ private fun ClubPokerRoot(
             recentCodes = recentCodes,
             recentTables = recentTables,
             onAvatarUpdated = { newAvatarId ->
-                sessionStore.saveAvatarId(newAvatarId)
-                session = session.copy(avatarId = newAvatarId)
+                authSessionManager.saveAvatarId(newAvatarId)
+                session = authSessionManager.currentSession()
             },
             onOpenTable = { idOrCode, code, tableName, numericTableId ->
                 openTable(idOrCode, code, tableName, numericTableId)
@@ -473,6 +533,7 @@ private fun ClubPokerRoot(
                                 roomCode = r.roomCode,
                                 initialTableName = r.tableName,
                                 initialNumericTableId = r.numericTableId,
+                                storeBilling = playBilling,
                                 onResolvedTableInfo = { resolvedId, resolvedName ->
                                     sessionStore.addRecentTableId(
                                         tableIdOrCode = r.tableIdOrCode,
@@ -492,8 +553,8 @@ private fun ClubPokerRoot(
                     onSaveAvatar = { chosen ->
                         api.updateMyAvatar(session.serverUrl, session.accessToken, chosen)
                             .onSuccess { saved ->
-                                sessionStore.saveAvatarId(saved)
-                                session = session.copy(avatarId = saved)
+                                authSessionManager.saveAvatarId(saved)
+                                session = authSessionManager.currentSession()
                             }
                     },
                     onOpenHandHistory = { idOrCode, tableName ->
@@ -543,6 +604,7 @@ private fun ClubPokerRoot(
             api = api,
             session = session,
             onBack = { popRoute() },
+            storeBilling = playBilling,
         )
 
         is AppRoute.Grievance -> GrievanceScreen(

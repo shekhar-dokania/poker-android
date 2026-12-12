@@ -1,5 +1,58 @@
 package com.example.clubpoker.data
 
+data class GoogleProviderConfig(
+    val enabled: Boolean = false,
+    val clientId: String? = null,
+    val iosClientId: String? = null,
+    val androidClientId: String? = null,
+    val redirectUri: String? = null,
+    val scopes: List<String> = listOf("openid", "email", "profile"),
+)
+
+data class AppleProviderConfig(
+    val enabled: Boolean = false,
+    val serviceId: String? = null,
+    val bundleId: String? = null,
+    val redirectUri: String? = null,
+    val scopes: List<String> = listOf("name", "email"),
+)
+
+data class FacebookProviderConfig(
+    val enabled: Boolean = false,
+    val appId: String? = null,
+    val redirectUri: String? = null,
+    val oauthSupported: Boolean = false,
+    val limitedLoginSupported: Boolean = false,
+    val scopes: List<String> = listOf("public_profile", "email"),
+)
+
+data class AuthProvidersResponse(
+    val devLoginEnabled: Boolean = true,
+    val google: GoogleProviderConfig = GoogleProviderConfig(),
+    val apple: AppleProviderConfig = AppleProviderConfig(),
+    val facebook: FacebookProviderConfig = FacebookProviderConfig(),
+) {
+    companion object {
+        fun fallback(googleWebClientId: String = ""): AuthProvidersResponse {
+            val cleanGoogleId = googleWebClientId.trim().takeIf { it.isNotEmpty() }
+            return AuthProvidersResponse(
+                devLoginEnabled = true,
+                google = GoogleProviderConfig(
+                    enabled = cleanGoogleId != null,
+                    clientId = cleanGoogleId,
+                ),
+                apple = AppleProviderConfig(enabled = false),
+                facebook = FacebookProviderConfig(enabled = false),
+            )
+        }
+    }
+}
+
+data class LogoutResponse(
+    val loggedOut: Boolean,
+    val revokedSessions: Long = 0L,
+)
+
 data class ClubSummary(
     val clubId: Long,
     val name: String,
@@ -213,6 +266,63 @@ data class RunwayEstimate(
     val remainingSeconds: Long?,
     val remainingMinutes: Long?,
     val warning: String,
+)
+
+data class CreditPackItem(
+    val sku: String,
+    val title: String,
+    val subtitle: String,
+    val centiCredits: Long,
+    val credits: Long,
+    val estimatedHours: Long,
+    val displayPrice: String,
+    val currency: String,
+    val badge: String? = null,
+)
+
+data class CreditCatalogResponse(
+    val hourlyRateCentiCredits: Long,
+    val tickCostCentiCredits: Long,
+    val tickDurationSecs: Long,
+    val starterGrantCentiCredits: Long,
+    val preflightMinCentiCredits: Long,
+    val betaPurchaseEnabled: Boolean,
+    val packs: List<CreditPackItem>,
+)
+
+data class PromoRedeemResponse(
+    val ownerId: Long,
+    val code: String,
+    val creditedCentiCredits: Long,
+    val newBalanceCentiCredits: Long,
+)
+
+data class PurchaseCreditsResponse(
+    val ownerId: Long,
+    val provider: String,
+    val productSku: String,
+    val externalTxId: String,
+    val creditedCentiCredits: Long,
+    val newBalanceCentiCredits: Long,
+    val alreadyProcessed: Boolean,
+)
+
+data class CreditLedgerEntryItem(
+    val entryId: Long,
+    val deltaCentiCredits: Long,
+    val balanceAfterCentiCredits: Long,
+    val kind: String,
+    val reason: String,
+    val tableId: String? = null,
+    val createdAtSecs: Long,
+)
+
+data class CreditHistoryResponse(
+    val ownerId: Long,
+    val balanceCentiCredits: Long,
+    val entries: List<CreditLedgerEntryItem>,
+    val nextCursor: Long? = null,
+    val hasMore: Boolean = false,
 )
 
 data class GrievanceReceipt(
@@ -649,6 +759,10 @@ internal fun Map<String, Any?>.optIntOrNull(key: String): Int? =
 
 internal fun Map<String, Any?>.optBool(key: String, default: Boolean = false): Boolean =
     (this[key] as? Boolean) ?: default
+
+@Suppress("UNCHECKED_CAST")
+internal fun Map<String, Any?>.optObjOrNull(key: String): Map<String, Any?>? =
+    this[key] as? Map<String, Any?>
 
 @Suppress("UNCHECKED_CAST")
 internal fun Map<String, Any?>.optObjList(key: String): List<Map<String, Any?>> =

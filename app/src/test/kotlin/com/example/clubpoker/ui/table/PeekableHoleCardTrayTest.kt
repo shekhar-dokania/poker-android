@@ -129,5 +129,28 @@ class PeekableHoleCardTrayTest {
                 hasWinningCombo = false,
             ),
         )
+        // PLO4 Show 3 / Show 4 via ShowMask.CUSTOM reveals only the chosen card index
+        assertEquals(
+            true to setOf(2),
+            resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = true,
+                heroAlreadyShown = false,
+                showMuckChoice = ShowMask.CUSTOM,
+                decidedThisHand = true,
+                hasWinningCombo = false,
+                showMuckCustomMask = 0b0100,
+            ),
+        )
+        assertEquals(
+            true to setOf(3),
+            resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = true,
+                heroAlreadyShown = false,
+                showMuckChoice = ShowMask.CUSTOM,
+                decidedThisHand = true,
+                hasWinningCombo = false,
+                showMuckCustomMask = 0b1000,
+            ),
+        )
     }
 }

@@ -100,4 +100,10 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+
+  // Google Play Billing
+  implementation(libs.play.billing.ktx)
+
+  // EncryptedSharedPreferences
+  implementation(libs.androidx.security.crypto)
 }

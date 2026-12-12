@@ -7,7 +7,10 @@ import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.proto.PotView
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.ServerEnvelope
+import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.Street
+import com.example.clubpoker.proto.TableSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -317,5 +320,39 @@ class RealWorldActionTrayTest {
         assertEquals(Street.FLOP, preserved.street)
         assertEquals(3, preserved.boardA.size)
         assertEquals(2, preserved.seats.first().holeCards.size)
+    }
+
+    @Test
+    fun straddleSnapshotHydratesFlagsAndClearsStraddlingOnPause() {
+        val snap = TableSnapshot(
+            tableId = "99",
+            tableName = "Straddle Table",
+            maxSeats = 6,
+            smallBlind = 10L,
+            bigBlind = 20L,
+            street = Street.PREFLOP,
+            currentBet = 40L,
+            minRaiseTo = 80L,
+            allowUtgStraddle = true,
+            allowMississippiStraddle = false,
+            viewerStraddleOptIn = true,
+            seats = listOf(
+                SeatView(seat = 2, userId = 7L, displayName = "UTG", stack = 960L, streetBet = 40L, status = SeatStatus.ACTIVE, isStraddling = true),
+            ),
+        )
+        val reduced = TableStateReducer.reduce(
+            TableUiState(heroUserId = 7L),
+            ServerEnvelope(serverSeq = 1L, serverTimeMs = 1000L, payload = ServerPayload.Snapshot(snap)),
+        )
+        assertTrue(reduced.straddleEnabled)
+        assertTrue(reduced.allowUtgStraddle)
+        assertFalse(reduced.allowMississippiStraddle)
+        assertTrue(reduced.heroStraddleOptIn)
+        assertTrue(reduced.seats[2].isStraddling)
+
+        val cleaned = TableStateReducer.clearFinishedHandIfPausedOrTerminated(
+            reduced.copy(isPaused = true, street = Street.SHOWDOWN),
+        )
+        assertFalse(cleaned.seats[2].isStraddling)
     }
 }

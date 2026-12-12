@@ -2,8 +2,11 @@ package com.example.clubpoker.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.example.clubpoker.BuildConfig
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 
 data class UserSession(
     val serverUrl: String,
@@ -12,15 +15,23 @@ data class UserSession(
     val displayName: String,
     val ageVerified: Boolean,
     val avatarId: String? = null,
+    val refreshToken: String? = null,
+    val expiresAtSecs: Long? = null,
+    val refreshExpiresAtSecs: Long? = null,
+    val sessionId: String? = null,
+    val provider: String? = null,
 ) {
     val isSignedIn: Boolean get() = accessToken.isNotBlank() && userId > 0L
 }
 
 class SessionStore(private val prefs: SharedPreferences) {
 
-    constructor(context: Context) : this(
-        context.getSharedPreferences("club_poker_session", Context.MODE_PRIVATE),
-    )
+    constructor(context: Context) : this(createAndMigrateEncryptedPrefs(context.applicationContext))
+
+    private val lock = Any()
+    private val generationCounter = AtomicLong(0L)
+
+    fun generation(): Long = generationCounter.get()
 
     @Volatile
     private var cachedSession: UserSession? = null
@@ -44,10 +55,10 @@ class SessionStore(private val prefs: SharedPreferences) {
         }
     }
 
-    private fun scopedKey(baseKey: String, serverUrl: String): String =
-        "${baseKey}_${serverScopeKey(serverUrl)}"
+    private fun scopedKey(baseKey: String, serverUrl: String, userId: Long = load().userId): String =
+        "${baseKey}_${serverScopeKey(serverUrl)}_u$userId"
 
-    fun load(): UserSession {
+    fun load(): UserSession = synchronized(lock) {
         cachedSession?.let { return it }
         val loaded = UserSession(
             serverUrl = prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL)
@@ -58,15 +69,35 @@ class SessionStore(private val prefs: SharedPreferences) {
             displayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty(),
             ageVerified = prefs.getBoolean(KEY_AGE_VERIFIED, false),
             avatarId = prefs.getString(KEY_AVATAR_ID, null)?.takeIf { it.isNotBlank() },
+            refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() },
+            expiresAtSecs = if (prefs.contains(KEY_EXPIRES_AT_SECS)) prefs.getLong(KEY_EXPIRES_AT_SECS, 0L) else null,
+            refreshExpiresAtSecs = if (prefs.contains(KEY_REFRESH_EXPIRES_AT_SECS)) {
+                prefs.getLong(KEY_REFRESH_EXPIRES_AT_SECS, 0L)
+            } else {
+                null
+            },
+            sessionId = prefs.getString(KEY_SESSION_ID, null)?.takeIf { it.isNotBlank() },
+            provider = prefs.getString(KEY_PROVIDER, null)?.takeIf { it.isNotBlank() },
         )
         cachedSession = loaded
-        return loaded
+        loaded
     }
 
-    fun save(session: UserSession) {
+    fun save(session: UserSession): Unit = synchronized(lock) {
         val cleanUrl = session.serverUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
-        val normalized = session.copy(serverUrl = cleanUrl)
+        val cleanAvatar = session.avatarId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanRefresh = session.refreshToken?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanSessionId = session.sessionId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanProvider = session.provider?.trim()?.takeIf { it.isNotEmpty() }
+        val normalized = session.copy(
+            serverUrl = cleanUrl,
+            avatarId = cleanAvatar,
+            refreshToken = cleanRefresh,
+            sessionId = cleanSessionId,
+            provider = cleanProvider,
+        )
         cachedSession = normalized
+        generationCounter.incrementAndGet()
         prefs.edit()
             .putString(KEY_SERVER_URL, normalized.serverUrl)
             .putString(KEY_TOKEN, normalized.accessToken)
@@ -74,25 +105,38 @@ class SessionStore(private val prefs: SharedPreferences) {
             .putString(KEY_DISPLAY_NAME, normalized.displayName)
             .putBoolean(KEY_AGE_VERIFIED, normalized.ageVerified)
             .apply {
-                val av = normalized.avatarId?.trim()?.takeIf { it.isNotEmpty() }
-                if (av != null) putString(KEY_AVATAR_ID, av) else remove(KEY_AVATAR_ID)
+                if (cleanAvatar != null) putString(KEY_AVATAR_ID, cleanAvatar) else remove(KEY_AVATAR_ID)
+                if (cleanRefresh != null) putString(KEY_REFRESH_TOKEN, cleanRefresh) else remove(KEY_REFRESH_TOKEN)
+                if (normalized.expiresAtSecs != null) {
+                    putLong(KEY_EXPIRES_AT_SECS, normalized.expiresAtSecs)
+                } else {
+                    remove(KEY_EXPIRES_AT_SECS)
+                }
+                if (normalized.refreshExpiresAtSecs != null) {
+                    putLong(KEY_REFRESH_EXPIRES_AT_SECS, normalized.refreshExpiresAtSecs)
+                } else {
+                    remove(KEY_REFRESH_EXPIRES_AT_SECS)
+                }
+                if (cleanSessionId != null) putString(KEY_SESSION_ID, cleanSessionId) else remove(KEY_SESSION_ID)
+                if (cleanProvider != null) putString(KEY_PROVIDER, cleanProvider) else remove(KEY_PROVIDER)
             }
             .apply()
     }
 
-    fun saveServerUrl(url: String) {
+    fun saveServerUrl(url: String): Unit = synchronized(lock) {
         val clean = url.trim().trimEnd('/')
         if (clean.isBlank()) return
         cachedSession = load().copy(serverUrl = clean)
+        generationCounter.incrementAndGet()
         prefs.edit().putString(KEY_SERVER_URL, clean).apply()
     }
 
-    fun markAgeVerified() {
+    fun markAgeVerified(): Unit = synchronized(lock) {
         cachedSession = load().copy(ageVerified = true)
         prefs.edit().putBoolean(KEY_AGE_VERIFIED, true).apply()
     }
 
-    fun saveAvatarId(avatarId: String?) {
+    fun saveAvatarId(avatarId: String?): Unit = synchronized(lock) {
         val clean = avatarId?.trim()?.takeIf { it.isNotEmpty() }
         cachedSession = load().copy(avatarId = clean)
         prefs.edit().apply {
@@ -100,9 +144,10 @@ class SessionStore(private val prefs: SharedPreferences) {
         }.apply()
     }
 
-    fun clearAuth() {
+    fun clearAuth(): Unit = synchronized(lock) {
         val current = load()
-        val clubsKey = scopedKey(KEY_SAVED_CLUBS, current.serverUrl)
+        val clubsKey = scopedKey(KEY_SAVED_CLUBS, current.serverUrl, current.userId)
+        val legacyServerKey = serverScopeKey(current.serverUrl)
         clubsCache[clubsKey] = emptyList()
         cachedSession = current.copy(
             accessToken = "",
@@ -110,19 +155,33 @@ class SessionStore(private val prefs: SharedPreferences) {
             displayName = "",
             ageVerified = false,
             avatarId = null,
+            refreshToken = null,
+            expiresAtSecs = null,
+            refreshExpiresAtSecs = null,
+            sessionId = null,
+            provider = null,
         )
+        generationCounter.incrementAndGet()
         prefs.edit()
             .remove(KEY_TOKEN)
             .remove(KEY_USER_ID)
             .remove(KEY_DISPLAY_NAME)
             .remove(KEY_AGE_VERIFIED)
             .remove(KEY_AVATAR_ID)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_EXPIRES_AT_SECS)
+            .remove(KEY_REFRESH_EXPIRES_AT_SECS)
+            .remove(KEY_SESSION_ID)
+            .remove(KEY_PROVIDER)
             .remove(clubsKey)
             .remove(KEY_SAVED_CLUBS)
+            .remove("${KEY_SAVED_CLUBS}_$legacyServerKey")
+            .remove("${KEY_RECENT_TABLES}_$legacyServerKey")
+            .remove("${KEY_RECENT_CODES}_$legacyServerKey")
             .apply()
     }
 
-    fun recentRoomCodes(serverUrl: String = activeServerUrl()): List<String> {
+    fun recentRoomCodes(serverUrl: String = activeServerUrl()): List<String> = synchronized(lock) {
         val key = scopedKey(KEY_RECENT_CODES, serverUrl)
         codesCache[key]?.let { return it }
         val parsed = prefs.getString(key, "")
@@ -131,10 +190,10 @@ class SessionStore(private val prefs: SharedPreferences) {
             .map { it.trim() }
             .filter { it.isNotBlank() }
         codesCache[key] = parsed
-        return parsed
+        parsed
     }
 
-    fun addRecentRoomCode(code: String, serverUrl: String = activeServerUrl()) {
+    fun addRecentRoomCode(code: String, serverUrl: String = activeServerUrl()): Unit = synchronized(lock) {
         val clean = code.trim().uppercase()
         if (clean.isBlank()) return
         val key = scopedKey(KEY_RECENT_CODES, serverUrl)
@@ -143,7 +202,7 @@ class SessionStore(private val prefs: SharedPreferences) {
         prefs.edit().putString(key, updated.joinToString(",")).apply()
     }
 
-    fun savedClubs(serverUrl: String = activeServerUrl()): List<ClubSummary> {
+    fun savedClubs(serverUrl: String = activeServerUrl()): List<ClubSummary> = synchronized(lock) {
         val key = scopedKey(KEY_SAVED_CLUBS, serverUrl)
         clubsCache[key]?.let { return it }
         val raw = prefs.getString(key, null)?.trim().orEmpty()
@@ -166,10 +225,10 @@ class SessionStore(private val prefs: SharedPreferences) {
             }.getOrDefault(emptyList())
         }
         clubsCache[key] = parsed
-        return parsed
+        parsed
     }
 
-    fun addSavedClub(club: ClubSummary, serverUrl: String = activeServerUrl()) {
+    fun addSavedClub(club: ClubSummary, serverUrl: String = activeServerUrl()): Unit = synchronized(lock) {
         val key = scopedKey(KEY_SAVED_CLUBS, serverUrl)
         val updated = (listOf(club) + savedClubs(serverUrl).filterNot { it.clubId == club.clubId }).take(20)
         clubsCache[key] = updated
@@ -187,7 +246,7 @@ class SessionStore(private val prefs: SharedPreferences) {
         prefs.edit().putString(key, encoded).apply()
     }
 
-    fun recentTableIds(serverUrl: String = activeServerUrl()): List<RecentTableEntry> {
+    fun recentTableIds(serverUrl: String = activeServerUrl()): List<RecentTableEntry> = synchronized(lock) {
         val key = scopedKey(KEY_RECENT_TABLES, serverUrl)
         tablesCache[key]?.let { return it }
         val raw = prefs.getString(key, null)?.trim().orEmpty()
@@ -206,7 +265,7 @@ class SessionStore(private val prefs: SharedPreferences) {
             }.getOrDefault(emptyList())
         }
         tablesCache[key] = parsed
-        return parsed
+        parsed
     }
 
     fun addRecentTableId(
@@ -214,7 +273,7 @@ class SessionStore(private val prefs: SharedPreferences) {
         label: String,
         tableId: Long? = null,
         serverUrl: String = activeServerUrl(),
-    ) {
+    ): Unit = synchronized(lock) {
         val cleanId = tableIdOrCode.trim()
         if (cleanId.isBlank()) return
         val key = scopedKey(KEY_RECENT_TABLES, serverUrl)
@@ -249,14 +308,91 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     companion object {
+        const val LEGACY_PREFS_NAME = "club_poker_session"
+        const val SECURE_PREFS_NAME = "club_poker_secure_session"
+
+        private const val KEY_MIGRATED_FROM_LEGACY = "_migrated_from_legacy_v1"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_TOKEN = "access_token"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_DISPLAY_NAME = "display_name"
         private const val KEY_AGE_VERIFIED = "age_verified"
         private const val KEY_AVATAR_ID = "avatar_id"
+        private const val KEY_REFRESH_TOKEN = "refresh_token"
+        private const val KEY_EXPIRES_AT_SECS = "expires_at_secs"
+        private const val KEY_REFRESH_EXPIRES_AT_SECS = "refresh_expires_at_secs"
+        private const val KEY_SESSION_ID = "session_id"
+        private const val KEY_PROVIDER = "provider"
         private const val KEY_RECENT_CODES = "recent_codes"
         private const val KEY_SAVED_CLUBS = "saved_clubs"
         private const val KEY_RECENT_TABLES = "recent_tables"
+
+        private val SENSITIVE_AUTH_KEYS = listOf(
+            KEY_TOKEN,
+            KEY_USER_ID,
+            KEY_DISPLAY_NAME,
+            KEY_AGE_VERIFIED,
+            KEY_AVATAR_ID,
+            KEY_REFRESH_TOKEN,
+            KEY_EXPIRES_AT_SECS,
+            KEY_REFRESH_EXPIRES_AT_SECS,
+            KEY_SESSION_ID,
+            KEY_PROVIDER,
+        )
+
+        private fun createAndMigrateEncryptedPrefs(context: Context): SharedPreferences {
+            val legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            val secure = runCatching {
+                val masterKey = MasterKey.Builder(context)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    context,
+                    SECURE_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+                )
+            }.getOrElse {
+                // Fallback only if Keystore is unavailable on a broken/headless environment
+                return legacy
+            }
+            migrateLegacyPrefs(legacy, secure)
+            return secure
+        }
+
+        internal fun migrateLegacyPrefs(
+            legacy: SharedPreferences,
+            secure: SharedPreferences,
+        ) {
+            if (secure.getBoolean(KEY_MIGRATED_FROM_LEGACY, false)) {
+                return
+            }
+            val legacyEntries = legacy.all
+            val secureEditor = secure.edit()
+            if (legacyEntries.isNotEmpty()) {
+                for ((key, value) in legacyEntries) {
+                    if (secure.contains(key)) continue
+                    when (value) {
+                        is String -> secureEditor.putString(key, value)
+                        is Long -> secureEditor.putLong(key, value)
+                        is Int -> secureEditor.putInt(key, value)
+                        is Boolean -> secureEditor.putBoolean(key, value)
+                        is Float -> secureEditor.putFloat(key, value)
+                        is Set<*> -> {
+                            @Suppress("UNCHECKED_CAST")
+                            (value as? Set<String>)?.let { secureEditor.putStringSet(key, it) }
+                        }
+                    }
+                }
+            }
+            secureEditor.putBoolean(KEY_MIGRATED_FROM_LEGACY, true).apply()
+
+            if (legacyEntries.keys.any { it in SENSITIVE_AUTH_KEYS }) {
+                val legacyEditor = legacy.edit()
+                SENSITIVE_AUTH_KEYS.forEach { legacyEditor.remove(it) }
+                legacyEditor.apply()
+            }
+        }
     }
 }

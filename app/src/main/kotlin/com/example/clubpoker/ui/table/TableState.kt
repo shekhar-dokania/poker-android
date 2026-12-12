@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.table
 
+import com.example.clubpoker.data.CreditCatalogResponse
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.BoardPotAward
@@ -43,6 +44,12 @@ data class SeatActionBadge(
     val seq: Long,
 )
 
+data class LowCreditsAlert(
+    val remainingMinutes: Int,
+    val balanceCentiCredits: Long,
+    val dismissed: Boolean = false,
+)
+
 data class TableUiState(
     val serverUrl: String = "",
     val tableIdOrCode: String = "",
@@ -71,6 +78,14 @@ data class TableUiState(
     val isDisconnectGrace: Boolean = false,
     val isPaused: Boolean = false,
     val pauseReason: String? = null,
+    val pausedZeroBalance: Boolean = false,
+    val lowCreditsAlert: LowCreditsAlert? = null,
+    val refillSheetOpen: Boolean = false,
+    val refillCatalog: CreditCatalogResponse? = null,
+    val refillWalletCenti: Long? = null,
+    val refillLoading: Boolean = false,
+    val refillSubmitting: Boolean = false,
+    val refillError: String? = null,
     val isDoubleBoard: Boolean = false,
     val boardA: List<PokerCard> = emptyList(),
     val boardB: List<PokerCard> = emptyList(),
@@ -84,9 +99,13 @@ data class TableUiState(
     val ritEligibleSeats: List<Int> = emptyList(),
     val rabbitHuntAvailable: Boolean = false,
     val rabbitHuntCards: List<PokerCard> = emptyList(),
+    val allowUtgStraddle: Boolean = false,
+    val allowMississippiStraddle: Boolean = false,
+    val heroStraddleOptIn: Boolean = false,
     val lastAwards: List<BoardPotAward> = emptyList(),
     val showdownRevealedSeats: Set<Int> = emptySet(),
     val showMuckChoice: com.example.clubpoker.proto.ShowMask? = null,
+    val showMuckCustomMask: Int = 0,
     val showMuckDecidedHandId: Long? = null,
     val lastActionBanner: String? = null,
     val noticeBanner: String? = null,
@@ -126,6 +145,18 @@ data class TableUiState(
 
     val isShowdownWithAwards: Boolean
         get() = street == Street.SHOWDOWN && lastAwards.isNotEmpty()
+
+    val straddleEnabled: Boolean
+        get() = allowUtgStraddle || allowMississippiStraddle
+
+    val isFundingOwner: Boolean
+        get() = ownerId != null && ownerId == heroUserId
+
+    val showLowCreditsAlertPill: Boolean
+        get() = isFundingOwner &&
+            lowCreditsAlert?.let { !it.dismissed } == true &&
+            !tableTerminated &&
+            !(isPaused && pausedZeroBalance)
 
     val winningCardsBoardA: Set<Int>
         get() = if (!isShowdownWithAwards) emptySet()
@@ -201,6 +232,7 @@ object TableStateReducer {
                     isDisconnectGrace = s.isDisconnectGrace,
                     isPaused = s.isPaused,
                     pauseReason = if (s.isPaused) state.pauseReason else null,
+                    pausedZeroBalance = if (s.isPaused) state.pausedZeroBalance else false,
                     isDoubleBoard = s.isDoubleBoard,
                     boardA = s.boardA,
                     boardB = s.boardB,
@@ -213,6 +245,9 @@ object TableStateReducer {
                     ritRemainingMs = s.ritRemainingMs,
                     ritEligibleSeats = if (!s.ritOffered) emptyList() else state.ritEligibleSeats,
                     rabbitHuntAvailable = s.rabbitHuntAvailable,
+                    allowUtgStraddle = s.allowUtgStraddle,
+                    allowMississippiStraddle = s.allowMississippiStraddle,
+                    heroStraddleOptIn = s.viewerStraddleOptIn,
                     lastAwards = if (clearStaleShowdown) emptyList() else state.lastAwards,
                     rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
                     pendingActionMsgId = null,
@@ -266,9 +301,20 @@ object TableStateReducer {
                     is SessionNotice.TablePaused -> if (isTerminatedNotice) n.reason else "Table paused: ${n.reason}"
                     is SessionNotice.Moderation -> n.message
                 }
+                val nextLowCreditsAlert = if (n is SessionNotice.LowCredits) {
+                    LowCreditsAlert(
+                        remainingMinutes = n.remainingMinutes,
+                        balanceCentiCredits = n.balanceCentiCredits,
+                        dismissed = false,
+                    )
+                } else {
+                    state.lowCreditsAlert
+                }
                 state.copy(
                     isPaused = if (n is SessionNotice.TablePaused) true else state.isPaused,
                     pauseReason = if (n is SessionNotice.TablePaused) n.reason else state.pauseReason,
+                    pausedZeroBalance = if (n is SessionNotice.TablePaused) n.zeroBalance else state.pausedZeroBalance,
+                    lowCreditsAlert = nextLowCreditsAlert,
                     isTerminating = if (isClosingNotice || isTerminatedNotice) true else state.isTerminating,
                     tableTerminated = if (isTerminatedNotice) true else state.tableTerminated,
                     tableLoadError = if (isTerminatedNotice) {
@@ -310,6 +356,7 @@ object TableStateReducer {
                 streetBet = 0L,
                 holeCards = emptyList(),
                 holeCardCount = 0,
+                isStraddling = false,
             )
         }
         return state.copy(
@@ -332,6 +379,7 @@ object TableStateReducer {
             lastAwards = emptyList(),
             showdownRevealedSeats = emptySet(),
             showMuckChoice = null,
+            showMuckCustomMask = 0,
             showMuckDecidedHandId = null,
             lastActionBanner = null,
             seatActionBadges = emptyMap(),

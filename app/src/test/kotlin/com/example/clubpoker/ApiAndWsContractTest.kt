@@ -384,6 +384,199 @@ class ApiAndWsContractTest {
     }
 
     @Test
+    fun billingCatalogRedeemPurchaseReceiptsAndHistoryContracts() = runBlocking {
+        val recorded = CopyOnWriteArrayList<RecordedHttpRequest>()
+        val server = LoopbackHttpStub { req ->
+            recorded += req
+            when {
+                req.method == "GET" && req.path == "/v1/billing/catalog" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """
+                        {
+                          "hourly_rate_centi_credits": 100,
+                          "tick_cost_centi_credits": 25,
+                          "tick_duration_secs": 900,
+                          "starter_grant_centi_credits": 400,
+                          "preflight_min_centi_credits": 100,
+                          "beta_purchase_enabled": true,
+                          "packs": [
+                            {
+                              "sku": "pack_starter_10",
+                              "title": "Starter Pack",
+                              "subtitle": "10 hosting hours at 1 cr/hr",
+                              "centi_credits": 1000,
+                              "credits": 10,
+                              "estimated_hours": 10,
+                              "display_price": "$4.99",
+                              "currency": "USD",
+                              "badge": null
+                            },
+                            {
+                              "sku": "pack_regular_45",
+                              "title": "Regular Pack",
+                              "subtitle": "45 hosting hours at 1 cr/hr",
+                              "centi_credits": 4500,
+                              "credits": 45,
+                              "estimated_hours": 45,
+                              "display_price": "$14.99",
+                              "currency": "USD",
+                              "badge": "Popular"
+                            }
+                          ]
+                        }
+                        """.trimIndent().toByteArray(),
+                    )
+                req.method == "POST" && req.path == "/v1/billing/redeem" -> {
+                    val bodyObj = MiniJson.parseObject(req.body)
+                    when (bodyObj["code"]) {
+                        "FRIENDS50" -> StubHttpResponse(
+                            200,
+                            "application/json",
+                            """{"owner_id":5,"code":"FRIENDS50","credited_centi_credits":5000,"new_balance_centi_credits":5400}""".toByteArray(),
+                        )
+                        "USED" -> StubHttpResponse(
+                            409,
+                            "application/json",
+                            """{"error":"promo_already_redeemed","message":"already redeemed"}""".toByteArray(),
+                        )
+                        else -> StubHttpResponse(
+                            404,
+                            "application/json",
+                            """{"error":"promo_not_found","message":"unknown code"}""".toByteArray(),
+                        )
+                    }
+                }
+                req.method == "POST" && req.path == "/v1/billing/purchase" -> {
+                    val bodyObj = MiniJson.parseObject(req.body)
+                    val idemp = bodyObj["idempotency_key"]?.toString().orEmpty()
+                    val already = idemp == "idem-replay"
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"owner_id":5,"provider":"beta_sandbox","product_sku":"${bodyObj["product_sku"]}","external_tx_id":"$idemp","credited_centi_credits":${if (already) 0 else 1000},"new_balance_centi_credits":6400,"already_processed":$already}""".toByteArray(),
+                    )
+                }
+                req.method == "POST" && req.path == "/v1/billing/receipts" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"owner_id":5,"provider":"google_play","product_sku":"pack_regular_45","external_tx_id":"GPA.3312-4455-6677","credited_centi_credits":4500,"new_balance_centi_credits":10900,"already_processed":false}""".toByteArray(),
+                    )
+                req.method == "GET" && req.path == "/v1/billing/history" -> {
+                    if (req.query?.contains("before_entry_id=17") == true) {
+                        StubHttpResponse(
+                            200,
+                            "application/json",
+                            """{"owner_id":5,"balance_centi_credits":1400,"entries":[{"entry_id":16,"delta_centi_credits":400,"balance_after_centi_credits":400,"kind":"starter_grant","reason":"Starter credit grant","table_id":null,"created_at_secs":1765460000}],"next_cursor":null,"has_more":false}""".toByteArray(),
+                        )
+                    } else {
+                        StubHttpResponse(
+                            200,
+                            "application/json",
+                            """{"owner_id":5,"balance_centi_credits":1400,"entries":[{"entry_id":18,"delta_centi_credits":-25,"balance_after_centi_credits":1375,"kind":"table_tick","reason":"15-min table runtime tick","table_id":"1796931133605","created_at_secs":1765469700},{"entry_id":17,"delta_centi_credits":1000,"balance_after_centi_credits":1400,"kind":"pack_purchase","reason":"Credit pack purchase (pack_starter_10)","table_id":null,"created_at_secs":1765468800}],"next_cursor":17,"has_more":true}""".toByteArray(),
+                        )
+                    }
+                }
+                else -> StubHttpResponse(404, "application/json", """{"error":"not_found"}""".toByteArray())
+            }
+        }
+
+        try {
+            val base = server.baseUrl
+            val api = PokerApiClient()
+            val tok = "billing-jwt"
+
+            val catalog = api.getBillingCatalog(base, tok).getOrThrow()
+            assertEquals(100L, catalog.hourlyRateCentiCredits)
+            assertEquals(25L, catalog.tickCostCentiCredits)
+            assertEquals(900L, catalog.tickDurationSecs)
+            assertEquals(400L, catalog.starterGrantCentiCredits)
+            assertEquals(100L, catalog.preflightMinCentiCredits)
+            assertTrue(catalog.betaPurchaseEnabled)
+            assertEquals(2, catalog.packs.size)
+            assertEquals("pack_starter_10", catalog.packs[0].sku)
+            assertNull(catalog.packs[0].badge)
+            assertEquals("Popular", catalog.packs[1].badge)
+            assertEquals(45L, catalog.packs[1].estimatedHours)
+            assertEquals("Bearer billing-jwt", recorded.last { it.path == "/v1/billing/catalog" }.authorization)
+
+            // Promo code is trimmed & uppercased before POST
+            val promo = api.redeemPromoCode(base, tok, "  friends50 ").getOrThrow()
+            assertEquals("FRIENDS50", promo.code)
+            assertEquals(5000L, promo.creditedCentiCredits)
+            assertEquals(5400L, promo.newBalanceCentiCredits)
+            val promoReq = recorded.last { it.path == "/v1/billing/redeem" }
+            assertEquals("FRIENDS50", MiniJson.parseObject(promoReq.body)["code"])
+
+            val promoConflict = api.redeemPromoCode(base, tok, "used")
+            assertTrue(promoConflict.isFailure)
+            assertTrue(promoConflict.exceptionOrNull()?.message.orEmpty().contains("promo_already_redeemed"))
+
+            // Purchase credit pack & replay idempotency
+            val purchase = api.purchaseCreditPack(base, tok, "pack_starter_10", "idem-123").getOrThrow()
+            assertEquals("beta_sandbox", purchase.provider)
+            assertEquals("pack_starter_10", purchase.productSku)
+            assertEquals("idem-123", purchase.externalTxId)
+            assertEquals(1000L, purchase.creditedCentiCredits)
+            assertFalse(purchase.alreadyProcessed)
+            val purchaseReqJson = MiniJson.parseObject(recorded.last { it.path == "/v1/billing/purchase" }.body)
+            assertEquals("pack_starter_10", purchaseReqJson["product_sku"])
+            assertEquals("idem-123", purchaseReqJson["idempotency_key"])
+            assertEquals("beta_sandbox", purchaseReqJson["provider"])
+
+            val replayPurchase = api.purchaseCreditPack(base, tok, "pack_starter_10", "idem-replay").getOrThrow()
+            assertTrue(replayPurchase.alreadyProcessed)
+            assertEquals(0L, replayPurchase.creditedCentiCredits)
+
+            // IAP receipt submission
+            val receipt = api.submitIapReceipt(
+                serverUrl = base,
+                token = tok,
+                provider = "google_play",
+                externalTxId = "GPA.3312-4455-6677",
+                productSku = "pack_regular_45",
+                payloadToken = "opaque-token",
+            ).getOrThrow()
+            assertEquals("google_play", receipt.provider)
+            assertEquals(4500L, receipt.creditedCentiCredits)
+            val receiptReqJson = MiniJson.parseObject(recorded.last { it.path == "/v1/billing/receipts" }.body)
+            assertEquals("google_play", receiptReqJson["provider"])
+            assertEquals("GPA.3312-4455-6677", receiptReqJson["external_tx_id"])
+            assertEquals("pack_regular_45", receiptReqJson["product_sku"])
+            assertEquals("opaque-token", receiptReqJson["payload_token"])
+            assertNotNull(receiptReqJson["issued_at_secs"])
+
+            // History page 1 with filter + page 2 cursor pagination
+            val page1 = api.getBillingHistory(base, tok, limit = 30, beforeEntryId = null, kind = "all").getOrThrow()
+            assertEquals(2, page1.entries.size)
+            assertEquals(-25L, page1.entries[0].deltaCentiCredits)
+            assertEquals("1796931133605", page1.entries[0].tableId)
+            assertNull(page1.entries[1].tableId)
+            assertEquals(17L, page1.nextCursor)
+            assertTrue(page1.hasMore)
+            val h1Query = recorded.last { it.path == "/v1/billing/history" }.query.orEmpty()
+            assertTrue(h1Query.contains("limit=30"))
+            assertTrue(h1Query.contains("kind=all"))
+            assertFalse(h1Query.contains("before_entry_id"))
+
+            val page2 = api.getBillingHistory(base, tok, limit = 15, beforeEntryId = 17L, kind = "credits").getOrThrow()
+            assertEquals(1, page2.entries.size)
+            assertEquals(16L, page2.entries[0].entryId)
+            assertEquals("starter_grant", page2.entries[0].kind)
+            assertFalse(page2.hasMore)
+            assertNull(page2.nextCursor)
+            val h2Query = recorded.last { it.path == "/v1/billing/history" }.query.orEmpty()
+            assertTrue(h2Query.contains("limit=15"))
+            assertTrue(h2Query.contains("before_entry_id=17"))
+            assertTrue(h2Query.contains("kind=credits"))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun webSocketClientUrlNormalizationAndDisconnectedAction() {
         assertEquals(
             "ws://127.0.0.1:8443/ws?table_id=ROOM01",
@@ -690,17 +883,30 @@ class ApiAndWsContractTest {
         assertEquals(listOf("FLY999"), store.recentRoomCodes())
         assertEquals(listOf(9998887776661L), store.recentTableIds().map { it.tableId })
 
-        // Re-create SessionStore from same SharedPreferences and switch back to Local: Local recent codes/tables remain intact!
+        // Re-create SessionStore from same SharedPreferences: user 20 on Local must NOT see user 10's recent tables/codes.
         val reloaded = SessionStore(prefs)
         reloaded.saveServerUrl(localUrl)
+        assertTrue(reloaded.recentRoomCodes().isEmpty())
+        assertTrue(reloaded.recentTableIds().isEmpty())
+        // Fly.io caches for user 20 remain scoped to Fly.io + user 20.
+        assertEquals(listOf("FLY999"), reloaded.recentRoomCodes(flyUrl))
+        assertEquals(listOf("Fly Aces"), reloaded.savedClubs(flyUrl).map { it.name })
+
+        // Signing back in as user 10 on Local restores user 10's own recent codes/tables.
+        reloaded.save(
+            UserSession(
+                serverUrl = localUrl,
+                accessToken = "local-jwt-2",
+                userId = 10L,
+                displayName = "LocalUser",
+                ageVerified = true,
+            ),
+        )
         assertEquals(listOf("LOC123"), reloaded.recentRoomCodes())
         assertEquals(
             listOf(RecentTableEntry("UCTWSR", "Local Table Renamed", tableId = 1796931133605L)),
             reloaded.recentTableIds(),
         )
-        // Fly.io caches remain scoped to Fly.io
-        assertEquals(listOf("FLY999"), reloaded.recentRoomCodes(flyUrl))
-        assertEquals(listOf("Fly Aces"), reloaded.savedClubs(flyUrl).map { it.name })
     }
 }
 
