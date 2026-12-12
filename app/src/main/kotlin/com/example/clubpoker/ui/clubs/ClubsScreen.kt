@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,6 +91,7 @@ import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.notifications.NotificationBellButton
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -103,6 +105,8 @@ fun ClubsScreen(
     api: PokerApiClient,
     session: UserSession,
     sessionStore: SessionStore,
+    unreadNotificationsCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
     initialInviteCode: String? = null,
     onConsumeInviteCode: () -> Unit = {},
     onSelectClub: (ClubSummary) -> Unit = {},
@@ -195,6 +199,10 @@ fun ClubsScreen(
                             tint = PokerColors.TextMuted,
                         )
                     }
+                    NotificationBellButton(
+                        unreadCount = unreadNotificationsCount,
+                        onClick = onOpenNotifications,
+                    )
                 },
             )
         },
@@ -879,6 +887,7 @@ internal fun LaunchClubTableSheet(
     var minBuyinInput by remember { mutableStateOf(saved.minBuyin.toString()) }
     var maxBuyinInput by remember { mutableStateOf(saved.maxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
+    var timebankInitialMs by remember { mutableLongStateOf(saved.timebankInitialMs) }
     var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
     var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
     var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
@@ -1003,6 +1012,32 @@ internal fun LaunchClubTableSheet(
                 }
             }
 
+            if (actionClockMs != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Timebank:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                        listOf(0L to "Off", 15_000L to "15s", 30_000L to "30s", 60_000L to "60s").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = timebankInitialMs == ms,
+                                onClick = { timebankInitialMs = ms },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Replenishes every 10 hands",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1104,6 +1139,8 @@ internal fun LaunchClubTableSheet(
                                     allowRabbitHunt = allowRabbit,
                                     allowUtgStraddle = allowUtgStraddle,
                                     allowMississippiStraddle = allowMissStraddle,
+                                    timebankInitialMs = if (actionClockMs != null) timebankInitialMs else 0L,
+                                    timebankReplenishHands = 10,
                                 ).onSuccess { created ->
                                     userPrefs.saveTableCreationDefaults(
                                         TableCreationDefaults(
@@ -1119,6 +1156,7 @@ internal fun LaunchClubTableSheet(
                                             allowRabbitHunt = allowRabbit,
                                             allowUtgStraddle = allowUtgStraddle,
                                             allowMississippiStraddle = allowMissStraddle,
+                                            timebankInitialMs = timebankInitialMs,
                                         ),
                                     )
                                     launching = false

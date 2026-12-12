@@ -1,0 +1,112 @@
+package com.example.clubpoker.notifications
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.PushTokenRequest
+import com.example.clubpoker.data.SessionStore
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+object ClubPokerPushManager {
+    const val CHANNEL_CLUB_GAMES = "club_games"
+    const val CHANNEL_CLUB_REQUESTS = "club_requests"
+    const val CHANNEL_CLUB_UPDATES = "club_updates"
+
+    const val EXTRA_NOTIF_KIND = "notif_kind"
+    const val EXTRA_NOTIF_CLUB_ID = "notif_club_id"
+    const val EXTRA_NOTIF_TABLE_ID = "notif_table_id"
+
+    private const val PREFS_NAME = "club_poker_push_state"
+    private const val KEY_LAST_FCM_TOKEN = "last_fcm_token"
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun ensureNotificationChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channels = listOf(
+            NotificationChannel(
+                CHANNEL_CLUB_GAMES,
+                "Club Games",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Alerts when a new poker table launches in your clubs"
+            },
+            NotificationChannel(
+                CHANNEL_CLUB_REQUESTS,
+                "Club Requests",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Join requests and membership approvals"
+            },
+            NotificationChannel(
+                CHANNEL_CLUB_UPDATES,
+                "Club & Table Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Manager role updates, ledger settlements, and hosting credit warnings"
+            },
+        )
+        channels.forEach { mgr.createNotificationChannel(it) }
+    }
+
+    fun syncCurrentToken(context: Context, api: PokerApiClient) {
+        val appCtx = context.applicationContext
+        ensureNotificationChannels(appCtx)
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
+            // Firebase is not yet configured (e.g. google-services.json absent); skip safely.
+            return
+        }
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    onTokenRefreshed(appCtx, api, token)
+                }
+            }
+        }
+    }
+
+    fun onTokenRefreshed(context: Context, api: PokerApiClient, token: String) {
+        val clean = token.trim()
+        if (clean.isEmpty()) return
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_FCM_TOKEN, clean)
+            .apply()
+
+        val session = SessionStore(appCtx).load()
+        if (!session.isSignedIn || !session.ageVerified || session.serverUrl.isBlank()) return
+        ioScope.launch {
+            api.registerPushToken(
+                serverUrl = session.serverUrl,
+                token = session.accessToken,
+                req = PushTokenRequest(platform = "android", token = clean),
+            )
+        }
+    }
+
+    fun unregisterStoredToken(context: Context, api: PokerApiClient, serverUrl: String, accessToken: String) {
+        if (serverUrl.isBlank() || accessToken.isBlank()) return
+        val stored = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_FCM_TOKEN, null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: return
+        ioScope.launch {
+            api.unregisterPushToken(serverUrl, accessToken, stored)
+        }
+    }
+
+    fun channelIdForKind(kind: String?): String = when (kind) {
+        "CLUB_TABLE_STARTED" -> CHANNEL_CLUB_GAMES
+        "CLUB_JOIN_REQUEST", "CLUB_JOIN_DECISION" -> CHANNEL_CLUB_REQUESTS
+        else -> CHANNEL_CLUB_UPDATES
+    }
+}

@@ -30,10 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -163,6 +165,90 @@ fun SweatCardBackSlot(
 }
 
 @Composable
+fun RoyalNavyCardBack(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 8.dp,
+    compact: Boolean = false,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val crPx = cornerRadius.toPx()
+        val margin = (if (compact) 1.8.dp else 3.0.dp).toPx()
+        val inset = margin + (if (compact) 1.8.dp else 3.0.dp).toPx()
+
+        // Classic ivory/cream casino card outer margin
+        drawRoundRect(
+            color = Color(0xFFF5F0E4),
+            cornerRadius = CornerRadius(crPx, crPx),
+        )
+
+        // Royal Navy vertical/diagonal gradient body
+        val innerW = (w - margin * 2f).coerceAtLeast(1f)
+        val innerH = (h - margin * 2f).coerceAtLeast(1f)
+        val innerCr = (crPx - 2.dp.toPx()).coerceAtLeast(2f)
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF1F3E7A), Color(0xFF142A57), Color(0xFF0C1A3A)),
+                start = Offset(margin, margin),
+                end = Offset(w - margin, h - margin),
+            ),
+            topLeft = Offset(margin, margin),
+            size = androidx.compose.ui.geometry.Size(innerW, innerH),
+            cornerRadius = CornerRadius(innerCr, innerCr),
+        )
+
+        // Subtle gold filigree inner frame
+        if (w > inset * 2.2f && h > inset * 2.2f) {
+            val frameCr = (crPx - 4.dp.toPx()).coerceAtLeast(1.5f)
+            drawRoundRect(
+                color = PokerColors.Gold.copy(alpha = 0.75f),
+                topLeft = Offset(inset, inset),
+                size = androidx.compose.ui.geometry.Size(w - inset * 2f, h - inset * 2f),
+                cornerRadius = CornerRadius(frameCr, frameCr),
+                style = Stroke(width = (if (compact) 0.8.dp else 1.1.dp).toPx()),
+            )
+        }
+
+        // Center ornate gold diamond medallion
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = minOf(w, h) * 0.20f
+        val outerDiamond = Path().apply {
+            moveTo(cx, cy - r)
+            lineTo(cx + r * 0.78f, cy)
+            lineTo(cx, cy + r)
+            lineTo(cx - r * 0.78f, cy)
+            close()
+        }
+        drawPath(
+            path = outerDiamond,
+            color = PokerColors.Gold.copy(alpha = 0.85f),
+            style = Stroke(width = (if (compact) 1.0.dp else 1.4.dp).toPx()),
+        )
+        val innerR = r * 0.56f
+        val innerDiamond = Path().apply {
+            moveTo(cx, cy - innerR)
+            lineTo(cx + innerR * 0.78f, cy)
+            lineTo(cx, cy + innerR)
+            lineTo(cx - innerR * 0.78f, cy)
+            close()
+        }
+        drawPath(
+            path = innerDiamond,
+            color = PokerColors.Gold.copy(alpha = 0.78f),
+        )
+
+        // Outer subtle gold trim stroke
+        drawRoundRect(
+            color = PokerColors.Gold.copy(alpha = 0.65f),
+            cornerRadius = CornerRadius(crPx, crPx),
+            style = Stroke(width = 1.dp.toPx()),
+        )
+    }
+}
+
+@Composable
 fun PlayingCardView(
     card: PokerCard?,
     modifier: Modifier = Modifier,
@@ -171,26 +257,18 @@ fun PlayingCardView(
     dimmed: Boolean = false,
     fourColorDeck: Boolean = true,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val cornerDp = if (width <= 26.dp) 5.dp else 8.dp
+    val shape = RoundedCornerShape(cornerDp)
     if (card == null) {
-        // Face-down card back with subtle gold inner frame
-        val backSuitDp = if (width >= 34.dp) 18.dp else 12.dp
-        Box(
+        RoyalNavyCardBack(
+            cornerRadius = cornerDp,
+            compact = width <= 30.dp,
             modifier = modifier
                 .width(width)
                 .height(height)
-                .shadow(3.dp, shape)
-                .clip(shape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF175943), Color(0xFF0A2A1F)),
-                    ),
-                )
-                .border(1.5.dp, PokerColors.Gold, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            SuitIcon(suitIndex = 3, color = PokerColors.GoldSoft, size = backSuitDp)
-        }
+                .shadow(if (width <= 30.dp) 2.dp else 3.dp, shape)
+                .clip(shape),
+        )
         return
     }
 

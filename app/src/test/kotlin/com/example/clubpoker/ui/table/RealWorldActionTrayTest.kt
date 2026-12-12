@@ -355,4 +355,137 @@ class RealWorldActionTrayTest {
         )
         assertFalse(cleaned.seats[2].isStraddling)
     }
+
+    @Test
+    fun canFoldAndCanDragToFoldRemainTrueEvenWhenToCallIsZeroOrStaleSitOut() {
+        assertTrue(computeCanFold(isHeroTurn = true, heroStatus = SeatStatus.ACTIVE, pendingAction = false))
+        assertTrue(computeCanDragToFold(isHeroTurn = true, heroStatus = SeatStatus.ACTIVE, pendingAction = false))
+        // Bug 2 defense-in-depth: active in hand on Hero's turn must allow Fold even if snapshot status was SITTING_OUT
+        assertTrue(computeCanFold(isHeroTurn = true, heroStatus = SeatStatus.SITTING_OUT, pendingAction = false))
+        assertTrue(computeCanDragToFold(isHeroTurn = true, heroStatus = SeatStatus.SITTING_OUT, pendingAction = false))
+
+        assertFalse(computeCanFold(isHeroTurn = false, heroStatus = SeatStatus.ACTIVE, pendingAction = false))
+        assertFalse(computeCanDragToFold(isHeroTurn = true, heroStatus = SeatStatus.FOLDED, pendingAction = false))
+        assertFalse(computeCanDragToFold(isHeroTurn = true, heroStatus = SeatStatus.ALL_IN, pendingAction = false))
+        assertFalse(computeCanFold(isHeroTurn = true, heroStatus = SeatStatus.FOLDED, pendingAction = false))
+        assertFalse(computeCanFold(isHeroTurn = true, heroStatus = SeatStatus.ALL_IN, pendingAction = false))
+        assertFalse(computeCanDragToFold(isHeroTurn = true, heroStatus = SeatStatus.ACTIVE, pendingAction = true))
+    }
+
+    @Test
+    fun nonOverlappingCardsLayoutNeverCollidesWithRadialWheelAcrossAllWidthsAndNormX() {
+        val widths = listOf(360f, 375f, 393f, 430f)
+        val playHeights = listOf(92f, 140f, 200f)
+        for (w in widths) {
+            for (h in playHeights) {
+                val wheelSize = computeRadialWheelSizeDp(w, h)
+                val minWheelX = 8f
+                val maxWheelX = (w - wheelSize - 8f).coerceAtLeast(minWheelX)
+                for (step in 0..20) {
+                    val normX = step / 20f
+                    val wheelLeft = minWheelX + normX * (maxWheelX - minWheelX)
+                    val wheelRight = wheelLeft + wheelSize
+                    for (cardCount in listOf(2, 4)) {
+                        val layout = computeNonOverlappingCardsLayout(
+                            matWidthDp = w,
+                            playHeightDp = h,
+                            cardCount = cardCount,
+                            hasContextualPrompt = h < 120f,
+                            wheelVisible = true,
+                            wheelLeftDp = wheelLeft,
+                            wheelSizeDp = wheelSize,
+                        )
+                        val cardsCenter = w / 2f + layout.centerOffsetXDp
+                        val cardsLeft = cardsCenter - layout.totalWidthDp / 2f
+                        val cardsRight = cardsCenter + layout.totalWidthDp / 2f
+
+                        assertTrue(
+                            "Cards height ${layout.cardHeightDp} exceeded playHeight $h on ${w}x$h",
+                            layout.cardHeightDp <= h,
+                        )
+                        assertTrue(
+                            "Cards left $cardsLeft clipped < 0 on ${w}x$h normX=$normX (count=$cardCount)",
+                            cardsLeft >= 0f,
+                        )
+                        assertTrue(
+                            "Cards right $cardsRight clipped > $w on ${w}x$h normX=$normX (count=$cardCount)",
+                            cardsRight <= w + 0.5f,
+                        )
+                        val separated = (cardsRight <= wheelLeft - 4f) || (cardsLeft >= wheelRight + 4f)
+                        assertTrue(
+                            "Cards [$cardsLeft..$cardsRight] overlapped wheel [$wheelLeft..$wheelRight] on ${w}x$h normX=$normX (count=$cardCount)",
+                            separated,
+                        )
+                    }
+                }
+            }
+        }
+        val phoneWheel = computeRadialWheelSizeDp(393f, 200f)
+        assertTrue("Expected roomy wheel on 393x200, got $phoneWheel", phoneWheel >= 190f)
+        val restingRight = computeNonOverlappingCardsLayout(
+            matWidthDp = 393f,
+            playHeightDp = 200f,
+            cardCount = 2,
+            hasContextualPrompt = false,
+            wheelVisible = true,
+            wheelLeftDp = 8f + 0.04f * (393f - phoneWheel - 16f),
+            wheelSizeDp = phoneWheel,
+        )
+        assertTrue("Expected generous 2-card width at resting edge, got ${restingRight.cardWidthDp}", restingRight.cardWidthDp >= 74f)
+    }
+
+    @Test
+    fun countdownFormattingAndRealFeltWhisperTextCoverAllStates() {
+        assertEquals(0, formatCountdownSeconds(0))
+        assertEquals(0, formatCountdownSeconds(-500))
+        assertEquals(1, formatCountdownSeconds(1))
+        assertEquals(1, formatCountdownSeconds(250))
+        assertEquals(2, formatCountdownSeconds(1001))
+
+        assertEquals(
+            "Double-tap felt: Check  •  Drag wheel ↑: Bet  •  Flick cards ↑: Fold",
+            computeRealFeltWhisperText(
+                isHeroTurn = true,
+                toCall = 0L,
+                hasCards = true,
+                postHandRemainingMs = 0,
+                street = Street.FLOP,
+                isPaused = false,
+                tableTerminated = false,
+                heroSeated = true,
+                actingPlayerName = "Hero",
+                seatedCount = 2,
+            ),
+        )
+        assertEquals(
+            "Drag wheel ↑: Call/Raise  •  Tap wedges: Size  •  Flick cards ↑: Fold",
+            computeRealFeltWhisperText(
+                isHeroTurn = true,
+                toCall = 40L,
+                hasCards = true,
+                postHandRemainingMs = 0,
+                street = Street.FLOP,
+                isPaused = false,
+                tableTerminated = false,
+                heroSeated = true,
+                actingPlayerName = "Hero",
+                seatedCount = 2,
+            ),
+        )
+        assertEquals(
+            "Next hand in 4s",
+            computeRealFeltWhisperText(
+                isHeroTurn = false,
+                toCall = 0L,
+                hasCards = false,
+                postHandRemainingMs = 3_250,
+                street = Street.SHOWDOWN,
+                isPaused = false,
+                tableTerminated = false,
+                heroSeated = true,
+                actingPlayerName = null,
+                seatedCount = 2,
+            ),
+        )
+    }
 }

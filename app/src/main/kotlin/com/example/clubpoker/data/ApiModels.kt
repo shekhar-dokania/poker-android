@@ -92,6 +92,79 @@ data class ClubMembersResponse(
     val pendingRequests: List<ClubMemberItem>,
 )
 
+data class NotificationItem(
+    val notificationId: Long,
+    val kind: String,
+    val clubId: Long? = null,
+    val tableId: Long? = null,
+    val title: String,
+    val body: String,
+    val isRead: Boolean = false,
+    val createdAtSecs: Long = 0L,
+)
+
+data class NotificationsResponse(
+    val unreadCount: Int = 0,
+    val notifications: List<NotificationItem> = emptyList(),
+)
+
+data class NotificationPreferences(
+    val clubTableStarted: Boolean = true,
+    val clubJoinRequests: Boolean = true,
+    val membershipUpdates: Boolean = true,
+    val ledgerUpdates: Boolean = true,
+    val tableAlerts: Boolean = true,
+    val mutedClubIds: List<Long> = emptyList(),
+)
+
+data class PushTokenRequest(
+    val platform: String,
+    val token: String,
+    val apnsEnvironment: String? = null,
+)
+
+sealed interface NotificationDeepLinkTarget {
+    data class OpenTable(val tableId: Long) : NotificationDeepLinkTarget
+    data class OpenClubMembers(val clubId: Long) : NotificationDeepLinkTarget
+    data class OpenClubDetail(val clubId: Long) : NotificationDeepLinkTarget
+    data class OpenClubLedger(val clubId: Long) : NotificationDeepLinkTarget
+    data object OpenBilling : NotificationDeepLinkTarget
+    data object OpenClubs : NotificationDeepLinkTarget
+    data object OpenLobby : NotificationDeepLinkTarget
+}
+
+fun resolveNotificationDeepLink(
+    kind: String,
+    clubId: Long?,
+    tableId: Long?,
+): NotificationDeepLinkTarget = when (kind) {
+    "CLUB_TABLE_STARTED" -> if (tableId != null && tableId > 0L) {
+        NotificationDeepLinkTarget.OpenTable(tableId)
+    } else if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenLobby
+    }
+    "CLUB_JOIN_REQUEST" -> if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubMembers(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenClubs
+    }
+    "CLUB_JOIN_DECISION", "CLUB_ROLE_CHANGED" -> if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenClubs
+    }
+    "CLUB_LEDGER_CLOSED" -> if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubLedger(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenClubs
+    }
+    "LOW_HOSTING_CREDITS" -> NotificationDeepLinkTarget.OpenBilling
+    "CLUB_MEMBER_REMOVED" -> NotificationDeepLinkTarget.OpenClubs
+    else -> NotificationDeepLinkTarget.OpenLobby
+}
+
 /**
  * Extracts an 8-char invite code from a raw code or a shared URL
  * (`.../join/ABCD1234`, `clubpoker://join/ABCD1234`, `/c/ABCD1234`).
@@ -218,6 +291,11 @@ data class HandSummaryItem(
     val wentToShowdown: Boolean,
     val hasRabbitHunt: Boolean,
     val bookmarked: Boolean,
+)
+
+data class UserProfileResult(
+    val displayName: String,
+    val avatarId: String?,
 )
 
 data class ReplayParticipant(
@@ -790,6 +868,9 @@ internal fun Map<String, Any?>.optObjList(key: String): List<Map<String, Any?>> 
 
 internal fun Map<String, Any?>.optIntList(key: String): List<Int> =
     (this[key] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+
+internal fun Map<String, Any?>.optLongList(key: String): List<Long> =
+    (this[key] as? List<*>)?.mapNotNull { (it as? Number)?.toLong() } ?: emptyList()
 
 internal fun Map<String, Any?>.optNullableIntList(key: String): List<Int?> =
     (this[key] as? List<*>)?.map { (it as? Number)?.toInt() } ?: emptyList()

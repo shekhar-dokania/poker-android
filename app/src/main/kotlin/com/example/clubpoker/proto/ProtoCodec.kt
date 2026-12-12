@@ -42,6 +42,13 @@ object ProtoCodec {
         writeVarint(out, value)
     }
 
+    private fun writeSInt64(out: ByteArrayOutputStream, field: Int, value: Long, always: Boolean = false) {
+        if (!always && value == 0L) return
+        val zigzag = (value shl 1) xor (value shr 63)
+        writeTag(out, field, WIRE_VARINT)
+        writeVarint(out, zigzag)
+    }
+
     private fun writeUInt32(out: ByteArrayOutputStream, field: Int, value: Int, always: Boolean = false) {
         if (!always && value == 0) return
         writeTag(out, field, WIRE_VARINT)
@@ -147,27 +154,106 @@ object ProtoCodec {
         return wrapClientEnvelope(clientMsgId, 8, body)
     }
 
-    fun encodeFloorPause(clientMsgId: Long, paused: Boolean, reason: String): ByteArray {
-        val pause = ByteArrayOutputStream().apply {
-            writeBool(this, 1, paused)
-            writeString(this, 2, reason)
-        }.toByteArray()
-        val floor = ByteArrayOutputStream().apply {
-            writeMessage(this, 2, pause)
-        }.toByteArray()
-        return wrapClientEnvelope(clientMsgId, 9, floor)
+    fun encodeFloorCommand(clientMsgId: Long, command: FloorCommand): ByteArray {
+        val floor = ByteArrayOutputStream()
+        when (command) {
+            is FloorCommand.ApproveBuyIn -> {
+                val body = ByteArrayOutputStream().apply {
+                    writeString(this, 1, command.requestId)
+                    writeUInt64(this, 2, command.userId)
+                    writeUInt64(this, 3, command.amount)
+                    writeBool(this, 4, command.approved)
+                }.toByteArray()
+                writeMessage(floor, 1, body)
+            }
+            is FloorCommand.PauseTable -> {
+                val body = ByteArrayOutputStream().apply {
+                    writeBool(this, 1, command.paused)
+                    writeString(this, 2, command.reason)
+                }.toByteArray()
+                writeMessage(floor, 2, body)
+            }
+            is FloorCommand.QueueBombPot -> {
+                val body = ByteArrayOutputStream().apply {
+                    writeUInt64(this, 1, command.ante)
+                    writeBool(this, 2, command.doubleBoard)
+                }.toByteArray()
+                writeMessage(floor, 3, body)
+            }
+            is FloorCommand.KickPlayer -> {
+                val body = ByteArrayOutputStream().apply {
+                    writeUInt64(this, 1, command.userId)
+                    writeUInt32(this, 2, command.seat.coerceAtLeast(0))
+                    writeBool(this, 3, command.banFromClub)
+                    writeString(this, 4, command.reason)
+                }.toByteArray()
+                writeMessage(floor, 4, body)
+            }
+            is FloorCommand.ForceSitOut -> {
+                val body = ByteArrayOutputStream().apply {
+                    writeUInt64(this, 1, command.userId)
+                    writeUInt32(this, 2, command.seat.coerceAtLeast(0))
+                }.toByteArray()
+                writeMessage(floor, 5, body)
+            }
+            is FloorCommand.AdjustStackCmd -> {
+                val body = ByteArrayOutputStream().apply {
+                    writeUInt32(this, 1, command.seat.coerceAtLeast(0))
+                    writeSInt64(this, 2, command.delta)
+                    writeString(this, 3, command.reason)
+                }.toByteArray()
+                writeMessage(floor, 6, body)
+            }
+        }
+        return wrapClientEnvelope(clientMsgId, 9, floor.toByteArray())
     }
 
-    fun encodeFloorBombPot(clientMsgId: Long, ante: Long, doubleBoard: Boolean): ByteArray {
-        val bp = ByteArrayOutputStream().apply {
-            writeUInt64(this, 1, ante)
-            writeBool(this, 2, doubleBoard)
-        }.toByteArray()
-        val floor = ByteArrayOutputStream().apply {
-            writeMessage(this, 3, bp)
-        }.toByteArray()
-        return wrapClientEnvelope(clientMsgId, 9, floor)
-    }
+    fun encodeFloorPause(clientMsgId: Long, paused: Boolean, reason: String): ByteArray =
+        encodeFloorCommand(clientMsgId, FloorCommand.PauseTable(paused = paused, reason = reason))
+
+    fun encodeFloorBombPot(clientMsgId: Long, ante: Long, doubleBoard: Boolean): ByteArray =
+        encodeFloorCommand(clientMsgId, FloorCommand.QueueBombPot(ante = ante, doubleBoard = doubleBoard))
+
+    fun encodeFloorApproveBuyIn(
+        clientMsgId: Long,
+        requestId: String,
+        userId: Long,
+        amount: Long,
+        approved: Boolean,
+    ): ByteArray = encodeFloorCommand(
+        clientMsgId,
+        FloorCommand.ApproveBuyIn(requestId = requestId, userId = userId, amount = amount, approved = approved),
+    )
+
+    fun encodeFloorKick(
+        clientMsgId: Long,
+        userId: Long,
+        seat: Int,
+        banFromClub: Boolean = false,
+        reason: String = "",
+    ): ByteArray = encodeFloorCommand(
+        clientMsgId,
+        FloorCommand.KickPlayer(userId = userId, seat = seat, banFromClub = banFromClub, reason = reason),
+    )
+
+    fun encodeFloorForceSitOut(
+        clientMsgId: Long,
+        userId: Long,
+        seat: Int,
+    ): ByteArray = encodeFloorCommand(
+        clientMsgId,
+        FloorCommand.ForceSitOut(userId = userId, seat = seat),
+    )
+
+    fun encodeFloorAdjustStack(
+        clientMsgId: Long,
+        seat: Int,
+        delta: Long,
+        reason: String = "",
+    ): ByteArray = encodeFloorCommand(
+        clientMsgId,
+        FloorCommand.AdjustStackCmd(seat = seat, delta = delta, reason = reason),
+    )
 
     fun encodeChatText(clientMsgId: Long, text: String): ByteArray {
         val chat = ByteArrayOutputStream().apply {
@@ -182,6 +268,14 @@ object ProtoCodec {
             if (targetSeat != null) writeUInt32(this, 3, targetSeat, always = true)
         }.toByteArray()
         return wrapClientEnvelope(clientMsgId, 10, chat)
+    }
+
+    fun encodeActivateTimebank(clientMsgId: Long, handId: Long, turnToken: Long): ByteArray {
+        val body = ByteArrayOutputStream().apply {
+            writeUInt64(this, 1, handId)
+            writeUInt64(this, 2, turnToken)
+        }.toByteArray()
+        return wrapClientEnvelope(clientMsgId, 11, body)
     }
 
     // =========================================================================
@@ -321,6 +415,8 @@ object ProtoCodec {
         var allowMississippiStraddle = false
         var viewerStraddleOptIn = false
         var isAllInRunout = false
+        var postHandRemainingMs = 0
+        var isTimebankActive = false
 
         r.forEachField { field, wire ->
             when (field) {
@@ -354,6 +450,8 @@ object ProtoCodec {
                 28 -> { allowMississippiStraddle = r.readVarint() != 0L; true }
                 29 -> { viewerStraddleOptIn = r.readVarint() != 0L; true }
                 30 -> { isAllInRunout = r.readVarint() != 0L; true }
+                31 -> { postHandRemainingMs = r.readVarint().toInt(); true }
+                32 -> { isTimebankActive = r.readVarint() != 0L; true }
                 else -> false
             }
         }
@@ -388,6 +486,8 @@ object ProtoCodec {
             allowMississippiStraddle = allowMississippiStraddle,
             viewerStraddleOptIn = viewerStraddleOptIn,
             isAllInRunout = isAllInRunout,
+            postHandRemainingMs = postHandRemainingMs,
+            isTimebankActive = isTimebankActive,
         )
     }
 
@@ -551,14 +651,16 @@ object ProtoCodec {
     private fun decodeDoubleBoardAward(r: Reader): DoubleBoardAwardEvent {
         val awards = mutableListOf<BoardPotAward>()
         val revealed = mutableListOf<RevealedHand>()
+        var postHandTimeoutMs = 0
         r.forEachField { field, _ ->
             when (field) {
                 1 -> { awards.add(decodeBoardPotAward(r.readSubReader())); true }
                 2 -> { revealed.add(decodeRevealedHand(r.readSubReader())); true }
+                3 -> { postHandTimeoutMs = r.readVarint().toInt(); true }
                 else -> false
             }
         }
-        return DoubleBoardAwardEvent(awards, revealed)
+        return DoubleBoardAwardEvent(awards, revealed, postHandTimeoutMs)
     }
 
     private fun decodeBoardPotAward(r: Reader): BoardPotAward {

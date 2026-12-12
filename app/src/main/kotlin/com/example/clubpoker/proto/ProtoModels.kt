@@ -176,6 +176,8 @@ data class TableSnapshot(
     val allowMississippiStraddle: Boolean = false,
     val viewerStraddleOptIn: Boolean = false,
     val isAllInRunout: Boolean = false,
+    val postHandRemainingMs: Int = 0,
+    val isTimebankActive: Boolean = false,
 )
 
 data class PotView(
@@ -248,6 +250,7 @@ data class RitOfferEvent(
 data class DoubleBoardAwardEvent(
     val awards: List<BoardPotAward> = emptyList(),
     val revealedHands: List<RevealedHand> = emptyList(),
+    val postHandTimeoutMs: Int = 0,
 )
 
 data class BoardPotAward(
@@ -314,4 +317,46 @@ sealed interface SessionNotice {
     data class NeedsSnapshotResync(val expectedSeq: Long) : SessionNotice
     data class TablePaused(val reason: String, val zeroBalance: Boolean) : SessionNotice
     data class Moderation(val message: String) : SessionNotice
+}
+
+data class ActivateTimebankCmd(
+    val handId: Long = 0L,
+    val turnToken: Long = 0L,
+)
+
+sealed interface FloorCommand {
+    data class ApproveBuyIn(
+        val requestId: String = "",
+        val userId: Long = 0L,
+        val amount: Long = 0L,
+        val approved: Boolean = false,
+    ) : FloorCommand
+
+    data class PauseTable(
+        val paused: Boolean = false,
+        val reason: String = "",
+    ) : FloorCommand
+
+    data class QueueBombPot(
+        val ante: Long = 0L,
+        val doubleBoard: Boolean = false,
+    ) : FloorCommand
+
+    data class KickPlayer(
+        val userId: Long = 0L,
+        val seat: Int = 0,
+        val banFromClub: Boolean = false,
+        val reason: String = "",
+    ) : FloorCommand
+
+    data class ForceSitOut(
+        val userId: Long = 0L,
+        val seat: Int = 0,
+    ) : FloorCommand
+
+    data class AdjustStackCmd(
+        val seat: Int = 0,
+        val delta: Long = 0L,
+        val reason: String = "",
+    ) : FloorCommand
 }

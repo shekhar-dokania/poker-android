@@ -2,6 +2,7 @@ package com.example.clubpoker.data
 
 import android.util.Log
 import com.example.clubpoker.proto.ActionKind
+import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.ProtoCodec
 import com.example.clubpoker.proto.ServerEnvelope
 import com.example.clubpoker.proto.ServerPayload
@@ -431,6 +432,32 @@ class PokerWebSocketClient(
     fun sendFloorBombPot(ante: Long, doubleBoard: Boolean) {
         val frame = ProtoCodec.encodeFloorBombPot(msgIdCounter.getAndIncrement(), ante, doubleBoard)
         socket?.send(ByteString.of(*frame))
+    }
+
+    fun sendFloorCommand(command: FloorCommand): Long? {
+        val ws = socket ?: return null
+        val msgId = msgIdCounter.getAndIncrement()
+        val frame = ProtoCodec.encodeFloorCommand(msgId, command)
+        return if (ws.send(ByteString.of(*frame))) msgId else null
+    }
+
+    fun sendFloorKick(userId: Long, seat: Int, banFromClub: Boolean = false, reason: String = ""): Long? =
+        sendFloorCommand(FloorCommand.KickPlayer(userId = userId, seat = seat, banFromClub = banFromClub, reason = reason))
+
+    fun sendFloorForceSitOut(userId: Long, seat: Int): Long? =
+        sendFloorCommand(FloorCommand.ForceSitOut(userId = userId, seat = seat))
+
+    fun sendFloorAdjustStack(seat: Int, delta: Long, reason: String = ""): Long? =
+        sendFloorCommand(FloorCommand.AdjustStackCmd(seat = seat, delta = delta, reason = reason))
+
+    fun sendFloorApproveBuyIn(requestId: String, userId: Long, amount: Long, approved: Boolean): Long? =
+        sendFloorCommand(FloorCommand.ApproveBuyIn(requestId = requestId, userId = userId, amount = amount, approved = approved))
+
+    fun sendActivateTimebank(handId: Long, turnToken: Long): Long? {
+        val ws = socket ?: return null
+        val msgId = msgIdCounter.getAndIncrement()
+        val frame = ProtoCodec.encodeActivateTimebank(msgId, handId, turnToken)
+        return if (ws.send(ByteString.of(*frame))) msgId else null
     }
 
     fun disconnect() {

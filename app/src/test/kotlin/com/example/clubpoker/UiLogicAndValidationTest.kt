@@ -252,18 +252,151 @@ class UiLogicAndValidationTest {
         // Verify dynamic wager chip placement NEVER overlaps the center community card keep-out zone
         for (seatCount in listOf(2, 6, 9)) {
             val geom = computeSeatRingGeometry(widthDp = 384f, heightDp = 490f, totalSeats = seatCount)
-            val keepOutTop = geom.cy - 70f
-            val keepOutBottom = geom.cy + 56f
+            val keepOutTop = geom.cy - 74f
+            val keepOutBottom = geom.cy + 72f
             val keepOutLeft = geom.cx - 122f
             val keepOutRight = geom.cx + 122f
             for (seat in geom.seats) {
-                val (bx, by) = computeBetChipCenter(seat, geom)
+                val (bx, by) = computeBetChipCenter(seat, geom, hasDualBoard = false)
                 val hitsX = (bx + 39f) > keepOutLeft && (bx - 39f) < keepOutRight
                 val hitsY = (by + 13f) > keepOutTop && (by - 13f) < keepOutBottom
                 assertFalse(
-                    "${seatCount}-max seat ${seat.visualSlot} wager ($bx,$by) overlaps board keep-out zone",
+                    "${seatCount}-max seat ${seat.visualSlot} wager ($bx,$by) overlaps single-board keep-out zone",
                     hitsX && hitsY,
                 )
+            }
+
+            val dualTop = geom.cy - 104f
+            val dualBottom = geom.cy + 108f
+            for (seat in geom.seats) {
+                val (bx, by) = computeBetChipCenter(seat, geom, hasDualBoard = true)
+                val hitsX = (bx + 39f) > keepOutLeft && (bx - 39f) < keepOutRight
+                val hitsY = (by + 13f) > dualTop && (by - 13f) < dualBottom
+                assertFalse(
+                    "${seatCount}-max seat ${seat.visualSlot} wager ($bx,$by) overlaps dual-board keep-out zone",
+                    hitsX && hitsY,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun replayAndLiveDualBoardGeometryAvoidBoardAndHeroSeatOverlapsAcrossAllViewports() {
+        // Bug 3 regression: ReplayPokerTable across 360x780, 375x667, 393x852, 430x932 preview boxes
+        val replayViewports = listOf(
+            340f to 252f, // 360x780
+            355f to 211f, // 375x667 (SE)
+            373f to 278f, // 393x852
+            410f to 305f, // 430x932
+        )
+        for ((w, h) in replayViewports) {
+            val isCompactPreview = h < 240f
+            val boardHalfW = 70f
+            for (seatCount in listOf(2, 6, 9)) {
+                val geom = computeSeatRingGeometry(
+                    widthDp = w,
+                    heightDp = h,
+                    totalSeats = seatCount,
+                    edgeMarginDp = 6f,
+                    bottomMarginDp = 6f,
+                    badgeWidthOverride = if (seatCount >= 7) 58f else 66f,
+                    badgeHeightOverride = 48f,
+                )
+                val heroSeat = geom.seats.first()
+                for (hasDual in listOf(false, true)) {
+                    val boardHalfH = if (hasDual) (if (isCompactPreview) 39f else 46f) else (if (isCompactPreview) 27f else 30f)
+                    val boardTop = h / 2f - boardHalfH
+                    val boardBottom = h / 2f + boardHalfH
+                    val boardLeft = w / 2f - boardHalfW
+                    val boardRight = w / 2f + boardHalfW
+
+                    // No seat pod may overlap the center replay board
+                    for (seat in geom.seats) {
+                        val hitX = seat.right > boardLeft && seat.left < boardRight
+                        val hitY = seat.bottom > boardTop && seat.top < boardBottom
+                        assertFalse(
+                            "Replay ${seatCount}-max dual=$hasDual ${w}x$h seat ${seat.visualSlot} overlaps board",
+                            hitX && hitY,
+                        )
+                    }
+
+                    // Slot 0 bet chip must NOT overlap Hero's seat pod or the center board
+                    val (bx, by) = computeBetChipCenter(
+                        pos = heroSeat,
+                        geom = geom,
+                        heroInDock = false,
+                        hasDualBoard = hasDual,
+                        isReplay = true,
+                    )
+                    val pillLeft = bx - 30f
+                    val pillRight = bx + 30f
+                    val pillTop = by - 11f
+                    val pillBot = by + 11f
+
+                    val hitsHeroSeat = (pillRight > heroSeat.left && pillLeft < heroSeat.right) &&
+                        (pillBot > heroSeat.top && pillTop < heroSeat.bottom)
+                    assertFalse(
+                        "Replay ${seatCount}-max dual=$hasDual ${w}x$h Slot 0 chip ($bx,$by) overlaps Hero seat $heroSeat",
+                        hitsHeroSeat,
+                    )
+                    val hitsBoard = (pillRight > boardLeft && pillLeft < boardRight) &&
+                        (pillBot > boardTop && pillTop < boardBottom)
+                    assertFalse(
+                        "Replay ${seatCount}-max dual=$hasDual ${w}x$h Slot 0 chip ($bx,$by) overlaps board [$boardLeft..$boardRight, $boardTop..$boardBottom]",
+                        hitsBoard,
+                    )
+                }
+            }
+        }
+
+        // Bug 4 regression: Live PortraitPokerFelt dual-board clearances across 360..430dp widths
+        val liveArenas = listOf(
+            356f to 380f, // 360x780 Real-World
+            371f to 333f, // 375x667 Real-World (SE)
+            389f to 388f, // 393x852 Real-World
+            426f to 430f, // 430x932 Real-World
+        )
+        for ((w, h) in liveArenas) {
+            for (seatCount in listOf(2, 6, 9)) {
+                val geom = computeSeatRingGeometry(
+                    widthDp = w,
+                    heightDp = h,
+                    totalSeats = seatCount,
+                    edgeMarginDp = 14f,
+                    bottomMarginDp = 18f,
+                )
+                val isCompactW = seatCount >= 7 || w < 400f
+                val isCompactH = h < 370f
+                val cardW = if (isCompactW || isCompactH) 28f else 34f
+                val cardH = if (isCompactW || isCompactH) 40f else 48f
+                val boardHalfW = (14f + 4f + 5f * cardW + 4f * 4f) / 2f
+                val boardHalfH = (22f + 4f + cardH + 4f + cardH) / 2f // POT + R1 + R2
+                val boardLeft = w / 2f - boardHalfW
+                val boardRight = w / 2f + boardHalfW
+                val boardTop = h / 2f - boardHalfH
+                val boardBottom = h / 2f + boardHalfH
+
+                if (seatCount <= 6) {
+                    for (seat in geom.seats) {
+                        val hitX = seat.right > boardLeft && seat.left < boardRight
+                        val hitY = seat.bottom > boardTop && seat.top < boardBottom
+                        assertFalse(
+                            "Live ${seatCount}-max dual-board ${w}x$h seat ${seat.visualSlot} overlaps board [$boardLeft..$boardRight, $boardTop..$boardBottom]: $seat",
+                            hitX && hitY,
+                        )
+                    }
+                }
+
+                // Upper/lower bet chips must clear POT + R1 + R2 vertically when inside board X-band
+                for (seat in geom.seats) {
+                    val (bx, by) = computeBetChipCenter(seat, geom, heroInDock = false, hasDualBoard = true, isReplay = false)
+                    val hitsPotOrBoardX = (bx + 39f) > boardLeft && (bx - 39f) < boardRight
+                    val hitsPotOrBoardY = (by + 13f) > boardTop && (by - 13f) < boardBottom
+                    assertFalse(
+                        "Live ${seatCount}-max dual-board ${w}x$h seat ${seat.visualSlot} bet chip ($bx,$by) overlaps board [$boardLeft..$boardRight, $boardTop..$boardBottom]",
+                        hitsPotOrBoardX && hitsPotOrBoardY,
+                    )
+                }
             }
         }
     }

@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -19,10 +20,56 @@ android {
     applicationId = "com.shekhardokania.clubpoker"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 4
+    versionName = "1.0.3"
     buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://127.0.0.1:8443\"")
+
+    val gsFile = file("google-services.json")
+    if (gsFile.exists()) {
+      val root = JsonSlurper().parse(gsFile) as? Map<*, *>
+      val projectInfo = root?.get("project_info") as? Map<*, *>
+      val projectId = projectInfo?.get("project_id") as? String
+      val projectNumber = projectInfo?.get("project_number") as? String
+      val storageBucket = projectInfo?.get("storage_bucket") as? String
+      val clients = (root?.get("client") as? List<*>)?.mapNotNull { it as? Map<*, *> }
+      val matchingClient = clients?.firstOrNull { client ->
+        val clientInfo = client["client_info"] as? Map<*, *>
+        val androidInfo = clientInfo?.get("android_client_info") as? Map<*, *>
+        androidInfo?.get("package_name") == applicationId
+      } ?: clients?.firstOrNull()
+
+      if (matchingClient != null) {
+        val clientInfo = matchingClient["client_info"] as? Map<*, *>
+        val mobilesdkAppId = clientInfo?.get("mobilesdk_app_id") as? String
+        val apiKeys = (matchingClient["api_key"] as? List<*>)?.mapNotNull { it as? Map<*, *> }
+        val currentKey = apiKeys?.firstOrNull()?.get("current_key") as? String
+        val oauthClients = (matchingClient["oauth_client"] as? List<*>)?.mapNotNull { it as? Map<*, *> }
+        val webClientId = oauthClients?.firstOrNull {
+          (it["client_type"] as? Number)?.toInt() == 3
+        }?.get("client_id") as? String
+
+        if (!mobilesdkAppId.isNullOrBlank()) {
+          resValue("string", "google_app_id", mobilesdkAppId)
+        }
+        if (!projectNumber.isNullOrBlank()) {
+          resValue("string", "gcm_defaultSenderId", projectNumber)
+        }
+        if (!currentKey.isNullOrBlank()) {
+          resValue("string", "google_api_key", currentKey)
+          resValue("string", "google_crash_reporting_api_key", currentKey)
+        }
+        if (!projectId.isNullOrBlank()) {
+          resValue("string", "project_id", projectId)
+        }
+        if (!storageBucket.isNullOrBlank()) {
+          resValue("string", "google_storage_bucket", storageBucket)
+        }
+        if (!webClientId.isNullOrBlank()) {
+          resValue("string", "default_web_client_id", webClientId)
+        }
+      }
+    }
   }
 
   signingConfigs {
@@ -53,6 +100,7 @@ android {
     compose = true
     aidl = false
     buildConfig = true
+    resValues = true
     shaders = false
   }
 
@@ -117,6 +165,9 @@ dependencies {
 
   // Google Play Billing
   implementation(libs.play.billing.ktx)
+
+  // Firebase Cloud Messaging (graceful no-op when google-services.json is absent)
+  implementation(libs.firebase.messaging)
 
   // EncryptedSharedPreferences
   implementation(libs.androidx.security.crypto)

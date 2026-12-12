@@ -17,6 +17,7 @@ okhttp = "4.12.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
 billing = "7.1.1"
+firebaseMessaging = "24.1.0"
 securityCrypto = "1.1.0-alpha06"
 
 [libraries]
@@ -47,6 +48,7 @@ androidx-credentials = { module = "androidx.credentials:credentials", version.re
 androidx-credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 play-billing-ktx = { module = "com.android.billingclient:billing-ktx", version.ref = "billing" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 androidx-security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
 
 [plugins]

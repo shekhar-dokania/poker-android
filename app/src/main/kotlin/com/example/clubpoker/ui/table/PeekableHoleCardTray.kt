@@ -5,10 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -201,9 +203,8 @@ fun PeekableHoleCardTray(
     val cardW = cardWidth ?: if (isTwoCard) 66.dp else 48.dp
     val cardH = cardHeight ?: if (isTwoCard) 94.dp else 68.dp
     val cardHeightPx = with(density) { cardH.toPx() }
-    val maxPeelRangePx = with(density) { 118.dp.toPx() }
     val quickTapSlopPx = with(density) { 14.dp.toPx() }
-    val dragSlopPx = with(density) { 12.dp.toPx() }
+    val holdMoveSlopPx = with(density) { 22.dp.toPx() }
     val muckEngagePx = with(density) { 28.dp.toPx() }
     val muckCommitPx = with(density) { 88.dp.toPx() }
     val muckFlickVelPxPerSec = with(density) { 480.dp.toPx() }
@@ -215,7 +216,6 @@ fun PeekableHoleCardTray(
     val canDoubleTapCheckState by rememberUpdatedState(canDoubleTapCheck)
     val hapticsEnabledState by rememberUpdatedState(hapticsEnabled)
     val soundEnabledState by rememberUpdatedState(soundEnabled)
-    val cardHeightPxState by rememberUpdatedState(cardHeightPx)
     val onFoldByMuckState by rememberUpdatedState(onFoldByMuck)
     val onDoubleTapCheckState by rememberUpdatedState(onDoubleTapCheck)
 
@@ -225,9 +225,18 @@ fun PeekableHoleCardTray(
     val checkKnockScale = remember(handId) { Animatable(1f) }
     var peelCorner by remember(handId) { mutableStateOf(PeelCorner.BOTTOM_RIGHT) }
     var hasPeekedThisHand by remember(handId) { mutableStateOf(false) }
+    var isHoldingPeek by remember(handId) { mutableStateOf(false) }
     var muckDragging by remember(handId) { mutableStateOf(false) }
     var muckCommitted by remember(handId) { mutableStateOf(false) }
     var lastQuickTapReleaseMs by remember(handId) { mutableStateOf(0L) }
+    val peekLiftDp by animateDpAsState(
+        targetValue = if (isHoldingPeek && !muckDragging) (-34).dp else 0.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "peekLiftDp",
+    )
 
     // Sync smoothly whenever hideByDefault flips (e.g., Showdown reveal or menu toggle)
     LaunchedEffect(hideByDefault, handId) {
@@ -272,9 +281,10 @@ fun PeekableHoleCardTray(
 
             var holdJob: Job? = if (hideByDefaultState) {
                 scope.launch {
-                    delay(120L)
+                    delay(80L)
                     if (!dragging && hideByDefaultState) {
                         holdPeekActive = true
+                        isHoldingPeek = true
                         hasPeekedThisHand = true
                         if (!hapticFired) {
                             hapticFired = true
@@ -286,7 +296,7 @@ fun PeekableHoleCardTray(
                         }
                         peekProgress.animateTo(
                             targetValue = 1f,
-                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                         )
                     }
                 }
@@ -317,15 +327,16 @@ fun PeekableHoleCardTray(
                         upward >= muckEngagePx &&
                         upward >= abs(dx) * 1.15f
 
-                    if (!dragging && !holdPeekActive && dist > dragSlopPx) {
+                    if (!dragging && !holdPeekActive && dist > holdMoveSlopPx) {
                         dragging = true
                         holdJob?.cancel()
                         holdJob = null
                     }
 
-                    if (isStraightUpwardMuck || (muckDragging && canDragToFoldState && upward > dragSlopPx)) {
+                    if (isStraightUpwardMuck || (muckDragging && canDragToFoldState && upward > holdMoveSlopPx)) {
                         change.consume()
                         holdPeekActive = false
+                        isHoldingPeek = false
                         holdJob?.cancel()
                         holdJob = null
                         dragging = true
@@ -351,38 +362,21 @@ fun PeekableHoleCardTray(
                             }
                             muckOffsetY.snapTo(glideY)
                         }
-                    } else if (dragging) {
-                        change.consume()
+                    } else {
                         if (muckDragging) {
                             muckDragging = false
                             muckCommitted = false
                             scope.launch { muckOffsetY.snapTo(0f) }
                         }
-                        if (hideByDefaultState) {
-                            val peelRangePx = cardHeightPxState.coerceAtMost(maxPeelRangePx)
-                            val target = computePeelProgress(dx, dy, peelRangePx)
-                            if (target >= 0.20f) {
-                                hasPeekedThisHand = true
-                            }
-                            if (!hapticFired && target >= 0.30f) {
-                                hapticFired = true
-                                if (feedback != null) {
-                                    feedback.play(PokerCue.CARD_PEEK, soundEnabledState, hapticsEnabledState)
-                                } else if (hapticsEnabledState) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-                            scope.launch {
-                                peekProgress.snapTo(target)
-                            }
+                        if (holdPeekActive) {
+                            // Consume movements while holding to peek so the card stays smoothly open
+                            change.consume()
                         }
-                    } else if (holdPeekActive) {
-                        // Consume micro-movements while holding to peek so the card stays smoothly open
-                        change.consume()
                     }
                 }
             } finally {
                 holdJob?.cancel()
+                isHoldingPeek = false
                 val upwardVel = -velocityTracker.calculateVelocity().y
                 val shouldFold = canDragToFoldState && (
                     isCardMuckCommitted(lastDy, muckCommitPx) ||
@@ -478,67 +472,70 @@ fun PeekableHoleCardTray(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = gestureModifier
-                    .graphicsLayer {
-                        translationY = muckOffsetY.value
-                        val shrink = if (muckOffsetY.value < 0f) {
-                            (1f + (muckOffsetY.value / (muckFlyPx * 3.2f))).coerceIn(0.68f, 1f)
-                        } else {
-                            1f
+            Box(modifier = gestureModifier) {
+                Row(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationY = muckOffsetY.value + peekLiftDp.toPx()
+                            val shrink = if (muckOffsetY.value < 0f) {
+                                (1f + (muckOffsetY.value / (muckFlyPx * 3.2f))).coerceIn(0.68f, 1f)
+                            } else {
+                                1f
+                            }
+                            scaleX = shrink * checkKnockScale.value
+                            scaleY = shrink * checkKnockScale.value
+                            rotationZ = if (muckOffsetY.value < -20f) (muckOffsetY.value / 18f).coerceIn(-12f, 0f) else 0f
+                            alpha = muckAlpha.value
                         }
-                        scaleX = shrink * checkKnockScale.value
-                        scaleY = shrink * checkKnockScale.value
-                        rotationZ = if (muckOffsetY.value < -20f) (muckOffsetY.value / 18f).coerceIn(-12f, 0f) else 0f
-                        alpha = muckAlpha.value
-                    }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(cardSpacing ?: if (isTwoCard) 8.dp else 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val baseFan = fanAngleDeg ?: if (isTwoCard) 3.5f else 0f
-                val midIdx = (cards.size - 1) / 2f
-                cards.forEachIndexed { idx, card ->
-                    val tilt = if (cards.size > 1 && baseFan > 0f) {
-                        val norm = (idx - midIdx) / midIdx.coerceAtLeast(1f)
-                        norm * baseFan
-                    } else {
-                        0f
-                    }
-                    val arcDropY = if (cards.size > 1 && baseFan > 4f) {
-                        val norm = abs(idx - midIdx) / midIdx.coerceAtLeast(1f)
-                        (norm * 6f).dp
-                    } else {
-                        0.dp
-                    }
-                    val hasHighlight = highlightedCards.isNotEmpty()
-                    val inCombo = hasHighlight && card.raw in highlightedCards
-                    val comboDimmed = hasHighlight && !inCombo
-                    val isForcedRevealed = idx in forcedRevealedIndices
-                    val cardPeekProvider: () -> Float = if (isForcedRevealed) {
-                        { 1f }
-                    } else {
-                        { peekProgress.value }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .offset(y = arcDropY + if (inCombo) (-6).dp else 0.dp)
-                            .alpha(if (comboDimmed) 0.45f else 1f),
-                    ) {
-                        PeelableHoleCard(
-                            card = card,
-                            animKey = "${handId}_hero_${idx}_${card.raw}",
-                            peekProgressProvider = cardPeekProvider,
-                            peelCorner = peelCorner,
-                            showCornerCue = hideByDefault && !isForcedRevealed,
-                            highlighted = inCombo,
-                            width = cardW,
-                            height = cardH,
-                            dimmed = dimmed,
-                            fourColorDeck = fourColorDeck,
-                            delayMs = idx * 65L,
-                            rotationDeg = tilt,
-                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(cardSpacing ?: if (isTwoCard) 8.dp else 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val baseFan = fanAngleDeg ?: if (isTwoCard) 3.5f else 0f
+                    val midIdx = (cards.size - 1) / 2f
+                    cards.forEachIndexed { idx, card ->
+                        val tilt = if (cards.size > 1 && baseFan > 0f) {
+                            val norm = (idx - midIdx) / midIdx.coerceAtLeast(1f)
+                            norm * baseFan
+                        } else {
+                            0f
+                        }
+                        val arcDropY = if (cards.size > 1 && baseFan > 4f) {
+                            val norm = abs(idx - midIdx) / midIdx.coerceAtLeast(1f)
+                            (norm * 6f).dp
+                        } else {
+                            0.dp
+                        }
+                        val hasHighlight = highlightedCards.isNotEmpty()
+                        val inCombo = hasHighlight && card.raw in highlightedCards
+                        val comboDimmed = hasHighlight && !inCombo
+                        val isForcedRevealed = idx in forcedRevealedIndices
+                        val cardPeekProvider: () -> Float = if (isForcedRevealed) {
+                            { 1f }
+                        } else {
+                            { peekProgress.value }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(y = arcDropY + if (inCombo) (-6).dp else 0.dp)
+                                .alpha(if (comboDimmed) 0.45f else 1f),
+                        ) {
+                            PeelableHoleCard(
+                                card = card,
+                                animKey = "${handId}_hero_${idx}_${card.raw}",
+                                peekProgressProvider = cardPeekProvider,
+                                peelCorner = peelCorner,
+                                showCornerCue = false,
+                                showTopRightIndex = idx == cards.lastIndex,
+                                highlighted = inCombo,
+                                width = cardW,
+                                height = cardH,
+                                dimmed = dimmed,
+                                fourColorDeck = fourColorDeck,
+                                delayMs = idx * 65L,
+                                rotationDeg = tilt,
+                            )
+                        }
                     }
                 }
             }
@@ -549,12 +546,25 @@ fun PeekableHoleCardTray(
                 exit = fadeOut(),
             ) {
                 Text(
-                    text = "Hold or lift edge to peek",
+                    text = "Tap & hold cards to peek",
                     color = PokerColors.TextMuted,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
+        }
+
+        // Thumb-clear overhead peek preview pill so the hand/thumb never obscures the cards
+        AnimatedVisibility(
+            visible = isHoldingPeek && !muckDragging && hideByDefault,
+            enter = fadeIn(tween(110)),
+            exit = fadeOut(tween(110)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-42).dp)
+                .zIndex(30f),
+        ) {
+            PeekPreviewPill(cards = cards, fourColorDeck = fourColorDeck)
         }
 
         // Floating Muck Zone indicator overhead while sliding cards upward (never shifts card layout)
@@ -589,12 +599,65 @@ fun PeekableHoleCardTray(
 }
 
 @Composable
+private fun PeekPreviewPill(
+    cards: List<PokerCard>,
+    fourColorDeck: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .shadow(8.dp, RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xF20A1C15))
+            .border(1.2.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        cards.forEach { card ->
+            val fg = if (fourColorDeck) {
+                when (card.suitIndex) {
+                    0 -> PeekFourColorClubs
+                    1 -> PeekFourColorDiamonds
+                    2 -> PokerColors.CardRed
+                    else -> PokerColors.CardBlack
+                }
+            } else {
+                if (card.isRed) PokerColors.CardRed else PokerColors.CardBlack
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = card.rankText,
+                    color = fg,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    lineHeight = 13.sp,
+                    maxLines = 1,
+                )
+                SuitIcon(
+                    suitIndex = card.suitIndex,
+                    color = fg,
+                    size = 11.5.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PeelableHoleCard(
     card: PokerCard,
     animKey: Any,
     peekProgressProvider: () -> Float,
     peelCorner: PeelCorner,
     showCornerCue: Boolean,
+    showTopRightIndex: Boolean = false,
     highlighted: Boolean = false,
     width: Dp,
     height: Dp,
@@ -652,6 +715,7 @@ private fun PeelableHoleCard(
             compact = width < 58.dp,
             medium = width in 76.dp..109.dp,
             large = width >= 110.dp,
+            showTopRightIndex = showTopRightIndex,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -673,6 +737,7 @@ private fun HeroCardFace(
     compact: Boolean,
     medium: Boolean = false,
     large: Boolean = false,
+    showTopRightIndex: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val fg = if (fourColorDeck) {
@@ -748,6 +813,28 @@ private fun HeroCardFace(
                 color = fg,
                 size = cornerSuitDp,
             )
+        }
+
+        if (showTopRightIndex) {
+            Column(
+                modifier = Modifier.align(Alignment.TopEnd),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = card.rankText,
+                    color = fg,
+                    fontSize = cornerRankSp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = cornerRankSp,
+                    maxLines = 1,
+                )
+                SuitIcon(
+                    suitIndex = card.suitIndex,
+                    color = fg,
+                    size = cornerSuitDp,
+                )
+            }
         }
 
         // Center suit pip matching corner color

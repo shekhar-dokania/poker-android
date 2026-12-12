@@ -1,13 +1,19 @@
 package com.example.clubpoker
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -37,13 +43,18 @@ import com.example.clubpoker.billing.GooglePlayBillingManager
 import com.example.clubpoker.data.AuthSessionManager
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.MiniJson
+import com.example.clubpoker.data.NotificationDeepLinkTarget
+import com.example.clubpoker.data.NotificationItem
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
+import com.example.clubpoker.data.optBool
 import com.example.clubpoker.data.optLongOrNull
 import com.example.clubpoker.data.optStringOrNull
+import com.example.clubpoker.data.resolveNotificationDeepLink
+import com.example.clubpoker.notifications.ClubPokerPushManager
 import com.example.clubpoker.ui.auth.AuthScreen
 import com.example.clubpoker.ui.auth.SocialAuthCallbackBus
 import com.example.clubpoker.ui.billing.BillingRunwayScreen
@@ -54,6 +65,7 @@ import com.example.clubpoker.ui.compliance.GrievanceScreen
 import com.example.clubpoker.ui.history.HandHistoryScreen
 import com.example.clubpoker.ui.history.HandReplayScreen
 import com.example.clubpoker.ui.lobby.LobbyScreen
+import com.example.clubpoker.ui.notifications.NotificationsSheet
 import com.example.clubpoker.ui.table.TableLedgerScreen
 import com.example.clubpoker.ui.table.TableScreen
 import com.example.clubpoker.ui.table.TableViewModel
@@ -71,6 +83,7 @@ internal sealed interface AppRoute {
         val role: String,
         val status: String,
         val nickname: String,
+        val initialOpenMembers: Boolean = false,
     ) : AppRoute
     data class ClubLedger(val clubId: Long, val clubName: String) : AppRoute
     data class Table(
@@ -101,6 +114,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     "role" to r.role,
                     "status" to r.status,
                     "nickname" to r.nickname,
+                    "initialOpenMembers" to r.initialOpenMembers,
                 )
                 is AppRoute.ClubLedger -> MiniJson.objOf(
                     "type" to "ClubLedger",
@@ -153,6 +167,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                         role = obj.optStringOrNull("role") ?: "Member",
                         status = obj.optStringOrNull("status") ?: "Active",
                         nickname = obj.optStringOrNull("nickname") ?: "",
+                        initialOpenMembers = obj.optBool("initialOpenMembers", false),
                     )
                     "ClubLedger" -> AppRoute.ClubLedger(
                         clubId = obj.optLongOrNull("clubId") ?: return@mapNotNull null,
@@ -190,9 +205,11 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
 class MainActivity : ComponentActivity() {
     private var pendingInviteCodeState = mutableStateOf<String?>(null)
     private var pendingHandReplayIdState = mutableStateOf<Long?>(null)
+    private var pendingNotifLinkState = mutableStateOf<NotificationDeepLinkTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ClubPokerPushManager.ensureNotificationChannels(this)
         handleIncomingIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -205,6 +222,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeInviteCode = { pendingInviteCodeState.value = null },
                     pendingHandReplayId = pendingHandReplayIdState.value,
                     onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
+                    pendingNotifLink = pendingNotifLinkState.value,
+                    onConsumeNotifLink = { pendingNotifLinkState.value = null },
                 )
             }
         }
@@ -216,6 +235,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val notifKind = intent?.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
+        if (!notifKind.isNullOrBlank()) {
+            val clubId = if (intent.hasExtra(ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID)) {
+                intent.getLongExtra(ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, 0L).takeIf { it > 0L }
+            } else {
+                null
+            }
+            val tableId = if (intent.hasExtra(ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID)) {
+                intent.getLongExtra(ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, 0L).takeIf { it > 0L }
+            } else {
+                null
+            }
+            pendingNotifLinkState.value = resolveNotificationDeepLink(notifKind, clubId, tableId)
+            return
+        }
         val dataUri = intent?.data ?: return
         val uriText = dataUri.toString()
         if (dataUri.scheme.equals("clubpoker", ignoreCase = true) &&
@@ -265,6 +299,8 @@ private fun ClubPokerRoot(
     onConsumeInviteCode: () -> Unit = {},
     pendingHandReplayId: Long? = null,
     onConsumeHandReplayId: () -> Unit = {},
+    pendingNotifLink: NotificationDeepLinkTarget? = null,
+    onConsumeNotifLink: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
@@ -278,12 +314,34 @@ private fun ClubPokerRoot(
     var session by remember { mutableStateOf(authSessionManager.currentSession()) }
     var recentCodes by remember { mutableStateOf(sessionStore.recentRoomCodes(session.serverUrl)) }
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
+    var unreadNotificationsCount by remember { mutableStateOf(0) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+    var notifClubs by remember { mutableStateOf<List<ClubSummary>>(emptyList()) }
+    var notifPermissionRequested by remember { mutableStateOf(false) }
     var backStack by rememberSaveable(stateSaver = AppRouteListSaver) {
         mutableStateOf(
             listOf(if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth),
         )
     }
     val tableStores = remember { mutableMapOf<String, ViewModelStore>() }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { ClubPokerPushManager.syncCurrentToken(context, api) },
+    )
+
+    fun refreshNotificationsBadge() {
+        if (!session.isSignedIn || !session.ageVerified || session.accessToken.isBlank()) return
+        appScope.launch {
+            api.listNotifications(session.serverUrl, session.accessToken, limit = 1)
+                .onSuccess { unreadNotificationsCount = it.unreadCount }
+            api.listClubs(session.serverUrl, session.accessToken)
+                .onSuccess { list ->
+                    notifClubs = list
+                    list.forEach { sessionStore.addSavedClub(it, session.serverUrl) }
+                }
+        }
+    }
 
     LaunchedEffect(authSessionManager) {
         authSessionManager.sessionFlow.collect { updated ->
@@ -312,6 +370,20 @@ private fun ClubPokerRoot(
         playBilling.updateSession(session)
         if (session.isSignedIn && session.ageVerified && session.accessToken.isNotBlank()) {
             playBilling.recoverUnconsumedPurchases(session)
+            refreshNotificationsBadge()
+            ClubPokerPushManager.syncCurrentToken(context, api)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermissionRequested) {
+                notifPermissionRequested = true
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        } else {
+            unreadNotificationsCount = 0
         }
     }
 
@@ -386,6 +458,14 @@ private fun ClubPokerRoot(
 
     fun performSignOutAndSwitchServer(targetServerUrl: String?) {
         val previous = authSessionManager.currentSession()
+        if (previous.serverUrl.isNotBlank() && previous.accessToken.isNotBlank()) {
+            ClubPokerPushManager.unregisterStoredToken(
+                context = context,
+                api = api,
+                serverUrl = previous.serverUrl,
+                accessToken = previous.accessToken,
+            )
+        }
         authSessionManager.clearSession()
         if (!targetServerUrl.isNullOrBlank()) {
             authSessionManager.saveServerUrl(targetServerUrl)
@@ -413,6 +493,84 @@ private fun ClubPokerRoot(
 
     BackHandler(enabled = backStack.size > 1) {
         popRoute()
+    }
+
+    fun handleNotificationTarget(target: NotificationDeepLinkTarget) {
+        when (target) {
+            is NotificationDeepLinkTarget.OpenTable -> openTable(
+                idOrCode = target.tableId.toString(),
+                roomCode = null,
+                tableName = null,
+                numericTableId = target.tableId,
+            )
+            is NotificationDeepLinkTarget.OpenClubMembers,
+            is NotificationDeepLinkTarget.OpenClubDetail -> {
+                val cid = when (target) {
+                    is NotificationDeepLinkTarget.OpenClubMembers -> target.clubId
+                    is NotificationDeepLinkTarget.OpenClubDetail -> target.clubId
+                    else -> 0L
+                }
+                val openMembers = target is NotificationDeepLinkTarget.OpenClubMembers
+                val cached = notifClubs.firstOrNull { it.clubId == cid }
+                    ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == cid }
+                if (cached != null) {
+                    pushRoute(
+                        AppRoute.ClubDetail(
+                            clubId = cached.clubId,
+                            clubName = cached.name,
+                            role = cached.role,
+                            status = cached.status,
+                            nickname = cached.nickname,
+                            initialOpenMembers = openMembers,
+                        ),
+                    )
+                } else {
+                    appScope.launch {
+                        api.listClubs(session.serverUrl, session.accessToken)
+                            .onSuccess { list ->
+                                notifClubs = list
+                                val found = list.firstOrNull { it.clubId == cid }
+                                if (found != null) {
+                                    pushRoute(
+                                        AppRoute.ClubDetail(
+                                            clubId = found.clubId,
+                                            clubName = found.name,
+                                            role = found.role,
+                                            status = found.status,
+                                            nickname = found.nickname,
+                                            initialOpenMembers = openMembers,
+                                        ),
+                                    )
+                                } else {
+                                    pushRoute(AppRoute.Clubs)
+                                }
+                            }
+                            .onFailure { pushRoute(AppRoute.Clubs) }
+                    }
+                }
+            }
+            is NotificationDeepLinkTarget.OpenClubLedger -> {
+                val cached = notifClubs.firstOrNull { it.clubId == target.clubId }
+                    ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == target.clubId }
+                pushRoute(
+                    AppRoute.ClubLedger(
+                        clubId = target.clubId,
+                        clubName = cached?.name ?: "Club #${target.clubId}",
+                    ),
+                )
+            }
+            NotificationDeepLinkTarget.OpenBilling -> pushRoute(AppRoute.BillingRunway)
+            NotificationDeepLinkTarget.OpenClubs -> pushRoute(AppRoute.Clubs)
+            NotificationDeepLinkTarget.OpenLobby -> setBackStack(listOf(AppRoute.Lobby))
+        }
+    }
+
+    LaunchedEffect(pendingNotifLink, session.isSignedIn, session.ageVerified) {
+        val target = pendingNotifLink
+        if (target != null && session.isSignedIn && session.ageVerified) {
+            onConsumeNotifLink()
+            handleNotificationTarget(target)
+        }
     }
 
     LaunchedEffect(pendingInviteCode, session.isSignedIn, session.ageVerified) {
@@ -463,8 +621,13 @@ private fun ClubPokerRoot(
             session = session,
             recentCodes = recentCodes,
             recentTables = recentTables,
-            onAvatarUpdated = { newAvatarId ->
-                authSessionManager.saveAvatarId(newAvatarId)
+            unreadNotificationsCount = unreadNotificationsCount,
+            onOpenNotifications = {
+                refreshNotificationsBadge()
+                showNotificationsSheet = true
+            },
+            onProfileUpdated = { nextName, newAvatarId ->
+                authSessionManager.saveProfile(nextName, newAvatarId)
                 session = authSessionManager.currentSession()
             },
             onOpenTable = { idOrCode, code, tableName, numericTableId ->
@@ -491,6 +654,11 @@ private fun ClubPokerRoot(
             api = api,
             session = session,
             sessionStore = sessionStore,
+            unreadNotificationsCount = unreadNotificationsCount,
+            onOpenNotifications = {
+                refreshNotificationsBadge()
+                showNotificationsSheet = true
+            },
             initialInviteCode = pendingInviteCode,
             onConsumeInviteCode = onConsumeInviteCode,
             onSelectClub = { club ->
@@ -523,6 +691,7 @@ private fun ClubPokerRoot(
                 nickname = r.nickname,
                 status = r.status,
             ),
+            initialOpenMembers = r.initialOpenMembers,
             onOpenTable = { tableId, tableName ->
                 openTable(tableId.toString(), null, tableName, tableId)
             },
@@ -594,10 +763,13 @@ private fun ClubPokerRoot(
                     viewModel = vm,
                     heroDisplayName = session.displayName,
                     currentAvatarId = session.avatarId,
-                    onSaveAvatar = { chosen ->
-                        api.updateMyAvatar(session.serverUrl, session.accessToken, chosen)
+                    onSaveProfile = { nextName, chosenAvatar ->
+                        api.updateMyProfile(session.serverUrl, session.accessToken, nextName, chosenAvatar)
                             .onSuccess { saved ->
-                                authSessionManager.saveAvatarId(saved)
+                                authSessionManager.saveProfile(
+                                    saved.displayName.ifEmpty { nextName },
+                                    saved.avatarId,
+                                )
                                 session = authSessionManager.currentSession()
                             }
                     },
@@ -658,5 +830,21 @@ private fun ClubPokerRoot(
             onBack = { popRoute() },
         )
     }
+    }
+
+    if (showNotificationsSheet && session.isSignedIn && session.ageVerified) {
+        NotificationsSheet(
+            api = api,
+            session = session,
+            clubs = notifClubs.ifEmpty { sessionStore.savedClubs(session.serverUrl) },
+            onUnreadCountChanged = { unreadNotificationsCount = it },
+            onOpenNotification = { item ->
+                showNotificationsSheet = false
+                handleNotificationTarget(
+                    resolveNotificationDeepLink(item.kind, item.clubId, item.tableId),
+                )
+            },
+            onDismiss = { showNotificationsSheet = false },
+        )
     }
 }

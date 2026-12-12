@@ -80,6 +80,7 @@ data class TableUiState(
     val turnRemainingMs: Int = 0,
     val turnTotalMs: Int = 20_000,
     val isDisconnectGrace: Boolean = false,
+    val isTimebankActive: Boolean = false,
     val isPaused: Boolean = false,
     val pauseReason: String? = null,
     val pausedZeroBalance: Boolean = false,
@@ -107,6 +108,8 @@ data class TableUiState(
     val allowMississippiStraddle: Boolean = false,
     val heroStraddleOptIn: Boolean = false,
     val isAllInRunout: Boolean = false,
+    val postHandRemainingMs: Int = 0,
+    val postHandTotalMs: Int = 0,
     val lastAwards: List<BoardPotAward> = emptyList(),
     val showdownRevealedSeats: Set<Int> = emptySet(),
     val showMuckChoice: com.example.clubpoker.proto.ShowMask? = null,
@@ -239,6 +242,7 @@ object TableStateReducer {
                     turnRemainingMs = s.turnRemainingMs,
                     turnTotalMs = nextTurnTotal,
                     isDisconnectGrace = s.isDisconnectGrace,
+                    isTimebankActive = s.isTimebankActive,
                     isPaused = s.isPaused,
                     pauseReason = if (s.isPaused) state.pauseReason else null,
                     pausedZeroBalance = if (s.isPaused) state.pausedZeroBalance else false,
@@ -258,6 +262,8 @@ object TableStateReducer {
                     allowMississippiStraddle = s.allowMississippiStraddle,
                     heroStraddleOptIn = s.viewerStraddleOptIn,
                     isAllInRunout = s.isAllInRunout,
+                    postHandRemainingMs = s.postHandRemainingMs,
+                    postHandTotalMs = if (s.postHandRemainingMs > 0) maxOf(state.postHandTotalMs, s.postHandRemainingMs) else 0,
                     lastAwards = if (clearStaleShowdown) emptyList() else state.lastAwards,
                     rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
                     pendingActionMsgId = null,
@@ -380,8 +386,11 @@ object TableStateReducer {
             actingSeat = null,
             turnRemainingMs = 0,
             isDisconnectGrace = false,
+            isTimebankActive = false,
             isDoubleBoard = false,
             isAllInRunout = false,
+            postHandRemainingMs = 0,
+            postHandTotalMs = 0,
             boardA = emptyList(),
             boardB = emptyList(),
             pots = emptyList(),
@@ -450,6 +459,7 @@ object TableStateReducer {
                     turnRemainingMs = d.turnRemainingMs,
                     turnTotalMs = if (d.turnRemainingMs > 0) d.turnRemainingMs else state.turnTotalMs,
                     isDisconnectGrace = false,
+                    isTimebankActive = false,
                     isDoubleBoard = d.isDoubleBoard,
                     boardA = newBoardA,
                     boardB = newBoardB,
@@ -465,6 +475,8 @@ object TableStateReducer {
                     showMuckChoice = if (isNewHand) null else state.showMuckChoice,
                     showMuckDecidedHandId = if (isNewHand) null else state.showMuckDecidedHandId,
                     isAllInRunout = if (isNewHand) false else state.isAllInRunout,
+                    postHandRemainingMs = 0,
+                    postHandTotalMs = 0,
                     ritOffered = false,
                     ritEligibleSeats = emptyList(),
                     lastActionBanner = if (d.isBombPot) "Bomb Pot!" else "${d.street.label} dealt",
@@ -485,7 +497,17 @@ object TableStateReducer {
                             ActionKind.RAISE_TO, ActionKind.BET -> a.amount
                             ActionKind.CALL, ActionKind.ALL_IN, ActionKind.POST_STRADDLE -> seat.streetBet + a.amount
                         }
-                        seat.copy(stack = a.newStack, streetBet = nextBet, status = nextStatus)
+                        if (a.actionKind == ActionKind.FOLD) {
+                            seat.copy(
+                                stack = a.newStack,
+                                streetBet = nextBet,
+                                status = nextStatus,
+                                holeCards = emptyList(),
+                                holeCardCount = 0,
+                            )
+                        } else {
+                            seat.copy(stack = a.newStack, streetBet = nextBet, status = nextStatus)
+                        }
                     } else {
                         seat
                     }
@@ -527,6 +549,7 @@ object TableStateReducer {
                     turnRemainingMs = a.turnRemainingMs,
                     turnTotalMs = if (a.turnRemainingMs > 0) a.turnRemainingMs else state.turnTotalMs,
                     isDisconnectGrace = false,
+                    isTimebankActive = false,
                     pendingActionMsgId = null,
                     lastActionBanner = "$actorName $verb",
                     seatActionBadges = state.seatActionBadges + (a.seat to badge),
@@ -572,6 +595,9 @@ object TableStateReducer {
                     street = Street.SHOWDOWN,
                     actingSeat = null,
                     isAllInRunout = false,
+                    isTimebankActive = false,
+                    postHandRemainingMs = ev.postHandTimeoutMs,
+                    postHandTotalMs = ev.postHandTimeoutMs,
                     seats = updatedSeats,
                     lastAwards = ev.awards,
                     showdownRevealedSeats = state.showdownRevealedSeats + ev.revealedHands.map { it.seat },
@@ -632,6 +658,37 @@ object TableStateReducer {
                     latestChatPreview = nextPreview,
                 )
             }
+        }
+    }
+
+    fun advanceTimersTick(state: TableUiState, stepMs: Int = 250): TableUiState {
+        if (state.isPaused || stepMs <= 0) return state
+        val nextTurn = if (state.actingSeat != null && state.turnRemainingMs > 0) {
+            (state.turnRemainingMs - stepMs).coerceAtLeast(0)
+        } else {
+            state.turnRemainingMs
+        }
+        val nextRit = if (state.ritOffered && state.ritRemainingMs > 0) {
+            (state.ritRemainingMs - stepMs).coerceAtLeast(0)
+        } else {
+            state.ritRemainingMs
+        }
+        val nextPostHand = if (state.postHandRemainingMs > 0) {
+            (state.postHandRemainingMs - stepMs).coerceAtLeast(0)
+        } else {
+            state.postHandRemainingMs
+        }
+        return if (nextTurn == state.turnRemainingMs &&
+            nextRit == state.ritRemainingMs &&
+            nextPostHand == state.postHandRemainingMs
+        ) {
+            state
+        } else {
+            state.copy(
+                turnRemainingMs = nextTurn,
+                ritRemainingMs = nextRit,
+                postHandRemainingMs = nextPostHand,
+            )
         }
     }
 }

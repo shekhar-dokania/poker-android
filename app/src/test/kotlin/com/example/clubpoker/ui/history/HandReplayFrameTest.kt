@@ -92,4 +92,47 @@ class HandReplayFrameTest {
         assertEquals(listOf(0, 1, 2, 3, 4).map { PokerCard(it) }, frame.boardA)
         assertEquals(listOf(10, 11, 12, 13, 14).map { PokerCard(it) }, frame.boardB)
     }
+
+    @Test
+    fun foldedPlayerTracksShowdownRevealMaskAndStreetPreviewMapping() {
+        val events = listOf(
+            ReplayTimelineEvent(street = "Preflop", kind = "fold", seat = 0, label = "FOLD"),
+            ReplayTimelineEvent(street = "Flop", kind = "board_dealt", boardIndex = 0, cards = listOf(0, 1, 2)),
+            ReplayTimelineEvent(street = "Turn", kind = "board_dealt", boardIndex = 0, cards = listOf(3)),
+            ReplayTimelineEvent(street = "Showdown", kind = "showdown", seat = 1, label = "Pair"),
+        )
+        val replay = HandReplayView(
+            handId = 2L,
+            tableId = 1L,
+            variant = "Nlh",
+            smallBlind = 10L,
+            bigBlind = 20L,
+            dealerSeat = 0,
+            totalPot = 100L,
+            boardA = listOf(0, 1, 2, 3),
+            boardB = null,
+            rabbitHuntCards = emptyList(),
+            participants = listOf(
+                ReplayParticipant(0, 1L, "Folder", null, 1000L, 1000L, 0L, listOf(10, 11), revealedMask = 0),
+                ReplayParticipant(1, 2L, "Winner", null, 1000L, 1100L, 100L, listOf(20, 21), revealedMask = 3),
+            ),
+            timeline = events,
+            anonymized = false,
+            textSummary = "",
+        )
+
+        val preStep = computeStepIndexForPreviewStreet(replay, ReplayPreviewStreet.PRE)
+        assertEquals(1, preStep)
+        val preFrame = computeReplayFrame(replay, preStep)
+        assertTrue(preFrame.seats[0]!!.folded)
+        assertFalse(preFrame.seats[0]!!.hasShowdownReveal)
+        assertTrue(preFrame.seats[1]!!.hasShowdownReveal)
+
+        val avail = availablePreviewStreets(replay)
+        assertTrue(ReplayPreviewStreet.PRE in avail)
+        assertTrue(ReplayPreviewStreet.FLOP in avail)
+        assertTrue(ReplayPreviewStreet.TURN in avail)
+        assertFalse(ReplayPreviewStreet.RIVER in avail)
+        assertTrue(ReplayPreviewStreet.SHOWDOWN in avail)
+    }
 }

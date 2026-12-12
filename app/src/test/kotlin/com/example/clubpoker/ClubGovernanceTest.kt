@@ -1,9 +1,13 @@
 package com.example.clubpoker
 
 import com.example.clubpoker.data.ClubSummary
+import com.example.clubpoker.data.MiniJson
+import com.example.clubpoker.data.NotificationDeepLinkTarget
+import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
+import com.example.clubpoker.data.resolveNotificationDeepLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,5 +52,92 @@ class ClubGovernanceTest {
         assertTrue(pending.isPending)
         assertFalse(pending.isActive)
         assertFalse(pending.isAdminOrManager)
+
+        val activeManager = ClubSummary(clubId = 1L, name = "VIP", role = "Manager", status = "Active")
+        assertFalse(activeManager.isOwner)
+        assertTrue(activeManager.isManager)
+        assertTrue(activeManager.isAdminOrManager)
+
+        val pendingManager = ClubSummary(clubId = 1L, name = "VIP", role = "Manager", status = "Pending")
+        assertFalse(pendingManager.isAdminOrManager)
+    }
+
+    @Test
+    fun notificationsJsonParsingAndDeepLinkRoutingWorkAcrossAllEventKinds() {
+        val rawFeed = """
+            {
+              "unread_count": 2,
+              "notifications": [
+                {
+                  "notification_id": 101,
+                  "kind": "CLUB_TABLE_STARTED",
+                  "club_id": 7,
+                  "table_id": 88,
+                  "title": "New game in VIP",
+                  "body": "NLH 10/20 is live!",
+                  "is_read": false,
+                  "created_at_secs": 1700000100
+                },
+                {
+                  "notification_id": 100,
+                  "kind": "CLUB_JOIN_REQUEST",
+                  "club_id": 7,
+                  "table_id": null,
+                  "title": "Join request",
+                  "body": "Alice requested to join.",
+                  "is_read": true,
+                  "created_at_secs": 1700000000
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = PokerApiClient.parseNotificationsResponse(rawFeed)
+        assertEquals(2, parsed.unreadCount)
+        assertEquals(2, parsed.notifications.size)
+        assertEquals(101L, parsed.notifications[0].notificationId)
+        assertEquals(88L, parsed.notifications[0].tableId)
+        assertFalse(parsed.notifications[0].isRead)
+        assertTrue(parsed.notifications[1].isRead)
+
+        val prefsRaw = """
+            {
+              "club_table_started": false,
+              "club_join_requests": true,
+              "membership_updates": true,
+              "ledger_updates": false,
+              "table_alerts": true,
+              "muted_club_ids": [5, 12]
+            }
+        """.trimIndent()
+        val prefs = PokerApiClient.parseNotificationPreferences(MiniJson.parseObject(prefsRaw))
+        assertFalse(prefs.clubTableStarted)
+        assertTrue(prefs.clubJoinRequests)
+        assertFalse(prefs.ledgerUpdates)
+        assertEquals(listOf(5L, 12L), prefs.mutedClubIds)
+
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTable(88L),
+            resolveNotificationDeepLink("CLUB_TABLE_STARTED", 7L, 88L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenClubMembers(7L),
+            resolveNotificationDeepLink("CLUB_JOIN_REQUEST", 7L, null),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenClubDetail(7L),
+            resolveNotificationDeepLink("CLUB_ROLE_CHANGED", 7L, null),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenClubLedger(7L),
+            resolveNotificationDeepLink("CLUB_LEDGER_CLOSED", 7L, null),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenBilling,
+            resolveNotificationDeepLink("LOW_HOSTING_CREDITS", 7L, 88L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenClubs,
+            resolveNotificationDeepLink("CLUB_MEMBER_REMOVED", 7L, null),
+        )
     }
 }

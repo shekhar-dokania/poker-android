@@ -29,8 +29,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.example.clubpoker.data.UserProfileResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -168,15 +171,20 @@ fun AvatarPickerBottomSheet(
     displayName: String,
     currentAvatarId: String?,
     onDismiss: () -> Unit,
-    onSaveAvatar: suspend (String?) -> Result<String?>,
+    onSaveProfile: suspend (String, String?) -> Result<UserProfileResult>,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    var editedName by remember(displayName) { mutableStateOf(displayName) }
     var selectedId by remember(currentAvatarId) {
         mutableStateOf(PokerAvatarCatalog.find(currentAvatarId)?.id)
     }
     var saving by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val trimmedName = editedName.trim()
+    val nameValid = trimmedName.isNotEmpty() && trimmedName.length <= 32
+    val effectivePreviewName = trimmedName.ifEmpty { "Player" }
 
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -199,7 +207,7 @@ fun AvatarPickerBottomSheet(
             ) {
                 PokerAvatarBadge(
                     avatarId = selectedId,
-                    displayName = displayName,
+                    displayName = effectivePreviewName,
                     size = 64.dp,
                     borderColor = PokerColors.Gold,
                     borderWidth = 2.dp,
@@ -209,14 +217,15 @@ fun AvatarPickerBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Choose Your Avatar",
+                        text = "Edit Name & Avatar",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = PokerColors.TextPrimary,
                     )
-                    val presetName = PokerAvatarCatalog.find(selectedId)?.label ?: "Initials (${displayName.take(2).uppercase()})"
+                    val presetName = PokerAvatarCatalog.find(selectedId)?.label
+                        ?: "Initials (${effectivePreviewName.take(2).uppercase()})"
                     Text(
-                        text = "$displayName • $presetName",
+                        text = "$effectivePreviewName • $presetName",
                         style = MaterialTheme.typography.bodySmall,
                         color = PokerColors.Gold,
                         maxLines = 1,
@@ -224,6 +233,35 @@ fun AvatarPickerBottomSheet(
                     )
                 }
             }
+
+            OutlinedTextField(
+                value = editedName,
+                onValueChange = { next ->
+                    if (next.length <= 32) {
+                        editedName = next
+                        errorMsg = null
+                    }
+                },
+                enabled = !saving,
+                singleLine = true,
+                label = { Text("Display Name") },
+                supportingText = {
+                    Text(
+                        text = if (trimmedName.isEmpty()) "Enter 1 to 32 characters" else "${trimmedName.length}/32",
+                        color = if (trimmedName.isEmpty()) Color(0xFFFF8A80) else PokerColors.TextMuted,
+                    )
+                },
+                isError = trimmedName.isEmpty(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PokerColors.Gold,
+                    unfocusedBorderColor = PokerColors.TextMuted.copy(alpha = 0.4f),
+                    focusedLabelColor = PokerColors.Gold,
+                    unfocusedLabelColor = PokerColors.TextMuted,
+                    focusedTextColor = PokerColors.TextPrimary,
+                    unfocusedTextColor = PokerColors.TextPrimary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             if (errorMsg != null) {
                 Text(
@@ -317,16 +355,20 @@ fun AvatarPickerBottomSheet(
                 }
                 Button(
                     onClick = {
+                        if (!nameValid) {
+                            errorMsg = "Display name must be 1 to 32 characters."
+                            return@Button
+                        }
                         scope.launch {
                             saving = true
                             errorMsg = null
-                            onSaveAvatar(selectedId)
+                            onSaveProfile(trimmedName, selectedId)
                                 .onSuccess { onDismiss() }
-                                .onFailure { err -> errorMsg = err.message ?: "Failed to save avatar" }
+                                .onFailure { err -> errorMsg = err.message ?: "Failed to save profile" }
                             saving = false
                         }
                     },
-                    enabled = !saving,
+                    enabled = !saving && nameValid,
                     modifier = Modifier.weight(1.4f),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -341,7 +383,7 @@ fun AvatarPickerBottomSheet(
                             color = Color(0xFF1A1304),
                         )
                     } else {
-                        Text("Save Avatar", fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Save Profile", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }

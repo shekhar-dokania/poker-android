@@ -75,6 +75,8 @@ data class CreateTableParams(
     val allowRabbitHunt: Boolean = true,
     val allowUtgStraddle: Boolean = false,
     val allowMississippiStraddle: Boolean = false,
+    val timebankInitialMs: Long = 30_000L,
+    val timebankReplenishHands: Int = 10,
 )
 
 class PokerApiClient(
@@ -477,6 +479,26 @@ class PokerApiClient(
         provider = obj.optStringOrNull("provider")?.takeIf { it.isNotBlank() },
     )
 
+    suspend fun getMyProfile(baseUrl: String, authJwt: String): Result<UserProfileResult> =
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
+                    .url("$root/v1/users/me")
+                    .header("Authorization", "Bearer $jwt")
+                    .get()
+                    .build()
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                UserProfileResult(
+                    displayName = obj.optStringOrNull("display_name")?.trim().orEmpty(),
+                    avatarId = obj.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+                )
+            },
+        )
+
     suspend fun getMyAvatar(baseUrl: String, authJwt: String): Result<String?> =
         executeAuthenticated(
             baseUrl = baseUrl,
@@ -510,6 +532,37 @@ class PokerApiClient(
         },
         parseResponse = { _, body ->
             MiniJson.parseObject(body).optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() }
+        },
+    )
+
+    suspend fun updateMyProfile(
+        baseUrl: String,
+        authJwt: String,
+        displayName: String,
+        avatarId: String?,
+    ): Result<UserProfileResult> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                MiniJson.objOf(
+                    "display_name" to displayName.trim(),
+                    "avatar_id" to avatarId,
+                    "update_avatar" to true,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/users/me/profile")
+                .header("Authorization", "Bearer $jwt")
+                .put(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            UserProfileResult(
+                displayName = obj.optStringOrNull("display_name")?.trim().orEmpty(),
+                avatarId = obj.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+            )
         },
     )
 
@@ -974,6 +1027,200 @@ class PokerApiClient(
         parseResponse = { _, _ -> Unit },
     )
 
+    suspend fun appointClubManager(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        targetUserId: Long,
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/managers/$targetUserId")
+                .header("Authorization", "Bearer $jwt")
+                .put("{}".toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, _ -> Unit },
+    )
+
+    suspend fun revokeClubManager(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        targetUserId: Long,
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/managers/$targetUserId")
+                .header("Authorization", "Bearer $jwt")
+                .delete()
+                .build()
+        },
+        parseResponse = { _, _ -> Unit },
+    )
+
+    suspend fun listNotifications(
+        serverUrl: String,
+        token: String,
+        limit: Int = 40,
+    ): Result<NotificationsResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/notifications?limit=$limit")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseNotificationsResponse(body) },
+    )
+
+    suspend fun markNotificationsRead(
+        serverUrl: String,
+        token: String,
+        notificationIds: List<Long> = emptyList(),
+        all: Boolean = false,
+    ): Result<Int> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf<String, Any?>(
+                    "notification_ids" to notificationIds,
+                    "all" to all,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/notifications/read")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            MiniJson.parseObject(body).optIntOrNull("unread_count") ?: 0
+        },
+    )
+
+    suspend fun getNotificationPreferences(
+        serverUrl: String,
+        token: String,
+    ): Result<NotificationPreferences> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/notifications/preferences")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseNotificationPreferences(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun updateNotificationPreferences(
+        serverUrl: String,
+        token: String,
+        prefs: NotificationPreferences,
+    ): Result<NotificationPreferences> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf<String, Any?>(
+                    "club_table_started" to prefs.clubTableStarted,
+                    "club_join_requests" to prefs.clubJoinRequests,
+                    "membership_updates" to prefs.membershipUpdates,
+                    "ledger_updates" to prefs.ledgerUpdates,
+                    "table_alerts" to prefs.tableAlerts,
+                    "muted_club_ids" to prefs.mutedClubIds,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/notifications/preferences")
+                .header("Authorization", "Bearer $jwt")
+                .put(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseNotificationPreferences(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun registerPushToken(
+        serverUrl: String,
+        token: String,
+        req: PushTokenRequest,
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val map = linkedMapOf<String, Any?>(
+                "platform" to req.platform,
+                "token" to req.token,
+            )
+            if (!req.apnsEnvironment.isNullOrBlank()) {
+                map["apns_environment"] = req.apnsEnvironment
+            }
+            Request.Builder()
+                .url("$root/v1/devices/push-token")
+                .header("Authorization", "Bearer $jwt")
+                .post(MiniJson.stringify(map).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, _ -> Unit },
+    )
+
+    suspend fun unregisterPushToken(
+        serverUrl: String,
+        token: String,
+        pushToken: String,
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(MiniJson.objOf("token" to pushToken))
+            Request.Builder()
+                .url("$root/v1/devices/push-token")
+                .header("Authorization", "Bearer $jwt")
+                .delete(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, _ -> Unit },
+    )
+
+    companion object {
+        internal fun parseNotificationsResponse(raw: String): NotificationsResponse {
+            val obj = MiniJson.parseObject(raw)
+            val unread = obj.optIntOrNull("unread_count") ?: 0
+            val list = obj.optObjList("notifications").map { n ->
+                NotificationItem(
+                    notificationId = n.reqLong("notification_id"),
+                    kind = n.optStringOrNull("kind") ?: "GENERAL",
+                    clubId = n.optLongOrNull("club_id"),
+                    tableId = n.optLongOrNull("table_id"),
+                    title = n.optStringOrNull("title") ?: "Notification",
+                    body = n.optStringOrNull("body") ?: "",
+                    isRead = n.optBool("is_read", false),
+                    createdAtSecs = n.optLongOrNull("created_at_secs") ?: 0L,
+                )
+            }
+            return NotificationsResponse(unreadCount = unread, notifications = list)
+        }
+
+        internal fun parseNotificationPreferences(obj: Map<String, Any?>): NotificationPreferences =
+            NotificationPreferences(
+                clubTableStarted = obj.optBool("club_table_started", true),
+                clubJoinRequests = obj.optBool("club_join_requests", true),
+                membershipUpdates = obj.optBool("membership_updates", true),
+                ledgerUpdates = obj.optBool("ledger_updates", true),
+                tableAlerts = obj.optBool("table_alerts", true),
+                mutedClubIds = obj.optLongList("muted_club_ids"),
+            )
+    }
+
     private fun parseClubSummary(obj: Map<String, Any?>): ClubSummary = ClubSummary(
         clubId = obj.reqLong("club_id"),
         name = obj.optStringOrNull("name") ?: "Club",
@@ -1004,6 +1251,8 @@ class PokerApiClient(
                 "allow_rabbit_hunt" to params.allowRabbitHunt,
                 "allow_utg_straddle" to params.allowUtgStraddle,
                 "allow_mississippi_straddle" to params.allowMississippiStraddle,
+                "timebank_initial_ms" to params.timebankInitialMs,
+                "timebank_replenish_hands" to params.timebankReplenishHands,
             )
             if (params.actionClockMs != null) {
                 payloadMap["action_clock_ms"] = params.actionClockMs
@@ -1042,6 +1291,8 @@ class PokerApiClient(
         allowUtgStraddle: Boolean = false,
         allowMississippiStraddle: Boolean = false,
         proTier: Boolean = false,
+        timebankInitialMs: Long = 30_000L,
+        timebankReplenishHands: Int = 10,
     ): Result<CreatedClubTable> = createClubTable(
         serverUrl = serverUrl,
         token = token,
@@ -1060,6 +1311,8 @@ class PokerApiClient(
         allowUtgStraddle = allowUtgStraddle,
         allowMississippiStraddle = allowMississippiStraddle,
         proTier = proTier,
+        timebankInitialMs = timebankInitialMs,
+        timebankReplenishHands = timebankReplenishHands,
     )
 
     suspend fun createClubTable(
@@ -1080,6 +1333,8 @@ class PokerApiClient(
         allowUtgStraddle: Boolean = false,
         allowMississippiStraddle: Boolean = false,
         proTier: Boolean = false,
+        timebankInitialMs: Long = 30_000L,
+        timebankReplenishHands: Int = 10,
     ): Result<CreatedClubTable> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
@@ -1100,6 +1355,8 @@ class PokerApiClient(
                 "allow_utg_straddle" to allowUtgStraddle,
                 "allow_mississippi_straddle" to allowMississippiStraddle,
                 "pro_tier" to proTier,
+                "timebank_initial_ms" to timebankInitialMs,
+                "timebank_replenish_hands" to timebankReplenishHands,
             )
             if (actionClockMs != null) {
                 payloadMap["action_clock_ms"] = actionClockMs

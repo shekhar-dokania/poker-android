@@ -154,6 +154,17 @@ class SessionStore(private val prefs: SharedPreferences) {
         }.apply()
     }
 
+    fun saveProfile(displayName: String, avatarId: String?): Unit = synchronized(lock) {
+        val current = load()
+        val cleanName = displayName.trim().takeIf { it.isNotEmpty() } ?: current.displayName
+        val cleanAvatar = avatarId?.trim()?.takeIf { it.isNotEmpty() }
+        cachedSession = current.copy(displayName = cleanName, avatarId = cleanAvatar)
+        prefs.edit().apply {
+            putString(KEY_DISPLAY_NAME, cleanName)
+            if (cleanAvatar != null) putString(KEY_AVATAR_ID, cleanAvatar) else remove(KEY_AVATAR_ID)
+        }.apply()
+    }
+
     fun clearAuth(): Unit = synchronized(lock) {
         val current = load()
         val clubsKey = scopedKey(KEY_SAVED_CLUBS, current.serverUrl, current.userId)

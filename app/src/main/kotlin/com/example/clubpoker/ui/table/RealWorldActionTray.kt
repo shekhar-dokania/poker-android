@@ -25,12 +25,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +82,7 @@ import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -97,6 +102,151 @@ internal fun isChipTossCommitted(dragY: Float, thresholdPx: Float): Boolean =
  */
 internal fun isCardMuckCommitted(dragY: Float, thresholdPx: Float): Boolean =
     thresholdPx > 0f && (-dragY) >= thresholdPx
+
+/**
+ * Pure helper formatting remaining milliseconds into whole display seconds (`ceil(ms / 1000.0)`),
+ * returning `0` when expired (`<= 0`).
+ */
+internal fun formatCountdownSeconds(ms: Int): Int =
+    if (ms <= 0) 0 else ceil(ms / 1000.0).toInt()
+
+/**
+ * Pure helper: Hero can drag/flick their hole cards upward to fold whenever it is Hero's turn
+ * and Hero is active in the hand — even when `toCall == 0` (check is an option).
+ */
+internal fun computeCanDragToFold(
+    isHeroTurn: Boolean,
+    heroStatus: SeatStatus?,
+    pendingAction: Boolean,
+): Boolean = isHeroTurn &&
+    !pendingAction &&
+    heroStatus != null &&
+    heroStatus != SeatStatus.FOLDED &&
+    heroStatus != SeatStatus.ALL_IN &&
+    heroStatus != SeatStatus.EMPTY
+
+internal data class NonOverlappingCardsLayout(
+    val cardWidthDp: Float,
+    val cardHeightDp: Float,
+    val cardSpacingDp: Float,
+    val centerOffsetXDp: Float,
+    val totalWidthDp: Float,
+)
+
+/**
+ * Pure helper computing Hero's hole-card size, overlap spacing, and horizontal center offset
+ * inside Tier 2 of the personal felt mat so cards NEVER collide with [RadialBettingWheel]
+ * at any `restingWheelX` (`normX in 0f..1f`) across `360dp..430dp` viewports.
+ */
+internal fun computeRadialWheelSizeDp(matWidthDp: Float, playHeightDp: Float): Float {
+    val maxByHeight = (playHeightDp - 8f).coerceAtLeast(72f)
+    val maxByWidth = matWidthDp * 0.53f
+    return min(208f, min(maxByHeight, maxByWidth)).coerceIn(72f, 208f)
+}
+
+internal fun computeNonOverlappingCardsLayout(
+    matWidthDp: Float,
+    playHeightDp: Float,
+    cardCount: Int,
+    hasContextualPrompt: Boolean,
+    wheelVisible: Boolean,
+    wheelLeftDp: Float,
+    wheelSizeDp: Float,
+): NonOverlappingCardsLayout {
+    val safeW = matWidthDp.coerceAtLeast(240f)
+    val safeH = playHeightDp.coerceAtLeast(64f)
+    val count = cardCount.coerceIn(1, 4)
+
+    if (!wheelVisible) {
+        val (w, h) = computeFeltMatCardSize(
+            matWidthDp = safeW,
+            matHeightDp = safeH,
+            cardCount = count,
+            hasContextualPrompt = hasContextualPrompt,
+            squeezeForWheel = false,
+        )
+        val clampedH = h.coerceAtMost((safeH - 12f).coerceAtLeast(56f))
+        val clampedW = min(w, clampedH * 0.72f)
+        val spacing = if (count <= 2) -16f else -4f
+        val totalW = clampedW + (count - 1) * (clampedW + spacing)
+        return NonOverlappingCardsLayout(
+            cardWidthDp = clampedW,
+            cardHeightDp = clampedH,
+            cardSpacingDp = spacing,
+            centerOffsetXDp = 0f,
+            totalWidthDp = totalW,
+        )
+    }
+
+    val outerMarginDp = 8f
+    val gapDp = 10f
+    val wheelRightDp = wheelLeftDp + wheelSizeDp
+    val leftAvail = (wheelLeftDp - gapDp - outerMarginDp).coerceAtLeast(0f)
+    val rightAvail = (safeW - outerMarginDp - (wheelRightDp + gapDp)).coerceAtLeast(0f)
+    val placeOnRight = rightAvail >= leftAvail
+    val availRegionW = max(leftAvail, rightAvail).coerceAtLeast(56f)
+    val regionStart = if (placeOnRight) wheelRightDp + gapDp else outerMarginDp
+    val regionCenterX = regionStart + availRegionW / 2f
+    val centerOffsetX = regionCenterX - (safeW / 2f)
+
+    val playMaxH = (safeH - 12f).coerceIn(54f, 148f)
+    val cardW: Float
+    val cardH: Float
+    val spacing: Float
+
+    if (count <= 2) {
+        val idealW = (playMaxH * 0.71f).coerceIn(40f, 84f)
+        val overlapK = if (availRegionW < 110f) 0.36f else 0.24f
+        val maxWByZone = if (count == 1) availRegionW else availRegionW / (1f + (count - 1) * (1f - overlapK))
+        cardW = min(idealW, maxWByZone).coerceIn(28f, 84f)
+        cardH = (cardW / 0.71f).coerceAtMost(playMaxH)
+        val idealSpacing = (-cardW * overlapK).coerceIn(-22f, -6f)
+        val maxStep = ((availRegionW - cardW) / max(1, count - 1).toFloat()).coerceAtLeast(10f)
+        spacing = min(idealSpacing, maxStep - cardW)
+    } else {
+        val idealW = (playMaxH * 0.66f).coerceIn(34f, 56f)
+        val maxWByZone = (availRegionW - (count - 1) * 10f).coerceAtLeast(24f)
+        val maxW = (availRegionW / 2.15f).coerceIn(28f, 56f).coerceAtMost(maxWByZone)
+        cardW = min(idealW, maxW)
+        cardH = (cardW / 0.71f).coerceAtMost(playMaxH)
+        val idealSpacing = if (availRegionW >= 150f) -8f else -14f
+        val maxStep = ((availRegionW - cardW) / (count - 1).toFloat()).coerceAtLeast(8f)
+        spacing = min(idealSpacing, maxStep - cardW)
+    }
+    val totalW = cardW + (count - 1) * (cardW + spacing)
+    return NonOverlappingCardsLayout(
+        cardWidthDp = cardW,
+        cardHeightDp = cardH,
+        cardSpacingDp = spacing,
+        centerOffsetXDp = centerOffsetX,
+        totalWidthDp = totalW,
+    )
+}
+
+internal fun computeRealFeltWhisperText(
+    isHeroTurn: Boolean,
+    toCall: Long,
+    hasCards: Boolean,
+    postHandRemainingMs: Int,
+    street: Street,
+    isPaused: Boolean,
+    tableTerminated: Boolean,
+    heroSeated: Boolean,
+    actingPlayerName: String?,
+    seatedCount: Int,
+): String = when {
+    tableTerminated -> "Table closed"
+    isPaused -> "Table paused"
+    !heroSeated -> "Tap any '+ Sit' seat to join the table"
+    isHeroTurn && toCall == 0L -> "Double-tap felt: Check  •  Drag wheel ↑: Bet  •  Flick cards ↑: Fold"
+    isHeroTurn && toCall > 0L -> "Drag wheel ↑: Call/Raise  •  Tap wedges: Size  •  Flick cards ↑: Fold"
+    street == Street.SHOWDOWN && postHandRemainingMs > 0 -> "Next hand in ${formatCountdownSeconds(postHandRemainingMs)}s"
+    street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
+    hasCards -> "Hold cards to peek  •  Drag wheel ◀▶ to move  •  Tap ? for guide"
+    actingPlayerName != null -> "Waiting for $actingPlayerName to act..."
+    seatedCount < 2 -> "Waiting for another player to sit..."
+    else -> "Waiting for next hand..."
+}
 
 /**
  * Pure helper: clamps normalized resting wheel coordinates strictly to `[0f, 1f]` so the radial
@@ -301,8 +451,8 @@ internal fun computeRealWorldChipSpec(
 
 internal const val RADIAL_ARC_START_DEG = 205f
 internal const val RADIAL_ARC_SWEEP_DEG = 130f
-internal const val RADIAL_WEDGE_START_DEG = 32f
-internal const val RADIAL_WEDGE_SWEEP_DEG = 116f
+internal const val RADIAL_WEDGE_START_DEG = 26f
+internal const val RADIAL_WEDGE_SWEEP_DEG = 128f
 
 /**
  * Pure helper: maps a normalized touch angle in `[0, 360)` (0 = right, 90 = bottom, 180 = left,
@@ -384,6 +534,10 @@ fun RealWorldSplitTableLayout(
     onShowCards: (ShowMask, Int) -> Unit,
     onRabbitHunt: () -> Unit,
     onOpenTopUp: () -> Unit,
+    onToggleSitOut: (Boolean) -> Unit = {},
+    onActivateTimebank: () -> Unit = {},
+    onOpenGuide: () -> Unit = {},
+    onBottomMatHeightChanged: (Int) -> Unit = {},
     onSaveWheelPosition: (Float, Float) -> Unit,
     tableContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -438,7 +592,7 @@ fun RealWorldSplitTableLayout(
                 maxTotal = maxTotal,
                 allowAllIn = allowAllIn,
                 variant = state.variant,
-                playerStreetBet = hero?.streetBet ?: 0L,
+                playerStreetBet = hero.streetBet,
             )
         } else {
             emptyList()
@@ -468,6 +622,7 @@ fun RealWorldSplitTableLayout(
     val density = LocalDensity.current
     val matCheckRipple = remember { Animatable(0f) }
     var matTapOffset by remember { mutableStateOf(Offset.Zero) }
+    var tier1HeightPx by remember { mutableStateOf(0) }
 
     // Live wheel drag state (for repositioning inside action felt OR dragging onto table to bet)
     val wheelDragX = remember { Animatable(0f) }
@@ -494,8 +649,14 @@ fun RealWorldSplitTableLayout(
         !state.isPaused &&
         !state.tableTerminated &&
         state.street in listOf(Street.WAITING, Street.SHOWDOWN)
+    val showImBackCta = hero != null &&
+        hero.status == SeatStatus.SITTING_OUT &&
+        !state.tableTerminated
     val canDoubleTapCheck = hero != null && state.isHeroTurn && toCall == 0L && enabled
-    val hasPrompt = (state.ritOffered && isRitEligible) ||
+    val showHeroTurnTimer = state.isHeroTurn && state.turnRemainingMs > 0
+    val hasPrompt = showHeroTurnTimer ||
+        showImBackCta ||
+        (state.ritOffered && isRitEligible) ||
         state.rabbitHuntAvailable ||
         showMuckPending
 
@@ -505,16 +666,21 @@ fun RealWorldSplitTableLayout(
         val tableFraction = 0.55f
         val dividerYPx = totalHeightPx * tableFraction
         val matHeightDp = maxHeight * (1f - tableFraction)
-        val wheelSizeDp = 168.dp
+        val minTier1Dp = if (hasPrompt) 44f else 12f
+        val measuredTier1Dp = with(density) { tier1HeightPx.toDp().value }
+        val tier1ReservedDp = max(minTier1Dp, measuredTier1Dp)
+        val tier3HeightDp = 24f
+        val middlePlayHeightDp = (matHeightDp.value - tier1ReservedDp - tier3HeightDp).coerceAtLeast(72f)
+        val wheelSizeDp = computeRadialWheelSizeDp(maxWidth.value, middlePlayHeightDp).dp
         val wheelSizePx = with(density) { wheelSizeDp.toPx() }
 
-        // Strict resting bounds for RadialBettingWheel INSIDE the action felt (below gold divider)
-        val padXPx = with(density) { 6.dp.toPx() }
-        val padTopPx = with(density) { 6.dp.toPx() }
-        val padBottomPx = with(density) { 24.dp.toPx() }
+        // Strict resting bounds for RadialBettingWheel INSIDE Tier 2 of the personal felt mat
+        val padXPx = with(density) { 8.dp.toPx() }
+        val padTopPx = with(density) { (tier1ReservedDp + 4f).dp.toPx() }
+        val padBottomPx = with(density) { (tier3HeightDp + 4f).dp.toPx() }
         val minWheelX = padXPx
         val maxWheelX = (totalWidthPx - wheelSizePx - padXPx).coerceAtLeast(minWheelX)
-        val minWheelY = dividerYPx + padTopPx
+        val minWheelY = (dividerYPx + padTopPx).coerceAtMost(totalHeightPx - wheelSizePx - padBottomPx)
         val maxWheelY = (totalHeightPx - wheelSizePx - padBottomPx).coerceAtLeast(minWheelY)
 
         val (clampedNormX, clampedNormY) = clampWheelNormalizedPos(
@@ -523,25 +689,30 @@ fun RealWorldSplitTableLayout(
         )
         val restingWheelX = minWheelX + clampedNormX * (maxWheelX - minWheelX)
         val restingWheelY = minWheelY + clampedNormY * (maxWheelY - minWheelY)
+        val wheelLeftDp = with(density) { restingWheelX.toDp().value }
 
-        // Responsive full-area hole card dimensions that auto-squeeze only when contextual prompts appear
+        // Responsive hole card dimensions: full-area when wheel is absent; strictly non-overlapping beside actual wheel position when Hero acts
         val cardCount = hero?.holeCards?.size ?: 2
-        val (targetCardW, targetCardH) = computeFeltMatCardSize(
+        val cardsLayout = computeNonOverlappingCardsLayout(
             matWidthDp = maxWidth.value,
-            matHeightDp = matHeightDp.value,
+            playHeightDp = middlePlayHeightDp,
             cardCount = cardCount,
             hasContextualPrompt = hasPrompt,
+            wheelVisible = chipSpec != null,
+            wheelLeftDp = wheelLeftDp,
+            wheelSizeDp = wheelSizeDp.value,
         )
         val animatedCardW by animateDpAsState(
-            targetValue = targetCardW.dp,
+            targetValue = cardsLayout.cardWidthDp.dp,
             animationSpec = tween(180),
             label = "feltCardW",
         )
         val animatedCardH by animateDpAsState(
-            targetValue = targetCardH.dp,
+            targetValue = cardsLayout.cardHeightDp.dp,
             animationSpec = tween(180),
             label = "feltCardH",
         )
+        val cardsHorizontalBiasOffsetDp = cardsLayout.centerOffsetXDp.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Top Poker Table Arena (~55% height)
@@ -571,11 +742,12 @@ fun RealWorldSplitTableLayout(
                     ),
             )
 
-            // 3. Bottom Personal Felt Mat (~45% height) — full-area fanned cards + double-tap check + clean prompts
+            // 3. Bottom Personal Felt Mat (~45% height) — disciplined 3-tier vertical layout
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f - tableFraction)
+                    .onSizeChanged { onBottomMatHeightChanged(it.height) }
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -631,205 +803,392 @@ fun RealWorldSplitTableLayout(
                     }
                 }
 
-                // Contextual prompts neatly docked inside the TOP of the personal felt mat (cards auto-squeeze below!)
-                if (hasPrompt) {
-                    Column(
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // TIER 1: Top Strip (Turn Timer + +TB, "I'm Back", RIT / Rabbit / Show-Muck Prompts)
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 6.dp, start = 12.dp, end = 12.dp)
-                            .zIndex(20f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .fillMaxWidth()
+                            .onSizeChanged { tier1HeightPx = it.height }
+                            .padding(top = 6.dp, start = 10.dp, end = 42.dp),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        if (state.ritOffered && isRitEligible) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (showHeroTurnTimer) {
+                                val secs = formatCountdownSeconds(state.turnRemainingMs)
+                                val tbMs = hero?.timebankRemainingMs ?: 0
+                                val tbSecs = formatCountdownSeconds(tbMs)
+                                val pillBg = when {
+                                    state.isDisconnectGrace -> Color(0xE692400E)
+                                    state.isTimebankActive -> Color(0xE678350F)
+                                    secs <= 3 -> Color(0xE67F1D1D)
+                                    secs <= 5 -> Color(0xE678350F)
+                                    else -> Color(0xE60B291E)
+                                }
+                                val pillBorder = when {
+                                    state.isTimebankActive -> Color(0xFFF59E0B)
+                                    state.isDisconnectGrace -> PokerColors.SignalFair
+                                    secs <= 3 -> PokerColors.CrimsonFold
+                                    secs <= 5 -> PokerColors.Gold
+                                    else -> PokerColors.EmeraldAction
+                                }
+                                val timerLabel = when {
+                                    state.isDisconnectGrace -> "RECONNECT • ${secs}s"
+                                    state.isTimebankActive -> "TIMEBANK • ${secs}s"
+                                    else -> "YOUR TURN • ${secs}s"
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(pillBg)
+                                            .border(1.2.dp, pillBorder, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = timerLabel,
+                                            color = if (state.isTimebankActive) PokerColors.Gold else Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (!state.isTimebankActive && !state.isDisconnectGrace && tbMs > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xE62E2208))
+                                                .border(1.2.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                                                .clickable(enabled = enabled) { onActivateTimebank() }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = "+TB ${tbSecs}s",
+                                                color = PokerColors.Gold,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showImBackCta) {
                                 Button(
-                                    onClick = { onRit(true) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                    onClick = { onToggleSitOut(false) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PokerColors.Gold,
+                                        contentColor = Color(0xFF1A1304),
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
                                     modifier = Modifier.height(32.dp),
-                                ) { Text("Run It Twice: YES", color = Color.White, fontSize = 12.sp, maxLines = 1) }
-                                OutlinedButton(
-                                    onClick = { onRit(false) },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp),
-                                ) { Text("Once", color = Color.White, fontSize = 12.sp, maxLines = 1) }
+                                ) {
+                                    Text("I'm Back", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                }
                             }
-                        }
-                        if (state.rabbitHuntAvailable) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xCC0A1C15))
-                                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
-                                    .clickable { onRabbitHunt() }
-                                    .padding(horizontal = 14.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Rabbit Hunt Peek",
-                                    color = PokerColors.Gold,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                        if (showMuckPending) {
-                            val isPlo = state.variant == com.example.clubpoker.proto.GameVariant.PLO4 ||
-                                (hero?.holeCards?.size ?: 0) > 2
-                            Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xCC091913))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                val chipColors = FilterChipDefaults.filterChipColors(
-                                    containerColor = Color(0xFF132E23),
-                                    labelColor = Color.White,
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onShowCards(ShowMask.FIRST, 0) },
-                                    colors = chipColors,
-                                    label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.height(28.dp),
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onShowCards(ShowMask.SECOND, 0) },
-                                    colors = chipColors,
-                                    label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.height(28.dp),
-                                )
-                                if (isPlo) {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { onShowCards(ShowMask.CUSTOM, 0b0100) },
-                                        colors = chipColors,
-                                        label = { Text("Show 3", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                        modifier = Modifier.height(28.dp),
+
+                            if (state.ritOffered && isRitEligible) {
+                                val ritSecs = formatCountdownSeconds(state.ritRemainingMs)
+                                val ritProgress = (state.ritRemainingMs.toFloat() / 8000f).coerceIn(0f, 1f)
+                                Column(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xCC0A1C15))
+                                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = if (ritSecs > 0) "Run It Twice? • ${ritSecs}s" else "Run It Twice?",
+                                        color = PokerColors.Gold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
                                     )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { onShowCards(ShowMask.CUSTOM, 0b1000) },
-                                        colors = chipColors,
-                                        label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                        modifier = Modifier.height(28.dp),
+                                    if (state.ritRemainingMs > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { ritProgress },
+                                            color = PokerColors.Gold,
+                                            trackColor = Color(0x33FFFFFF),
+                                            modifier = Modifier
+                                                .width(136.dp)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(999.dp)),
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { onRit(true) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp),
+                                        ) { Text("YES", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                        OutlinedButton(
+                                            onClick = { onRit(false) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp),
+                                        ) { Text("Once", color = Color.White, fontSize = 11.5.sp, maxLines = 1) }
+                                    }
+                                }
+                            }
+
+                            if (state.rabbitHuntAvailable) {
+                                val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xCC0A1C15))
+                                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                                        .clickable { onRabbitHunt() }
+                                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (postSecs > 0) "Rabbit Hunt • ${postSecs}s" else "Rabbit Hunt Peek",
+                                        color = PokerColors.Gold,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onShowCards(ShowMask.BOTH, 0) },
-                                    colors = chipColors,
-                                    label = {
+                            }
+
+                            if (showMuckPending) {
+                                val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
+                                val isPlo = state.variant == com.example.clubpoker.proto.GameVariant.PLO4 ||
+                                    hero.holeCards.size > 2
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (postSecs > 0) {
                                         Text(
-                                            text = if (isPlo) "Show All" else "Show Both",
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
+                                            text = "Show Cards? • ${postSecs}s",
+                                            color = PokerColors.Gold,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
                                         )
-                                    },
-                                    modifier = Modifier.height(28.dp),
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onShowCards(ShowMask.MUCK, 0) },
-                                    colors = chipColors,
-                                    label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.height(28.dp),
-                                )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .horizontalScroll(rememberScrollState())
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xCC091913))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        val chipColors = FilterChipDefaults.filterChipColors(
+                                            containerColor = Color(0xFF132E23),
+                                            labelColor = Color.White,
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { onShowCards(ShowMask.FIRST, 0) },
+                                            colors = chipColors,
+                                            label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                            modifier = Modifier.height(28.dp),
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { onShowCards(ShowMask.SECOND, 0) },
+                                            colors = chipColors,
+                                            label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                            modifier = Modifier.height(28.dp),
+                                        )
+                                        if (isPlo) {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { onShowCards(ShowMask.CUSTOM, 0b0100) },
+                                                colors = chipColors,
+                                                label = { Text("Show 3", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                                modifier = Modifier.height(28.dp),
+                                            )
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { onShowCards(ShowMask.CUSTOM, 0b1000) },
+                                                colors = chipColors,
+                                                label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                                modifier = Modifier.height(28.dp),
+                                            )
+                                        }
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { onShowCards(ShowMask.BOTH, 0) },
+                                            colors = chipColors,
+                                            label = {
+                                                Text(
+                                                    text = if (isPlo) "Show All" else "Show Both",
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                            },
+                                            modifier = Modifier.height(28.dp),
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { onShowCards(ShowMask.MUCK, 0) },
+                                            colors = chipColors,
+                                            label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                            modifier = Modifier.height(28.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                // FULL-AREA Fanned Hero Hole Cards resting on the personal felt mat (auto-squeeze for prompts)
-                if (hero != null && hero.holeCards.isNotEmpty()) {
-                    val heroWinningCards = if (hero.seat in state.winningSeatIndices && state.winningCardsAll.isNotEmpty()) {
-                        state.winningCardsAll
-                    } else {
-                        emptySet()
-                    }
-                    val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
-                        hideByDefaultPref = if (state.isAllInRunout && hero.status != SeatStatus.FOLDED) false else displayPrefs.hideHoleCardsByDefault,
-                        heroAlreadyShown = heroAlreadyShown,
-                        showMuckChoice = state.showMuckChoice,
-                        decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
-                        hasWinningCombo = heroWinningCards.isNotEmpty(),
-                        showMuckCustomMask = state.showMuckCustomMask,
-                    )
-                    val canDragToFold = state.isHeroTurn && toCall > 0L && enabled
-                    val isTwoCard = hero.holeCards.size == 2
-
-                    PeekableHoleCardTray(
-                        cards = hero.holeCards,
-                        handId = state.handId,
-                        hideByDefault = hideCards,
-                        dimmed = heroMucked,
-                        fourColorDeck = displayPrefs.fourColorDeck,
-                        hapticsEnabled = displayPrefs.hapticsEnabled,
-                        soundEnabled = displayPrefs.soundEffectsEnabled,
-                        feedback = feedback,
-                        canDragToFold = canDragToFold,
-                        onFoldByMuck = { onAction(ActionKind.FOLD, 0L) },
-                        canDoubleTapCheck = canDoubleTapCheck,
-                        onDoubleTapCheck = { onAction(ActionKind.CHECK, 0L) },
-                        highlightedCards = heroWinningCards,
-                        forcedRevealedIndices = forcedRevealed,
-                        cardWidth = animatedCardW,
-                        cardHeight = animatedCardH,
-                        cardSpacing = if (isTwoCard) (-20).dp else (-4).dp,
-                        fanAngleDeg = if (isTwoCard) 7.5f else 3f,
-                        showPeekHint = false,
+                    // TIER 2: Middle Play Zone (Fanned Hole Cards / Rebuy CTA — non-overlapping with Wheel & Tier 3)
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 24.dp)
-                            .zIndex(5f),
-                    )
-                } else if (showRebuyCta) {
-                    Button(
-                        onClick = onOpenTopUp,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PokerColors.Gold,
-                            contentColor = Color(0xFF1A1304),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
-                        modifier = Modifier.align(Alignment.Center),
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("Rebuy Chips", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (hero != null && hero.holeCards.isNotEmpty()) {
+                            val heroWinningCards = if (hero.seat in state.winningSeatIndices && state.winningCardsAll.isNotEmpty()) {
+                                state.winningCardsAll
+                            } else {
+                                emptySet()
+                            }
+                            val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
+                                hideByDefaultPref = if (state.isAllInRunout && hero.status != SeatStatus.FOLDED) false else displayPrefs.hideHoleCardsByDefault,
+                                heroAlreadyShown = heroAlreadyShown,
+                                showMuckChoice = state.showMuckChoice,
+                                decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
+                                hasWinningCombo = heroWinningCards.isNotEmpty(),
+                                showMuckCustomMask = state.showMuckCustomMask,
+                            )
+                            val canDragToFold = computeCanDragToFold(
+                                isHeroTurn = state.isHeroTurn,
+                                heroStatus = hero.status,
+                                pendingAction = state.pendingActionMsgId != null,
+                            )
+                            val isTwoCard = hero.holeCards.size == 2
+
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = cardsHorizontalBiasOffsetDp)
+                                    .zIndex(5f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PeekableHoleCardTray(
+                                    cards = hero.holeCards,
+                                    handId = state.handId,
+                                    hideByDefault = hideCards,
+                                    dimmed = heroMucked,
+                                    fourColorDeck = displayPrefs.fourColorDeck,
+                                    hapticsEnabled = displayPrefs.hapticsEnabled,
+                                    soundEnabled = displayPrefs.soundEffectsEnabled,
+                                    feedback = feedback,
+                                    canDragToFold = canDragToFold,
+                                    onFoldByMuck = { onAction(ActionKind.FOLD, 0L) },
+                                    canDoubleTapCheck = canDoubleTapCheck,
+                                    onDoubleTapCheck = { onAction(ActionKind.CHECK, 0L) },
+                                    highlightedCards = heroWinningCards,
+                                    forcedRevealedIndices = forcedRevealed,
+                                    cardWidth = animatedCardW,
+                                    cardHeight = animatedCardH,
+                                    cardSpacing = cardsLayout.cardSpacingDp.dp,
+                                    fanAngleDeg = if (isTwoCard) 7.5f else 3f,
+                                    showPeekHint = hideCards && !state.isAllInRunout,
+                                )
+
+                                if (canDragToFold) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .offset(y = (-14).dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xAA0A1C15))
+                                            .border(0.8.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 7.dp, vertical = 1.dp),
+                                    ) {
+                                        Text(
+                                            text = "↑ FOLD",
+                                            color = PokerColors.GoldSoft,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (showRebuyCta) {
+                            Button(
+                                onClick = onOpenTopUp,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = Color(0xFF1A1304),
+                                ),
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                            ) {
+                                Text("Rebuy Chips", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                        }
+                    }
+
+                    // TIER 3: Dedicated Bottom Whisper Bar (24.dp height, zero overlap with cards or wheel)
+                    val actingName = state.actingSeat?.let { sIdx ->
+                        state.seats.firstOrNull { it.seat == sIdx }?.displayName?.ifBlank { "Seat ${sIdx + 1}" }
+                    }
+                    val footerText = computeRealFeltWhisperText(
+                        isHeroTurn = state.isHeroTurn,
+                        toCall = toCall,
+                        hasCards = hasCardsInHand,
+                        postHandRemainingMs = state.postHandRemainingMs,
+                        street = state.street,
+                        isPaused = state.isPaused,
+                        tableTerminated = state.tableTerminated,
+                        heroSeated = hero != null,
+                        actingPlayerName = actingName,
+                        seatedCount = state.seatedCount,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(24.dp)
+                            .background(Color(0x5506140E))
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = footerText,
+                            color = if (state.isHeroTurn) PokerColors.GoldSoft else PokerColors.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
-                // Subtle bottom-edge status or contextual gesture whisper
-                val footerText = when {
-                    state.isHeroTurn && toCall == 0L -> "Double-tap felt to check • Flick or tap wheel to bet"
-                    state.isHeroTurn && toCall > 0L -> "Flick or tap wheel to call/raise • Flick cards up to fold"
-                    state.tableTerminated -> "Table closed"
-                    state.isPaused -> "Table paused"
-                    hero == null -> "Tap any '+ Sit' seat to join the table"
-                    state.actingSeat != null -> {
-                        val name = state.seats.firstOrNull { it.seat == state.actingSeat }?.displayName
-                            ?.ifBlank { "Seat ${state.actingSeat + 1}" } ?: "player"
-                        "Waiting for $name to act..."
-                    }
-                    state.street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
-                    state.seatedCount < 2 -> "Waiting for another player to sit..."
-                    else -> "Waiting for next hand..."
-                }
-                Text(
-                    text = footerText,
-                    color = if (state.isHeroTurn) PokerColors.GoldSoft else Color(0xB3DCE8E0),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                // Subtle `?` Guide reopen pill in upper-right corner of the personal felt mat
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 6.dp, start = 12.dp, end = 12.dp),
-                )
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 8.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC0D211A))
+                        .border(1.dp, PokerColors.Gold, CircleShape)
+                        .clickable { onOpenGuide() }
+                        .zIndex(25f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "?",
+                        color = PokerColors.Gold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
             }
         }
 
@@ -1084,7 +1443,7 @@ internal fun RadialBettingWheel(
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val outerR = size.width / 2f
-                val innerR = outerR * 0.48f
+                val innerR = outerR * 0.44f
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1182,8 +1541,8 @@ internal fun RadialBettingWheel(
                             val wedgeIdx = computeRadialWedgeIndex(a, wedges.size)
                             when {
                                 wedgeIdx in wedges.indices -> onSelectWedge(wedges[wedgeIdx])
-                                a in 148f..205f -> onStepDown()
-                                a <= 32f || a >= 335f -> onStepUp()
+                                a in 154f..205f -> onStepDown()
+                                a <= 26f || a >= 335f -> onStepUp()
                             }
                         }
                     }
@@ -1191,16 +1550,16 @@ internal fun RadialBettingWheel(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val labelRadiusDp = wheelSize * 0.355f
-        val sideOffsetDp = wheelSize * 0.36f
-        val centerChipDp = wheelSize * 0.45f
+        val labelRadiusDp = wheelSize * 0.365f
+        val sideOffsetDp = wheelSize * 0.365f
+        val centerChipDp = wheelSize * 0.42f
 
         // Midnight Emerald, Obsidian Slate & Champagne Gold casino wheel (matches table & room theme)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width / 2f
             val cy = size.height / 2f
             val outerR = size.minDimension / 2f
-            val innerR = outerR * 0.48f
+            val innerR = outerR * 0.44f
             val ringMidR = (outerR + innerR) / 2f
             val ringThick = outerR - innerR - 4.dp.toPx()
 
@@ -1233,8 +1592,8 @@ internal fun RadialBettingWheel(
             val sideArcSize = Size(ringMidR * 2f, ringMidR * 2f)
             drawArc(
                 color = Color(0xFF133327),
-                startAngle = 152f,
-                sweepAngle = 46f,
+                startAngle = 156f,
+                sweepAngle = 42f,
                 useCenter = false,
                 topLeft = sideArcTopLeft,
                 size = sideArcSize,
@@ -1243,7 +1602,7 @@ internal fun RadialBettingWheel(
             drawArc(
                 color = Color(0xFF133327),
                 startAngle = -18f,
-                sweepAngle = 46f,
+                sweepAngle = 42f,
                 useCenter = false,
                 topLeft = sideArcTopLeft,
                 size = sideArcSize,
@@ -1332,17 +1691,19 @@ internal fun RadialBettingWheel(
         }
 
         // Side − and + labels in champagne gold
+        val sideFontSp = if (wheelSize >= 180.dp) 22.sp else 19.sp
+        val wedgeFontSp = if (wheelSize >= 180.dp) 13.sp else 11.5.sp
         Text(
             text = "−",
             color = PokerColors.Gold,
-            fontSize = 20.sp,
+            fontSize = sideFontSp,
             fontWeight = FontWeight.Black,
             modifier = Modifier.offset(x = -sideOffsetDp, y = 2.dp),
         )
         Text(
             text = "+",
             color = PokerColors.Gold,
-            fontSize = 20.sp,
+            fontSize = sideFontSp,
             fontWeight = FontWeight.Black,
             modifier = Modifier.offset(x = sideOffsetDp, y = 2.dp),
         )
@@ -1364,8 +1725,8 @@ internal fun RadialBettingWheel(
                 Text(
                     text = wedge.label,
                     color = if (isSelected) Color(0xFF08140F) else Color(0xFFE6EFEA),
-                    fontSize = 12.sp,
-                    lineHeight = 12.sp,
+                    fontSize = wedgeFontSp,
+                    lineHeight = wedgeFontSp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     softWrap = false,
@@ -1403,19 +1764,19 @@ internal fun RadialBettingWheel(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = spec.title,
+                    text = "↑ ${spec.title.uppercase()}",
                     color = centerTitleColor,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 13.sp,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = 12.sp,
                     maxLines = 1,
                 )
                 Text(
                     text = spec.amountLabel,
                     color = Color.White,
-                    fontSize = 16.5.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Black,
-                    lineHeight = 18.sp,
+                    lineHeight = 17.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

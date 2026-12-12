@@ -2,6 +2,7 @@ package com.example.clubpoker.ui.clubs
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.ClubMemberItem
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.PokerApiClient
@@ -74,6 +76,7 @@ fun ClubMembersSheet(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var busyUserId by remember { mutableStateOf<Long?>(null) }
     var removeTarget by remember { mutableStateOf<ClubMemberItem?>(null) }
+    var roleChangeTarget by remember { mutableStateOf<ClubMemberItem?>(null) }
 
     fun loadRoster() {
         scope.launch {
@@ -241,6 +244,9 @@ fun ClubMembersSheet(
                     items(members, key = { "member_${it.userId}" }) { member ->
                         val isTargetOwner = member.role.equals("Owner", ignoreCase = true)
                         val isTargetManager = member.role.equals("Manager", ignoreCase = true)
+                        val canChangeRole = club.isOwner &&
+                            member.userId != session.userId &&
+                            !isTargetOwner
                         val canRemove = member.userId != session.userId &&
                             !isTargetOwner &&
                             (club.isOwner || (club.isManager && !isTargetManager))
@@ -254,7 +260,7 @@ fun ClubMembersSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 PokerAvatarBadge(
@@ -276,13 +282,23 @@ fun ClubMembersSheet(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isTargetOwner) PokerColors.GoldSoft else PokerColors.SurfaceDark)
+                                                .background(
+                                                    when {
+                                                        isTargetOwner -> PokerColors.GoldSoft
+                                                        isTargetManager -> Color(0x331D8A5E)
+                                                        else -> PokerColors.SurfaceDark
+                                                    },
+                                                )
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         ) {
                                             Text(
                                                 text = member.role,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isTargetOwner) PokerColors.Gold else PokerColors.TextMuted,
+                                                color = when {
+                                                    isTargetOwner -> PokerColors.Gold
+                                                    isTargetManager -> PokerColors.SignalGood
+                                                    else -> PokerColors.TextMuted
+                                                },
                                                 fontWeight = FontWeight.Bold,
                                             )
                                         }
@@ -292,6 +308,30 @@ fun ClubMembersSheet(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = PokerColors.TextMuted,
                                     )
+                                }
+
+                                if (canChangeRole) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isTargetManager) Color(0xFF1E2D26) else PokerColors.GoldSoft)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isTargetManager) PokerColors.TextMuted.copy(alpha = 0.35f) else PokerColors.Gold.copy(alpha = 0.65f),
+                                                shape = RoundedCornerShape(8.dp),
+                                            )
+                                            .clickable(enabled = busyUserId == null) {
+                                                roleChangeTarget = member
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = if (isTargetManager) "Revoke Mgr" else "Make Mgr",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isTargetManager) PokerColors.TextMuted else PokerColors.Gold,
+                                        )
+                                    }
                                 }
 
                                 if (canRemove) {
@@ -346,6 +386,59 @@ fun ClubMembersSheet(
             },
             dismissButton = {
                 TextButton(onClick = { removeTarget = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val roleTarget = roleChangeTarget
+    if (roleTarget != null) {
+        val currentlyManager = roleTarget.role.equals("Manager", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { roleChangeTarget = null },
+            containerColor = PokerColors.SurfaceDark,
+            title = {
+                Text(if (currentlyManager) "Revoke Manager Role?" else "Appoint ${roleTarget.nickname} as Manager?")
+            },
+            text = {
+                Text(
+                    if (currentlyManager) {
+                        "${roleTarget.nickname} will become a regular club member and will no longer manage tables, members, or ledger exports in ${club.name}."
+                    } else {
+                        "Managers can launch and moderate tables (using owner credits), approve or remove regular members, and view the club ledger. They cannot delete the club, appoint other managers, fund hosting credits, or close ledger cycles."
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        roleChangeTarget = null
+                        scope.launch {
+                            busyUserId = roleTarget.userId
+                            val call = if (currentlyManager) {
+                                api.revokeClubManager(session.serverUrl, session.accessToken, club.clubId, roleTarget.userId)
+                            } else {
+                                api.appointClubManager(session.serverUrl, session.accessToken, club.clubId, roleTarget.userId)
+                            }
+                            call
+                                .onSuccess { loadRoster() }
+                                .onFailure { errorMessage = it.message }
+                            busyUserId = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (currentlyManager) PokerColors.CrimsonFold else PokerColors.EmeraldAction,
+                    ),
+                ) {
+                    Text(
+                        text = if (currentlyManager) "Revoke Manager" else "Make Manager",
+                        color = Color.White,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { roleChangeTarget = null }) {
                     Text("Cancel")
                 }
             },

@@ -96,6 +96,7 @@ import com.example.clubpoker.ui.billing.formatCredits
 import com.example.clubpoker.ui.common.ActiveServerPill
 import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
 import com.example.clubpoker.ui.common.PokerAvatarBadge
+import com.example.clubpoker.ui.notifications.NotificationBellButton
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -129,7 +130,9 @@ fun LobbyScreen(
     session: UserSession,
     recentCodes: List<String>,
     recentTables: List<RecentTableEntry> = emptyList(),
-    onAvatarUpdated: (String?) -> Unit = {},
+    unreadNotificationsCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onProfileUpdated: (String, String?) -> Unit = { _, _ -> },
     onOpenTable: (tableIdOrCode: String, roomCode: String?, tableName: String?, numericTableId: Long?) -> Unit,
     onOpenClubs: () -> Unit = {},
     onOpenBilling: () -> Unit = {},
@@ -164,9 +167,16 @@ fun LobbyScreen(
             statusError = null
             api.getWalletCentiCredits(session.serverUrl, session.accessToken)
                 .onSuccess { walletCenti = it }
-            api.getMyAvatar(session.serverUrl, session.accessToken)
+            api.getMyProfile(session.serverUrl, session.accessToken)
                 .onSuccess { fetched ->
-                    if (fetched != session.avatarId) onAvatarUpdated(fetched)
+                    val nameChanged = fetched.displayName.isNotEmpty() && fetched.displayName != session.displayName
+                    val avatarChanged = fetched.avatarId != session.avatarId
+                    if (nameChanged || avatarChanged) {
+                        onProfileUpdated(
+                            fetched.displayName.ifEmpty { session.displayName },
+                            fetched.avatarId,
+                        )
+                    }
                 }
             api.listActiveTables(session.serverUrl, session.accessToken)
                 .onSuccess { activeTables = it }
@@ -273,6 +283,10 @@ fun LobbyScreen(
                                 onClick = { showSwitchServerDialog = true },
                             )
                         }
+                        NotificationBellButton(
+                            unreadCount = unreadNotificationsCount,
+                            onClick = onOpenNotifications,
+                        )
                         IconButton(onClick = onSignOut) {
                             Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign Out", tint = PokerColors.TextMuted)
                         }
@@ -804,9 +818,11 @@ fun LobbyScreen(
             displayName = session.displayName,
             currentAvatarId = session.avatarId,
             onDismiss = { showAvatarPicker = false },
-            onSaveAvatar = { chosen ->
-                api.updateMyAvatar(session.serverUrl, session.accessToken, chosen)
-                    .onSuccess { saved -> onAvatarUpdated(saved) }
+            onSaveProfile = { nextName, chosenAvatar ->
+                api.updateMyProfile(session.serverUrl, session.accessToken, nextName, chosenAvatar)
+                    .onSuccess { saved ->
+                        onProfileUpdated(saved.displayName.ifEmpty { nextName }, saved.avatarId)
+                    }
             },
         )
     }
@@ -1016,6 +1032,7 @@ private fun CreateTableBottomSheet(
     var minBuyinText by remember { mutableStateOf(saved.minBuyin.toString()) }
     var maxBuyinText by remember { mutableStateOf(saved.maxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
+    var timebankInitialMs by remember { mutableLongStateOf(saved.timebankInitialMs) }
     var disconnectGraceMs by remember { mutableLongStateOf(saved.disconnectGraceMs) }
     var allowRit by remember { mutableStateOf(saved.allowRunItTwice) }
     var allowRabbit by remember { mutableStateOf(saved.allowRabbitHunt) }
@@ -1157,6 +1174,32 @@ private fun CreateTableBottomSheet(
                 }
             }
 
+            if (actionClockMs != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Timebank:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                        listOf(0L to "Off", 15_000L to "15s", 30_000L to "30s", 60_000L to "60s").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = timebankInitialMs == ms,
+                                onClick = { timebankInitialMs = ms },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Replenishes every 10 hands",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                    )
+                }
+            }
+
             // Disconnect Grace presets
             Row(
                 modifier = Modifier
@@ -1260,6 +1303,8 @@ private fun CreateTableBottomSheet(
                             allowRabbitHunt = allowRabbit,
                             allowUtgStraddle = allowUtgStraddle,
                             allowMississippiStraddle = allowMissStraddle,
+                            timebankInitialMs = if (actionClockMs != null) timebankInitialMs else 0L,
+                            timebankReplenishHands = 10,
                         )
                         api.createStandaloneTable(session.serverUrl, session.accessToken, params)
                             .onSuccess {
@@ -1277,6 +1322,7 @@ private fun CreateTableBottomSheet(
                                         allowRabbitHunt = allowRabbit,
                                         allowUtgStraddle = allowUtgStraddle,
                                         allowMississippiStraddle = allowMissStraddle,
+                                        timebankInitialMs = timebankInitialMs,
                                     ),
                                 )
                                 onCreated(it, trimmedName)

@@ -75,6 +75,13 @@ class AuthSessionManager(
         }
     }
 
+    fun saveProfile(displayName: String, avatarId: String?) {
+        synchronized(stateLock) {
+            sessionStore.saveProfile(displayName, avatarId)
+            _sessionFlow.value = sessionStore.load()
+        }
+    }
+
     fun clearSession() {
         synchronized(stateLock) {
             inFlightRefresh = null

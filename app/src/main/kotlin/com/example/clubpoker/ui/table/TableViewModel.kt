@@ -13,6 +13,7 @@ import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.ChatContent
+import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.TableDeltaKind
@@ -265,13 +266,7 @@ class TableViewModel(
         timerJob = viewModelScope.launch {
             while (isActive) {
                 delay(250L)
-                _uiState.update { st ->
-                    if (st.actingSeat != null && st.turnRemainingMs > 0 && !st.isPaused) {
-                        st.copy(turnRemainingMs = (st.turnRemainingMs - 250).coerceAtLeast(0))
-                    } else {
-                        st
-                    }
-                }
+                _uiState.update { st -> TableStateReducer.advanceTimersTick(st, 250) }
             }
         }
     }
@@ -390,6 +385,28 @@ class TableViewModel(
             if (_uiState.value.pendingActionMsgId == msgId) {
                 _uiState.update { it.copy(pendingActionMsgId = null) }
                 showTransientNotice("Action timed out")
+            }
+        }
+    }
+
+    fun activateTimebank() {
+        val st = _uiState.value
+        val hero = st.heroSeat ?: return
+        if (!st.isHeroTurn || st.isTimebankActive || st.isDisconnectGrace || hero.timebankRemainingMs <= 0) {
+            return
+        }
+        val msgId = ws.sendActivateTimebank(st.handId, st.turnToken)
+        if (msgId == null) {
+            showTransientNotice("Not connected — timebank not activated")
+            return
+        }
+        _uiState.update { it.copy(pendingActionMsgId = msgId) }
+        pendingActionTimeoutJob?.cancel()
+        pendingActionTimeoutJob = viewModelScope.launch {
+            delay(5_000L)
+            if (_uiState.value.pendingActionMsgId == msgId) {
+                _uiState.update { it.copy(pendingActionMsgId = null) }
+                showTransientNotice("Timebank request timed out")
             }
         }
     }
@@ -684,8 +701,63 @@ class TableViewModel(
 
     fun queueBombPot() {
         val ante = (_uiState.value.bigBlind * 2).coerceAtLeast(20L)
-        ws.sendFloorBombPot(ante = ante, doubleBoard = false)
-        showTransientNotice("Bomb Pot queued (ante $ante)")
+        queueBombPot(ante = ante, doubleBoard = false)
+    }
+
+    fun queueBombPot(ante: Long, doubleBoard: Boolean) {
+        ws.sendFloorBombPot(ante = ante.coerceAtLeast(1L), doubleBoard = doubleBoard)
+        val suffix = if (doubleBoard) ", double board" else ""
+        showTransientNotice("Bomb Pot queued (ante $ante$suffix)")
+    }
+
+    fun sendFloorCommand(command: FloorCommand) {
+        val msgId = ws.sendFloorCommand(command)
+        if (msgId == null) {
+            showTransientNotice("Not connected — floor command not sent")
+        }
+    }
+
+    fun kickPlayer(userId: Long, seat: Int, reason: String = "Removed by floor") {
+        val msgId = ws.sendFloorKick(
+            userId = userId,
+            seat = seat,
+            banFromClub = false,
+            reason = reason.trim().ifBlank { "Removed by floor" },
+        )
+        if (msgId == null) {
+            showTransientNotice("Not connected — could not remove player")
+        } else {
+            showTransientNotice("Removing Seat ${seat + 1} from table (can rejoin)")
+        }
+    }
+
+    fun forceSitOut(userId: Long, seat: Int) {
+        val msgId = ws.sendFloorForceSitOut(userId = userId, seat = seat)
+        if (msgId == null) {
+            showTransientNotice("Not connected — could not sit out player")
+        } else {
+            showTransientNotice("Sitting out Seat ${seat + 1}")
+        }
+    }
+
+    fun adjustStack(seat: Int, delta: Long, reason: String = "Floor adjustment") {
+        if (delta == 0L) return
+        val msgId = ws.sendFloorAdjustStack(seat = seat, delta = delta, reason = reason)
+        if (msgId == null) {
+            showTransientNotice("Not connected — could not adjust stack")
+        } else {
+            val sign = if (delta > 0L) "+$delta" else "$delta"
+            showTransientNotice("Stack adjustment ($sign) queued for Seat ${seat + 1}")
+        }
+    }
+
+    fun approveBuyIn(requestId: String, userId: Long, amount: Long, approved: Boolean) {
+        val msgId = ws.sendFloorApproveBuyIn(requestId = requestId, userId = userId, amount = amount, approved = approved)
+        if (msgId == null) {
+            showTransientNotice("Not connected — buy-in decision not sent")
+        } else {
+            showTransientNotice(if (approved) "Buy-in approved" else "Buy-in rejected")
+        }
     }
 
     fun toggleStraddle(enabled: Boolean) {

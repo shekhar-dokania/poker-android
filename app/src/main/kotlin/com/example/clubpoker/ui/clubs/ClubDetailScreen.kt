@@ -79,6 +79,7 @@ fun ClubDetailScreen(
     api: PokerApiClient,
     session: UserSession,
     club: ClubSummary,
+    initialOpenMembers: Boolean = false,
     onOpenTable: (tableId: Long, tableName: String) -> Unit,
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit,
@@ -117,6 +118,12 @@ fun ClubDetailScreen(
 
     LaunchedEffect(club.clubId, session.accessToken, session.serverUrl) {
         refreshClubTables()
+    }
+
+    LaunchedEffect(initialOpenMembers, club.clubId) {
+        if (initialOpenMembers && club.isAdminOrManager) {
+            showMembersSheet = true
+        }
     }
 
     Scaffold(

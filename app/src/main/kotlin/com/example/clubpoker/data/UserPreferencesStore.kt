@@ -29,6 +29,7 @@ data class TableCreationDefaults(
     val allowRabbitHunt: Boolean = true,
     val allowUtgStraddle: Boolean = false,
     val allowMississippiStraddle: Boolean = false,
+    val timebankInitialMs: Long = 30_000L,
 )
 
 enum class TableControlMode(val key: String) {
@@ -53,6 +54,7 @@ data class GameplayDisplayPrefs(
     val radialWheelPosY: Float = 0.08f,
     val chatFabOnLeft: Boolean = false,
     val chatMuted: Boolean = false,
+    val hasSeenRealFeltGuide: Boolean = false,
 )
 
 class UserPreferencesStore(private val prefs: SharedPreferences) {
@@ -72,6 +74,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         radialWheelPosY = prefs.getFloat(KEY_RADIAL_WHEEL_Y, 0.08f).coerceIn(0f, 1f),
         chatFabOnLeft = prefs.getBoolean(KEY_CHAT_FAB_ON_LEFT, false),
         chatMuted = prefs.getBoolean(KEY_CHAT_MUTED, false),
+        hasSeenRealFeltGuide = prefs.getBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, false),
     )
 
     fun setFourColorDeck(enabled: Boolean) {
@@ -113,6 +116,14 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_CHAT_MUTED, muted).apply()
     }
 
+    fun setHasSeenRealFeltGuide(seen: Boolean) {
+        prefs.edit().putBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, seen).apply()
+    }
+
+    fun markRealFeltGuideSeen() {
+        setHasSeenRealFeltGuide(true)
+    }
+
     fun loadBuyInPreference(): BuyInPreference =
         BuyInPreference.fromKey(prefs.getString(KEY_BUYIN_PREF, BuyInPreference.MAX.key))
 
@@ -148,6 +159,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             allowRabbitHunt = prefs.getBoolean(KEY_TBL_RABBIT, true),
             allowUtgStraddle = prefs.getBoolean(KEY_TBL_UTG_STRADDLE, false),
             allowMississippiStraddle = prefs.getBoolean(KEY_TBL_MISS_STRADDLE, false),
+            timebankInitialMs = prefs.getLong(KEY_TBL_TIMEBANK_INITIAL_MS, 30_000L).coerceIn(0L, 120_000L),
         )
     }
 
@@ -165,6 +177,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             .putBoolean(KEY_TBL_RABBIT, defaults.allowRabbitHunt)
             .putBoolean(KEY_TBL_UTG_STRADDLE, defaults.allowUtgStraddle)
             .putBoolean(KEY_TBL_MISS_STRADDLE, defaults.allowMississippiStraddle)
+            .putLong(KEY_TBL_TIMEBANK_INITIAL_MS, defaults.timebankInitialMs.coerceIn(0L, 120_000L))
             .apply()
     }
 
@@ -179,6 +192,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_RADIAL_WHEEL_Y = "radial_wheel_pos_y"
         private const val KEY_CHAT_FAB_ON_LEFT = "chat_fab_on_left"
         private const val KEY_CHAT_MUTED = "chat_muted"
+        private const val KEY_HAS_SEEN_REAL_FELT_GUIDE = "has_seen_real_felt_guide"
         private const val KEY_BUYIN_PREF = "buyin_pref"
 
         private const val KEY_TBL_VARIANT = "tbl_variant"
@@ -193,5 +207,6 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_TBL_RABBIT = "tbl_rabbit"
         private const val KEY_TBL_UTG_STRADDLE = "tbl_utg_straddle"
         private const val KEY_TBL_MISS_STRADDLE = "tbl_miss_straddle"
+        private const val KEY_TBL_TIMEBANK_INITIAL_MS = "tbl_timebank_initial_ms"
     }
 }

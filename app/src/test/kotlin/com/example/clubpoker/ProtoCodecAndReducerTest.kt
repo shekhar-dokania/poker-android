@@ -1,6 +1,8 @@
 package com.example.clubpoker
 
 import com.example.clubpoker.data.GameplayDisplayPrefs
+import com.example.clubpoker.data.TableCreationDefaults
+import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.proto.ActionAck
 import com.example.clubpoker.proto.ActionApplied
 import com.example.clubpoker.proto.ActionKind
@@ -10,6 +12,7 @@ import com.example.clubpoker.proto.ChatContent
 import com.example.clubpoker.proto.ChatEvent
 import com.example.clubpoker.proto.DealEvent
 import com.example.clubpoker.proto.DoubleBoardAwardEvent
+import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.proto.ProtoCodec
@@ -971,5 +974,237 @@ class ProtoCodecAndReducerTest {
         )
         assertEquals(0, whileMuted.unreadChatCount)
         assertNull(whileMuted.latestChatPreview)
+    }
+
+    @Test
+    fun decodeTableSnapshotTimebankAndPostHandFieldsAndAwardTimeout() {
+        fun writeVarint(out: ByteArrayOutputStream, value: Long) {
+            var v = value
+            while ((v and 0x7FL.inv()) != 0L) {
+                out.write(((v and 0x7F) or 0x80).toInt())
+                v = v ushr 7
+            }
+            out.write((v and 0x7F).toInt())
+        }
+
+        // TableSnapshot: field 8 hand_id=77, field 9 street=SHOWDOWN(5), field 31 post_hand_remaining_ms=4250, field 32 is_timebank_active=true
+        val snapBytes = ByteArrayOutputStream().apply {
+            writeVarint(this, (8 shl 3).toLong()); writeVarint(this, 77L)
+            writeVarint(this, (9 shl 3).toLong()); writeVarint(this, Street.SHOWDOWN.wire.toLong())
+            writeVarint(this, (31 shl 3).toLong()); writeVarint(this, 4250L)
+            writeVarint(this, (32 shl 3).toLong()); writeVarint(this, 1L)
+        }.toByteArray()
+        val envSnapBytes = ByteArrayOutputStream().apply {
+            writeVarint(this, (1 shl 3).toLong()); writeVarint(this, 12L)
+            writeVarint(this, ((3 shl 3) or 2).toLong()); writeVarint(this, snapBytes.size.toLong())
+            write(snapBytes)
+        }.toByteArray()
+
+        val decodedSnap = (ProtoCodec.decodeServerEnvelope(envSnapBytes).payload as ServerPayload.Snapshot).snapshot
+        assertEquals(77L, decodedSnap.handId)
+        assertEquals(4250, decodedSnap.postHandRemainingMs)
+        assertTrue(decodedSnap.isTimebankActive)
+
+        // DoubleBoardAwardEvent: field 3 post_hand_timeout_ms = 5000
+        val awardBody = ByteArrayOutputStream().apply {
+            writeVarint(this, (3 shl 3).toLong()); writeVarint(this, 5000L)
+        }.toByteArray()
+        val deltaBody = ByteArrayOutputStream().apply {
+            writeVarint(this, (1 shl 3).toLong()); writeVarint(this, 77L)
+            writeVarint(this, ((5 shl 3) or 2).toLong()); writeVarint(this, awardBody.size.toLong())
+            write(awardBody)
+        }.toByteArray()
+        val envAwardBytes = ByteArrayOutputStream().apply {
+            writeVarint(this, (1 shl 3).toLong()); writeVarint(this, 13L)
+            writeVarint(this, ((4 shl 3) or 2).toLong()); writeVarint(this, deltaBody.size.toLong())
+            write(deltaBody)
+        }.toByteArray()
+
+        val awardEv = ((ProtoCodec.decodeServerEnvelope(envAwardBytes).payload as ServerPayload.Delta).delta.kind as TableDeltaKind.Award).event
+        assertEquals(5000, awardEv.postHandTimeoutMs)
+    }
+
+    @Test
+    fun encodeActivateTimebankAndAllFloorCommandsMatchProtoWireFormat() {
+        // ActivateTimebankCmd: ClientEnvelope field 11 -> tag (11<<3)|2 = 0x5A
+        val tbBytes = ProtoCodec.encodeActivateTimebank(clientMsgId = 7L, handId = 55L, turnToken = 9L)
+        assertTrue(tbBytes.isNotEmpty())
+        val expectedTb = byteArrayOf(
+            0x08, 0x07, // client_msg_id = 7
+            0x5A, 0x04, // field 11, len 4
+            0x08, 0x37, // hand_id = 55
+            0x10, 0x09, // turn_token = 9
+        )
+        assertTrue(tbBytes.contentEquals(expectedTb))
+
+        // FloorCommand: KickPlayer (field 4 inside FloorCommand, tag 0x22)
+        val kickBytes = ProtoCodec.encodeFloorCommand(
+            clientMsgId = 1L,
+            command = FloorCommand.KickPlayer(userId = 42L, seat = 3, banFromClub = false, reason = "AFK"),
+        )
+        assertTrue(kickBytes.isNotEmpty())
+        // ClientEnvelope field 9 -> tag 0x4A
+        assertTrue(kickBytes.contains(0x4A.toByte()))
+        // FloorCommand field 4 -> tag 0x22
+        assertTrue(kickBytes.contains(0x22.toByte()))
+
+        // FloorCommand: AdjustStackCmd with negative delta (-250 -> zigzag 499 = [0xF3, 0x03])
+        val adjustBytes = ProtoCodec.encodeFloorCommand(
+            clientMsgId = 2L,
+            command = FloorCommand.AdjustStackCmd(seat = 1, delta = -250L, reason = "Fix"),
+        )
+        // Field 6 inside FloorCommand -> tag (6<<3)|2 = 0x32; inside AdjustStackCmd field 2 -> tag 0x10, value [0xF3, 0x03]
+        assertTrue(adjustBytes.contains(0x32.toByte()))
+        val idx = adjustBytes.indexOf(0x10.toByte())
+        assertTrue(idx >= 0 && idx + 2 < adjustBytes.size)
+        assertEquals(0xF3.toByte(), adjustBytes[idx + 1])
+        assertEquals(0x03.toByte(), adjustBytes[idx + 2])
+
+        // Verify remaining FloorCommand variants encode cleanly without throwing
+        assertTrue(ProtoCodec.encodeFloorCommand(3L, FloorCommand.ApproveBuyIn("req-1", 10L, 500L, true)).isNotEmpty())
+        assertTrue(ProtoCodec.encodeFloorCommand(4L, FloorCommand.PauseTable(true, "Break")).isNotEmpty())
+        assertTrue(ProtoCodec.encodeFloorCommand(5L, FloorCommand.QueueBombPot(40L, true)).isNotEmpty())
+        assertTrue(ProtoCodec.encodeFloorCommand(6L, FloorCommand.ForceSitOut(10L, 2)).isNotEmpty())
+    }
+
+    @Test
+    fun reducerClearsFoldedCardsTracksTimebankAndAdvancesAllTimersBy250ms() {
+        val base = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = 10L,
+            street = Street.FLOP,
+            actingSeat = 1,
+            turnRemainingMs = 5_000,
+            turnTotalMs = 20_000,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, status = SeatStatus.ACTIVE, holeCards = listOf(PokerCard(0), PokerCard(1)), holeCardCount = 2),
+                SeatView(seat = 1, userId = 2L, displayName = "Opp", stack = 1000L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+            ),
+        )
+
+        // Folding opponent clears holeCards & holeCardCount immediately
+        val afterFold = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 1L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 1, actionKind = ActionKind.FOLD, newStack = 1000L, potTotal = 40L, nextActorSeat = null),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(SeatStatus.FOLDED, afterFold.seats[1].status)
+        assertEquals(0, afterFold.seats[1].holeCardCount)
+        assertTrue(afterFold.seats[1].holeCards.isEmpty())
+
+        // Award populates postHandRemainingMs and clears actingSeat/isTimebankActive
+        val afterAward = TableStateReducer.reduce(
+            afterFold.copy(isTimebankActive = true),
+            ServerEnvelope(
+                serverSeq = 2L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 10L,
+                        kind = TableDeltaKind.Award(
+                            DoubleBoardAwardEvent(
+                                awards = listOf(BoardPotAward(winnerSeats = listOf(0), amountEach = 40L)),
+                                postHandTimeoutMs = 5_000,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(5_000, afterAward.postHandRemainingMs)
+        assertEquals(5_000, afterAward.postHandTotalMs)
+        assertFalse(afterAward.isTimebankActive)
+
+        // 250ms ticker decrements turnRemainingMs, ritRemainingMs, and postHandRemainingMs cleanly
+        val tickingState = afterAward.copy(
+            actingSeat = 0,
+            turnRemainingMs = 1_000,
+            ritOffered = true,
+            ritRemainingMs = 2_000,
+            postHandRemainingMs = 5_000,
+        )
+        val afterTick = TableStateReducer.advanceTimersTick(tickingState, 250)
+        assertEquals(750, afterTick.turnRemainingMs)
+        assertEquals(1_750, afterTick.ritRemainingMs)
+        assertEquals(4_750, afterTick.postHandRemainingMs)
+
+        // Paused state freezes all countdowns
+        val afterPausedTick = TableStateReducer.advanceTimersTick(afterTick.copy(isPaused = true), 250)
+        assertEquals(750, afterPausedTick.turnRemainingMs)
+        assertEquals(1_750, afterPausedTick.ritRemainingMs)
+        assertEquals(4_750, afterPausedTick.postHandRemainingMs)
+
+        // Timebank activation snapshot expands turnTotalMs smoothly
+        val afterTbSnap = TableStateReducer.reduce(
+            afterTick,
+            ServerEnvelope(
+                serverSeq = 3L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(
+                        handId = 10L,
+                        street = Street.TURN,
+                        actingSeat = 0,
+                        turnToken = afterTick.turnToken,
+                        turnRemainingMs = 35_000,
+                        isTimebankActive = true,
+                    ),
+                ),
+            ),
+        )
+        assertTrue(afterTbSnap.isTimebankActive)
+        assertEquals(35_000, afterTbSnap.turnRemainingMs)
+        assertEquals(35_000, afterTbSnap.turnTotalMs)
+    }
+
+    @Test
+    fun userPreferencesStorePersistsRealFeltGuideAndTimebankDefaults() {
+        val backing = linkedMapOf<String, Any?>()
+        val fakePrefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = backing
+            override fun getString(key: String?, defValue: String?): String? = backing[key] as? String ?: defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = (backing[key] as? Int) ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = (backing[key] as? Long) ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = (backing[key] as? Float) ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = (backing[key] as? Boolean) ?: defValue
+            override fun contains(key: String?): Boolean = backing.containsKey(key)
+            override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+                private val pending = linkedMapOf<String, Any?>()
+                override fun putString(key: String?, value: String?): android.content.SharedPreferences.Editor { if (key != null) pending[key] = value; return this }
+                override fun putStringSet(key: String?, values: MutableSet<String>?): android.content.SharedPreferences.Editor = this
+                override fun putInt(key: String?, value: Int): android.content.SharedPreferences.Editor { if (key != null) pending[key] = value; return this }
+                override fun putLong(key: String?, value: Long): android.content.SharedPreferences.Editor { if (key != null) pending[key] = value; return this }
+                override fun putFloat(key: String?, value: Float): android.content.SharedPreferences.Editor { if (key != null) pending[key] = value; return this }
+                override fun putBoolean(key: String?, value: Boolean): android.content.SharedPreferences.Editor { if (key != null) pending[key] = value; return this }
+                override fun remove(key: String?): android.content.SharedPreferences.Editor { if (key != null) pending[key] = null; return this }
+                override fun clear(): android.content.SharedPreferences.Editor { backing.clear(); return this }
+                override fun commit(): Boolean { apply(); return true }
+                override fun apply() { pending.forEach { (k, v) -> if (v == null) backing.remove(k) else backing[k] = v } }
+            }
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+
+        val store = UserPreferencesStore(fakePrefs)
+        assertFalse(store.loadDisplayPrefs().hasSeenRealFeltGuide)
+        assertEquals(30_000L, store.loadTableCreationDefaults().timebankInitialMs)
+
+        store.markRealFeltGuideSeen()
+        assertTrue(store.loadDisplayPrefs().hasSeenRealFeltGuide)
+
+        store.setHasSeenRealFeltGuide(false)
+        assertFalse(store.loadDisplayPrefs().hasSeenRealFeltGuide)
+
+        store.saveTableCreationDefaults(TableCreationDefaults(timebankInitialMs = 60_000L))
+        assertEquals(60_000L, store.loadTableCreationDefaults().timebankInitialMs)
     }
 }
