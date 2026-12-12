@@ -1,0 +1,845 @@
+package com.example.clubpoker.ui.table
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Floating bottom-edge thumb-zone chat entry point:
+ * - Tap opens the compact one-handed chat sheet.
+ * - Long-press or swipe up toggles the zero-modal quick-reaction bar.
+ * - Horizontal drag past center snaps between bottom-right and bottom-left.
+ * - Displays unread badge and auto-fading incoming text preview pill (unless muted).
+ */
+@Composable
+internal fun FloatingChatOverlay(
+    bottomPadding: Dp,
+    onLeft: Boolean,
+    unreadCount: Int,
+    chatMuted: Boolean,
+    previewMessage: ChatFeedItem?,
+    chatOpen: Boolean,
+    hapticsEnabled: Boolean,
+    onSnapSide: (Boolean) -> Unit,
+    onOpenChat: () -> Unit,
+    onDismissPreview: () -> Unit,
+    onSendReaction: (PresetReaction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var quickReactExpanded by remember { mutableStateOf(false) }
+    var rawDragOffsetX by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    val latestOnLeft by rememberUpdatedState(onLeft)
+    val latestQuickExpanded by rememberUpdatedState(quickReactExpanded)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
+
+    LaunchedEffect(chatOpen) {
+        if (chatOpen) {
+            quickReactExpanded = false
+        }
+    }
+
+    val animatedDragX by animateFloatAsState(
+        targetValue = if (isDragging) rawDragOffsetX else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        label = "chatFabSnapOffset",
+    )
+
+    val fabSizeDp = 46.dp
+    val edgePaddingDp = 12.dp
+    val swipeUpPx = with(density) { 28.dp.toPx() }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(45f),
+    ) {
+        val maxContainerWidthPx = with(density) { maxWidth.toPx() }
+        val maxHorizontalTravelPx = with(density) {
+            (maxWidth - fabSizeDp - edgePaddingDp * 2).coerceAtLeast(120.dp).toPx()
+        }
+        val snapThresholdPx = maxOf(with(density) { 80.dp.toPx() }, maxHorizontalTravelPx * 0.45f)
+
+        // Tap-outside backdrop ONLY when the quick-reaction bar is expanded so felt touches pass through otherwise.
+        if (quickReactExpanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { quickReactExpanded = false }
+                    },
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(if (onLeft) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(start = edgePaddingDp, end = edgePaddingDp, bottom = bottomPadding),
+            horizontalAlignment = if (onLeft) Alignment.Start else Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // 1. Zero-Modal 1-Thumb Quick-Reaction Tray
+            AnimatedVisibility(
+                visible = quickReactExpanded,
+                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.88f, animationSpec = tween(160)) + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.90f, animationSpec = tween(110)) + shrinkVertically(shrinkTowards = Alignment.Bottom),
+            ) {
+                QuickReactionBar(
+                    hapticsEnabled = hapticsEnabled,
+                    onSelect = { reaction ->
+                        onSendReaction(reaction)
+                        quickReactExpanded = false
+                    },
+                )
+            }
+
+            // 2. Bottom Row: Floating Preview Pill + Chat FAB
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val showPreview = previewMessage != null && !chatMuted && !chatOpen && !quickReactExpanded
+
+                if (!onLeft) {
+                    AnimatedVisibility(
+                        visible = showPreview,
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+                        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)),
+                    ) {
+                        if (previewMessage != null) {
+                            ChatPreviewPill(
+                                message = previewMessage,
+                                onTap = {
+                                    onDismissPreview()
+                                    onOpenChat()
+                                },
+                                onDismiss = onDismissPreview,
+                            )
+                        }
+                    }
+                }
+
+                // Floating Chat FAB with Tap / Long-Press / Swipe-Up / Horizontal Snap-Drag
+                val badgeScale by animateFloatAsState(
+                    targetValue = if (unreadCount > 0 && !chatMuted) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 480f),
+                    label = "chatUnreadBadgeScale",
+                )
+
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = if (isDragging) rawDragOffsetX.roundToInt() else animatedDragX.roundToInt(),
+                                y = 0,
+                            )
+                        }
+                        .pointerInput(maxContainerWidthPx) {
+                            val touchSlop = viewConfiguration.touchSlop
+                            val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val pointerId = down.id
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var longPressTriggered = false
+                                var gestureMode = 0 // 0=undecided, 1=horizontalDrag, 2=swipeUpTriggered
+
+                                val timedOut = withTimeoutOrNull(longPressTimeoutMs) {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) {
+                                            // Clean tap released inside touchSlop before long-press
+                                            change.consume()
+                                            if (latestQuickExpanded) {
+                                                quickReactExpanded = false
+                                            } else {
+                                                onOpenChat()
+                                            }
+                                            return@withTimeoutOrNull false
+                                        }
+                                        val delta = change.positionChange()
+                                        totalDx += delta.x
+                                        totalDy += delta.y
+                                        if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
+                                            return@withTimeoutOrNull true
+                                        }
+                                    }
+                                    false
+                                }
+
+                                if (timedOut == null) {
+                                    // Long-press fired
+                                    longPressTriggered = true
+                                    if (latestHaptics) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    quickReactExpanded = !latestQuickExpanded
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId }
+                                        if (change == null || !change.pressed) break
+                                        change.consume()
+                                    }
+                                } else if (timedOut == true && !longPressTriggered) {
+                                    // Movement exceeded touchSlop: track drag or swipe up
+                                    isDragging = true
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId }
+                                        if (change == null || !change.pressed) {
+                                            if (gestureMode == 1) {
+                                                val movedLeftToRight = !latestOnLeft && totalDx < -snapThresholdPx
+                                                val movedRightToLeft = latestOnLeft && totalDx > snapThresholdPx
+                                                if (movedLeftToRight || movedRightToLeft) {
+                                                    val targetLeft = !latestOnLeft
+                                                    if (latestHaptics) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    onSnapSide(targetLeft)
+                                                }
+                                            }
+                                            rawDragOffsetX = 0f
+                                            isDragging = false
+                                            break
+                                        }
+                                        val delta = change.positionChange()
+                                        totalDx += delta.x
+                                        totalDy += delta.y
+                                        change.consume()
+
+                                        if (gestureMode == 0) {
+                                            if (totalDy < -swipeUpPx && abs(totalDy) > abs(totalDx) * 1.25f) {
+                                                gestureMode = 2
+                                                isDragging = false
+                                                rawDragOffsetX = 0f
+                                                if (!latestQuickExpanded) {
+                                                    if (latestHaptics) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    }
+                                                    quickReactExpanded = true
+                                                }
+                                            } else if (abs(totalDx) > touchSlop) {
+                                                gestureMode = 1
+                                                quickReactExpanded = false
+                                            }
+                                        }
+
+                                        if (gestureMode == 1) {
+                                            val clamped = if (latestOnLeft) {
+                                                totalDx.coerceIn(-20f, maxHorizontalTravelPx)
+                                            } else {
+                                                totalDx.coerceIn(-maxHorizontalTravelPx, 20f)
+                                            }
+                                            rawDragOffsetX = clamped
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(fabSizeDp)
+                            .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
+                            .clip(CircleShape)
+                            .background(Color(0xE60D211A))
+                            .border(
+                                width = 1.5.dp,
+                                color = if (quickReactExpanded) Color.White else PokerColors.Gold,
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (chatMuted) Icons.Default.NotificationsOff else Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Table Chat",
+                            tint = if (chatMuted) PokerColors.TextMuted else PokerColors.Gold,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+
+                    if (unreadCount > 0 && !chatMuted) {
+                        val badgeLabel = if (unreadCount > 9) "9+" else unreadCount.toString()
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 3.dp, y = (-3).dp)
+                                .scale(badgeScale)
+                                .heightIn(min = 18.dp)
+                                .widthIn(min = 18.dp)
+                                .clip(CircleShape)
+                                .background(PokerColors.CrimsonFold)
+                                .border(1.dp, PokerColors.Gold, CircleShape)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
+                if (onLeft) {
+                    AnimatedVisibility(
+                        visible = showPreview,
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+                        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)),
+                    ) {
+                        if (previewMessage != null) {
+                            ChatPreviewPill(
+                                message = previewMessage,
+                                onTap = {
+                                    onDismissPreview()
+                                    onOpenChat()
+                                },
+                                onDismiss = onDismissPreview,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickReactionBar(
+    hapticsEnabled: Boolean,
+    onSelect: (PresetReaction) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xF20D211A),
+        border = BorderStroke(1.2.dp, PokerColors.Gold),
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 328.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PresetReaction.entries.forEach { reaction ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF173529))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                        .clickable {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSelect(reaction)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = reaction.label,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatPreviewPill(
+    message: ChatFeedItem,
+    onTap: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var swipeDelta by remember(message.id) { mutableFloatStateOf(0f) }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xEA0D211A),
+        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.85f)),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .widthIn(max = 220.dp)
+            .clickable(onClick = onTap)
+            .pointerInput(message.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (abs(swipeDelta) > 40f) {
+                            onDismiss()
+                        }
+                        swipeDelta = 0f
+                    },
+                    onDragCancel = { swipeDelta = 0f },
+                ) { _, dragAmount ->
+                    swipeDelta += dragAmount
+                    if (abs(swipeDelta) > 64f) {
+                        onDismiss()
+                    }
+                }
+            },
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = PokerColors.Gold, fontWeight = FontWeight.Bold)) {
+                    append("${message.senderName}: ")
+                }
+                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Normal)) {
+                    append(message.text)
+                }
+            },
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+}
+
+/**
+ * Compact thumb-first table chat drawer (~46% height) keeping the live felt visible above.
+ * Layout order top -> bottom places compose bar & quick-send chips closest to the thumb.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OneHandedChatSheet(
+    messages: List<ChatFeedItem>,
+    heroUserId: Long,
+    isHeroTurn: Boolean,
+    chatMuted: Boolean,
+    hapticsEnabled: Boolean,
+    onToggleMute: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onSendText: (String) -> Unit,
+    onSendReaction: (PresetReaction) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    var draft by remember { mutableStateOf("") }
+
+    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "chatHeroTurnPulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "chatHeroTurnAlpha",
+    )
+
+    val submitDraft = {
+        val trimmed = draft.trim()
+        if (trimmed.isNotEmpty()) {
+            if (hapticsEnabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            onSendText(trimmed)
+            draft = ""
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+        scrimColor = Color.Black.copy(alpha = 0.28f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 310.dp, max = 385.dp)
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Header: Title + "Your turn" guard + Mute toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Table Chat",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+
+                if (isHeroTurn) {
+                    Row(
+                        modifier = Modifier
+                            .alpha(pulseAlpha)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(PokerColors.Gold)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Your turn • Tap to act",
+                            color = Color(0xFF1A1304),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { onToggleMute(!chatMuted) },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = if (chatMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = if (chatMuted) "Unmute Chat" else "Mute Chat",
+                        tint = if (chatMuted) PokerColors.CrimsonFold else PokerColors.Gold,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            // Middle: Bubble message feed
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 36.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "No messages yet. Say hi to the table!",
+                                color = PokerColors.TextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                } else {
+                    items(messages, key = { it.id }) { m ->
+                        val isHero = heroUserId != 0L && m.senderUserId == heroUserId
+                        ChatBubbleRow(item = m, isHero = isHero)
+                    }
+                }
+            }
+
+            // Thumb-zone Quick-Send Strip: Preset reactions + quick reply phrases
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PresetReaction.entries.forEach { reaction ->
+                    QuickChip(
+                        label = reaction.label,
+                        isAccent = true,
+                        onClick = {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSendReaction(reaction)
+                        },
+                    )
+                }
+                QUICK_REPLY_PHRASES.forEach { phrase ->
+                    QuickChip(
+                        label = phrase,
+                        isAccent = false,
+                        onClick = {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSendText(phrase)
+                        },
+                    )
+                }
+            }
+
+            // Bottom Compose Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it.take(120) },
+                    placeholder = {
+                        Text(
+                            text = "Message table...",
+                            color = PokerColors.TextMuted,
+                            fontSize = 14.sp,
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Send,
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { submitDraft() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xFF0E1D17),
+                        unfocusedContainerColor = Color(0xFF0E1D17),
+                        focusedBorderColor = PokerColors.Gold,
+                        unfocusedBorderColor = PokerColors.Gold.copy(alpha = 0.35f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                val canSend = draft.isNotBlank()
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) PokerColors.Gold else Color(0xFF173026))
+                        .clickable(
+                            enabled = canSend,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = submitDraft,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send",
+                        tint = if (canSend) Color(0xFF1A1304) else PokerColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickChip(
+    label: String,
+    isAccent: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (isAccent) Color(0xFF18382B) else Color(0xFF10241D))
+            .border(
+                width = 1.dp,
+                color = if (isAccent) PokerColors.Gold.copy(alpha = 0.45f) else PokerColors.TextMuted.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(999.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (isAccent) PokerColors.Gold else PokerColors.TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun ChatBubbleRow(
+    item: ChatFeedItem,
+    isHero: Boolean,
+) {
+    val timeText = remember(item.timestampMs) { formatChatTimestamp(item.timestampMs) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isHero) Arrangement.End else Arrangement.Start,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 270.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (isHero) Color(0x33D4AF37) else Color(0xFF132921))
+                .border(
+                    width = 1.dp,
+                    color = if (isHero) PokerColors.Gold.copy(alpha = 0.48f) else Color(0x33FFFFFF),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (!isHero || timeText.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!isHero) {
+                        Text(
+                            text = item.senderName,
+                            color = PokerColors.Gold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (timeText.isNotEmpty()) {
+                        Text(
+                            text = timeText,
+                            color = PokerColors.TextMuted,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = item.text,
+                color = if (item.isReaction) PokerColors.Gold else Color.White,
+                fontSize = 13.sp,
+                fontWeight = if (item.isReaction) FontWeight.Bold else FontWeight.Normal,
+            )
+        }
+    }
+}
+
+private fun formatChatTimestamp(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+}

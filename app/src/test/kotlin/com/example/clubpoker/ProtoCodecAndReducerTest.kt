@@ -1,5 +1,6 @@
 package com.example.clubpoker
 
+import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.proto.ActionAck
 import com.example.clubpoker.proto.ActionApplied
 import com.example.clubpoker.proto.ActionKind
@@ -841,5 +842,134 @@ class ProtoCodecAndReducerTest {
             ),
         )
         assertFalse(afterAward.isAllInRunout)
+    }
+
+    @Test
+    fun oneHandedChatUnreadBadgeAndPreviewFollowOpenMuteAndSenderRules() {
+        val prefs = GameplayDisplayPrefs()
+        assertFalse(prefs.chatFabOnLeft)
+        assertFalse(prefs.chatMuted)
+
+        val base = TableUiState(tableIdOrCode = "1", heroUserId = 10L)
+
+        // 1. Incoming opponent text when closed & unmuted increments unread and sets preview
+        val afterOpponentText = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(
+                serverSeq = 1L,
+                serverTimeMs = 1_700_000_000_000L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 5L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 1,
+                                senderUserId = 20L,
+                                senderName = "Alice",
+                                content = ChatContent.Text("Run it twice?"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, afterOpponentText.unreadChatCount)
+        assertEquals(20L, afterOpponentText.latestChatPreview?.senderUserId)
+        assertEquals(1_700_000_000_000L, afterOpponentText.latestChatPreview?.timestampMs)
+        assertEquals("Run it twice?", afterOpponentText.latestChatPreview?.text)
+
+        // 2. Incoming opponent preset reaction increments unread & shows seat reaction, but does NOT overwrite preview
+        val afterReaction = TableStateReducer.reduce(
+            afterOpponentText,
+            ServerEnvelope(
+                serverSeq = 2L,
+                serverTimeMs = 1_700_000_002_000L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 5L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 2,
+                                senderUserId = 30L,
+                                senderName = "Bob",
+                                content = ChatContent.PresetReaction(PresetReaction.FIRE.id),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(2, afterReaction.unreadChatCount)
+        assertEquals("Run it twice?", afterReaction.latestChatPreview?.text)
+        assertEquals(PresetReaction.FIRE.label, afterReaction.seatReactions[2])
+
+        // 3. Hero's own message does NOT increment unread or set preview
+        val afterHeroText = TableStateReducer.reduce(
+            afterReaction.copy(latestChatPreview = null),
+            ServerEnvelope(
+                serverSeq = 3L,
+                serverTimeMs = 1_700_000_003_000L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 5L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 0,
+                                senderUserId = 10L,
+                                senderName = "Hero",
+                                content = ChatContent.Text("Sure"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(2, afterHeroText.unreadChatCount)
+        assertNull(afterHeroText.latestChatPreview)
+
+        // 4. When chat is open or muted, unread count stays frozen and preview stays null
+        val whileOpen = TableStateReducer.reduce(
+            base.copy(chatOpen = true),
+            ServerEnvelope(
+                serverSeq = 4L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 5L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 1,
+                                senderUserId = 20L,
+                                senderName = "Alice",
+                                content = ChatContent.Text("Hello"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(0, whileOpen.unreadChatCount)
+        assertNull(whileOpen.latestChatPreview)
+
+        val whileMuted = TableStateReducer.reduce(
+            base.copy(chatMuted = true),
+            ServerEnvelope(
+                serverSeq = 5L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 5L,
+                        kind = TableDeltaKind.Chat(
+                            ChatEvent(
+                                senderSeat = 1,
+                                senderUserId = 20L,
+                                senderName = "Alice",
+                                content = ChatContent.Text("Muted check"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(0, whileMuted.unreadChatCount)
+        assertNull(whileMuted.latestChatPreview)
     }
 }

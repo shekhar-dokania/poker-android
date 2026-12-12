@@ -51,6 +51,8 @@ data class GameplayDisplayPrefs(
     val controlMode: TableControlMode = TableControlMode.REAL_WORLD,
     val radialWheelPosX: Float = 0.04f,
     val radialWheelPosY: Float = 0.08f,
+    val chatFabOnLeft: Boolean = false,
+    val chatMuted: Boolean = false,
 )
 
 class UserPreferencesStore(private val prefs: SharedPreferences) {
@@ -68,6 +70,8 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         controlMode = TableControlMode.fromKey(prefs.getString(KEY_TABLE_CONTROL_MODE, TableControlMode.REAL_WORLD.key)),
         radialWheelPosX = prefs.getFloat(KEY_RADIAL_WHEEL_X, 0.04f).coerceIn(0f, 1f),
         radialWheelPosY = prefs.getFloat(KEY_RADIAL_WHEEL_Y, 0.08f).coerceIn(0f, 1f),
+        chatFabOnLeft = prefs.getBoolean(KEY_CHAT_FAB_ON_LEFT, false),
+        chatMuted = prefs.getBoolean(KEY_CHAT_MUTED, false),
     )
 
     fun setFourColorDeck(enabled: Boolean) {
@@ -99,6 +103,14 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             .putFloat(KEY_RADIAL_WHEEL_X, normX.coerceIn(0f, 1f))
             .putFloat(KEY_RADIAL_WHEEL_Y, normY.coerceIn(0f, 1f))
             .apply()
+    }
+
+    fun setChatFabOnLeft(onLeft: Boolean) {
+        prefs.edit().putBoolean(KEY_CHAT_FAB_ON_LEFT, onLeft).apply()
+    }
+
+    fun setChatMuted(muted: Boolean) {
+        prefs.edit().putBoolean(KEY_CHAT_MUTED, muted).apply()
     }
 
     fun loadBuyInPreference(): BuyInPreference =
@@ -165,6 +177,8 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_TABLE_CONTROL_MODE = "table_control_mode"
         private const val KEY_RADIAL_WHEEL_X = "radial_wheel_pos_x"
         private const val KEY_RADIAL_WHEEL_Y = "radial_wheel_pos_y"
+        private const val KEY_CHAT_FAB_ON_LEFT = "chat_fab_on_left"
+        private const val KEY_CHAT_MUTED = "chat_muted"
         private const val KEY_BUYIN_PREF = "buyin_pref"
 
         private const val KEY_TBL_VARIANT = "tbl_variant"

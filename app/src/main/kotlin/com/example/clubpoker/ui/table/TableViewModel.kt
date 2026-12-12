@@ -88,6 +88,7 @@ class TableViewModel(
     private var timerJob: Job? = null
     private var noticeJob: Job? = null
     private var pendingActionTimeoutJob: Job? = null
+    private var chatPreviewJob: Job? = null
     private val reactionJobs = mutableMapOf<Int, Job>()
     private val actionBadgeJobs = mutableMapOf<Int, Job>()
     private val refillIdempotencyTracker = TopUpIdempotencyTracker()
@@ -117,6 +118,7 @@ class TableViewModel(
             ws.envelopes.collect { env ->
                 val prevBanner = _uiState.value.noticeBanner
                 val prevNumericId = _uiState.value.numericTableId
+                val prevPreviewId = _uiState.value.latestChatPreview?.id
                 _uiState.update { TableStateReducer.reduce(it, env) }
                 val after = _uiState.value
                 val resolvedId = after.numericTableId
@@ -170,6 +172,22 @@ class TableViewModel(
                         delay(3_000L)
                         _uiState.update { st -> st.copy(seatReactions = st.seatReactions - seat) }
                         reactionJobs.remove(seat)
+                    }
+                }
+
+                // Auto-clear incoming text chat preview pill after 3.5s
+                val nextPreview = _uiState.value.latestChatPreview
+                if (nextPreview != null && nextPreview.id != prevPreviewId) {
+                    chatPreviewJob?.cancel()
+                    chatPreviewJob = viewModelScope.launch {
+                        delay(3_500L)
+                        _uiState.update { st ->
+                            if (st.latestChatPreview?.id == nextPreview.id) {
+                                st.copy(latestChatPreview = null)
+                            } else {
+                                st
+                            }
+                        }
                     }
                 }
             }
@@ -410,6 +428,40 @@ class TableViewModel(
 
     fun sendChatReaction(reaction: PresetReaction) {
         ws.sendChatReaction(reaction.id)
+    }
+
+    fun setChatOpen(open: Boolean) {
+        if (open) {
+            chatPreviewJob?.cancel()
+            chatPreviewJob = null
+        }
+        _uiState.update { st ->
+            if (open) {
+                st.copy(chatOpen = true, unreadChatCount = 0, latestChatPreview = null)
+            } else {
+                st.copy(chatOpen = false)
+            }
+        }
+    }
+
+    fun setChatMuted(muted: Boolean) {
+        if (muted) {
+            chatPreviewJob?.cancel()
+            chatPreviewJob = null
+        }
+        _uiState.update { st ->
+            if (muted) {
+                st.copy(chatMuted = true, unreadChatCount = 0, latestChatPreview = null)
+            } else {
+                st.copy(chatMuted = false)
+            }
+        }
+    }
+
+    fun dismissChatPreview() {
+        chatPreviewJob?.cancel()
+        chatPreviewJob = null
+        _uiState.update { it.copy(latestChatPreview = null) }
     }
 
     fun pauseTable(paused: Boolean) {
@@ -677,6 +729,7 @@ class TableViewModel(
         timerJob?.cancel()
         noticeJob?.cancel()
         pendingActionTimeoutJob?.cancel()
+        chatPreviewJob?.cancel()
         reactionJobs.values.forEach { it.cancel() }
         reactionJobs.clear()
         actionBadgeJobs.values.forEach { it.cancel() }

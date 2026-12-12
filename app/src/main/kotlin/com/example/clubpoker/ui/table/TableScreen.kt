@@ -207,6 +207,13 @@ fun TableScreen(
     var buyInSeatTarget by remember { mutableStateOf<Int?>(null) }
     var topUpOpen by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(displayPrefs.chatMuted) {
+        viewModel.setChatMuted(displayPrefs.chatMuted)
+    }
+    androidx.compose.runtime.LaunchedEffect(chatOpen) {
+        viewModel.setChatOpen(chatOpen)
+    }
     var showTerminateDialog by remember { mutableStateOf(false) }
     var feltEffects by remember { mutableStateOf<List<FeltEffect>>(emptyList()) }
     var nextEffectId by remember { mutableStateOf(1L) }
@@ -352,7 +359,6 @@ fun TableScreen(
                     menuOpen = menuOpen,
                     onMenuToggle = { menuOpen = it },
                     onBack = onLeaveTable,
-                    onOpenChat = { chatOpen = true },
                     onOpenHandHistory = {
                         val historyTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
                         onOpenHandHistory(historyTarget, state.tableName)
@@ -546,6 +552,26 @@ fun TableScreen(
                 }
             }
 
+            // Floating thumb-zone chat button, unread badge, quick reactions & incoming preview pill
+            if (!state.takenOverByOtherDevice && state.tableLoadError == null) {
+                FloatingChatOverlay(
+                    bottomPadding = if (displayPrefs.controlMode == TableControlMode.REAL_WORLD) 14.dp else 166.dp,
+                    onLeft = displayPrefs.chatFabOnLeft,
+                    unreadCount = state.unreadChatCount,
+                    chatMuted = displayPrefs.chatMuted,
+                    previewMessage = state.latestChatPreview,
+                    chatOpen = chatOpen,
+                    hapticsEnabled = displayPrefs.hapticsEnabled,
+                    onSnapSide = { left ->
+                        effectivePrefs.setChatFabOnLeft(left)
+                        displayPrefs = displayPrefs.copy(chatFabOnLeft = left)
+                    },
+                    onOpenChat = { chatOpen = true },
+                    onDismissPreview = { viewModel.dismissChatPreview() },
+                    onSendReaction = { viewModel.sendChatReaction(it) },
+                )
+            }
+
             // Takeover / Load Error Blocking Overlay
             if (state.takenOverByOtherDevice || state.tableLoadError != null) {
                 Box(
@@ -671,16 +697,22 @@ fun TableScreen(
         )
     }
 
-    // Quick Chat & Preset Reactions Sheet
+    // One-Handed Compact Chat & Quick Reactions Drawer
     if (chatOpen) {
-        ChatBottomSheet(
+        OneHandedChatSheet(
             messages = state.chatMessages,
+            heroUserId = state.heroUserId,
+            isHeroTurn = state.isHeroTurn,
+            chatMuted = displayPrefs.chatMuted,
+            hapticsEnabled = displayPrefs.hapticsEnabled,
+            onToggleMute = { muted ->
+                effectivePrefs.setChatMuted(muted)
+                displayPrefs = displayPrefs.copy(chatMuted = muted)
+                viewModel.setChatMuted(muted)
+            },
             onDismiss = { chatOpen = false },
             onSendText = { viewModel.sendChatText(it) },
-            onSendReaction = {
-                viewModel.sendChatReaction(it)
-                chatOpen = false
-            },
+            onSendReaction = { viewModel.sendChatReaction(it) },
         )
     }
 
@@ -1187,7 +1219,6 @@ private fun TableTopBar(
     menuOpen: Boolean,
     onMenuToggle: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onOpenChat: () -> Unit,
     onOpenHandHistory: () -> Unit,
     onOpenTableLedger: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1279,10 +1310,6 @@ private fun TableTopBar(
                     maxLines = 1,
                 )
             }
-        }
-
-        IconButton(onClick = onOpenChat, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
         }
 
         IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(38.dp)) {
@@ -3299,97 +3326,6 @@ private fun TopUpBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ChatBottomSheet(
-    messages: List<ChatFeedItem>,
-    onDismiss: () -> Unit,
-    onSendText: (String) -> Unit,
-    onSendReaction: (PresetReaction) -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var draft by remember { mutableStateOf("") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Quick Reactions & Chat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-            // Quick 1-tap reaction chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PresetReaction.entries.forEach { r ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onSendReaction(r) },
-                        label = { Text(r.label, fontSize = 12.sp, maxLines = 1, softWrap = false) },
-                    )
-                }
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (messages.isEmpty()) {
-                    item {
-                        Text("No messages yet. Say hi to the table!", color = PokerColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                    }
-                } else {
-                    items(messages, key = { it.id }) { m ->
-                        Text(
-                            text = "${m.senderName}: ${m.text}",
-                            color = if (m.isReaction) PokerColors.Gold else PokerColors.TextPrimary,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it.take(120) },
-                    placeholder = { Text("Message table...") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = {
-                        if (draft.isNotBlank()) {
-                            onSendText(draft)
-                            draft = ""
-                        }
-                    },
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = PokerColors.Gold)
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

@@ -23,7 +23,11 @@ data class ChatFeedItem(
     val senderName: String,
     val text: String,
     val isReaction: Boolean,
+    val senderUserId: Long = 0L,
+    val timestampMs: Long = 0L,
 )
+
+val QUICK_REPLY_PHRASES: List<String> = listOf("Run it twice?", "One sec", "WP!", "Unlucky")
 
 enum class PresetReaction(val id: Int, val label: String) {
     NICE_HAND(1, "Nice hand!"),
@@ -118,6 +122,10 @@ data class TableUiState(
     val lastServerSeq: Long = 0L,
     val heroUserId: Long = 0L,
     val chatMessages: List<ChatFeedItem> = emptyList(),
+    val chatOpen: Boolean = false,
+    val chatMuted: Boolean = false,
+    val unreadChatCount: Int = 0,
+    val latestChatPreview: ChatFeedItem? = null,
     val seatReactions: Map<Int, String> = emptyMap(),
     val seatActionBadges: Map<Int, SeatActionBadge> = emptyMap(),
 ) {
@@ -261,7 +269,12 @@ object TableStateReducer {
                 if (env.serverSeq > 0L && env.serverSeq <= state.lastServerSeq) {
                     return state
                 }
-                reduceDelta(state.copy(lastServerSeq = nextSeq), payload.delta.handId, payload.delta.kind)
+                reduceDelta(
+                    state = state.copy(lastServerSeq = nextSeq),
+                    handId = payload.delta.handId,
+                    kind = payload.delta.kind,
+                    serverTimeMs = env.serverTimeMs,
+                )
             }
 
             is ServerPayload.Ack -> {
@@ -392,7 +405,12 @@ object TableStateReducer {
         )
     }
 
-    private fun reduceDelta(state: TableUiState, handId: Long, kind: TableDeltaKind?): TableUiState {
+    private fun reduceDelta(
+        state: TableUiState,
+        handId: Long,
+        kind: TableDeltaKind?,
+        serverTimeMs: Long = 0L,
+    ): TableUiState {
         if (kind == null) return state
         return when (kind) {
             is TableDeltaKind.Deal -> {
@@ -576,12 +594,15 @@ object TableStateReducer {
                     is ChatContent.PresetReaction -> PresetReaction.labelFor(content.reactionId) to true
                     null -> return state
                 }
+                val ts = serverTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis()
                 val item = ChatFeedItem(
                     id = System.nanoTime(),
                     senderSeat = c.senderSeat,
                     senderName = c.senderName.ifBlank { "Seat ${c.senderSeat + 1}" },
                     text = text,
                     isReaction = isReaction,
+                    senderUserId = c.senderUserId,
+                    timestampMs = ts,
                 )
                 val updatedFeed = (state.chatMessages + item).takeLast(50)
                 val updatedReactions = if (isReaction) {
@@ -589,7 +610,27 @@ object TableStateReducer {
                 } else {
                     state.seatReactions
                 }
-                state.copy(chatMessages = updatedFeed, seatReactions = updatedReactions)
+                val isFromOther = if (state.heroUserId != 0L) {
+                    c.senderUserId != state.heroUserId
+                } else {
+                    c.senderSeat != state.heroSeat?.seat
+                }
+                val nextUnread = if (isFromOther && !state.chatOpen && !state.chatMuted) {
+                    (state.unreadChatCount + 1).coerceAtMost(99)
+                } else {
+                    state.unreadChatCount
+                }
+                val nextPreview = if (isFromOther && !isReaction && !state.chatOpen && !state.chatMuted) {
+                    item
+                } else {
+                    state.latestChatPreview
+                }
+                state.copy(
+                    chatMessages = updatedFeed,
+                    seatReactions = updatedReactions,
+                    unreadChatCount = nextUnread,
+                    latestChatPreview = nextPreview,
+                )
             }
         }
     }
