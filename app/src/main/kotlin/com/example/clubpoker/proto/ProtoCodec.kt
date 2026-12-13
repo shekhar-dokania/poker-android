@@ -466,6 +466,7 @@ object ProtoCodec {
         var timebankChipMs = 0
         var viewerPreAction = PreActionKind.PRE_ACTION_NONE
         var viewerPreActionAmount = 0L
+        var fairnessHash = ""
 
         r.forEachField { field, wire ->
             when (field) {
@@ -507,6 +508,7 @@ object ProtoCodec {
                 36 -> { timebankChipMs = r.readVarint().toInt(); true }
                 37 -> { viewerPreAction = PreActionKind.fromWire(r.readVarint().toInt()); true }
                 38 -> { viewerPreActionAmount = r.readVarint(); true }
+                39 -> { fairnessHash = r.readString(); true }
                 else -> false
             }
         }
@@ -549,6 +551,7 @@ object ProtoCodec {
             timebankChipMs = timebankChipMs,
             viewerPreAction = viewerPreAction,
             viewerPreActionAmount = viewerPreActionAmount,
+            fairnessHash = fairnessHash,
         )
     }
 
@@ -673,6 +676,7 @@ object ProtoCodec {
         var isBombPot = false
         var isDoubleBoard = false
         var potTotal = 0L
+        var fairnessHash = ""
         r.forEachField { field, _ ->
             when (field) {
                 1 -> { street = Street.fromWire(r.readVarint().toInt()); true }
@@ -686,12 +690,13 @@ object ProtoCodec {
                 9 -> { isBombPot = r.readVarint() != 0L; true }
                 10 -> { isDoubleBoard = r.readVarint() != 0L; true }
                 11 -> { potTotal = r.readVarint(); true }
+                12 -> { fairnessHash = r.readString(); true }
                 else -> false
             }
         }
         return DealEvent(
             street, boardA, boardB, viewerHole, dealerSeat, nextActorSeat,
-            turnRemainingMs, turnToken, isBombPot, isDoubleBoard, potTotal,
+            turnRemainingMs, turnToken, isBombPot, isDoubleBoard, potTotal, fairnessHash,
         )
     }
 

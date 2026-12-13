@@ -1,9 +1,13 @@
 package com.example.clubpoker
 
+import com.example.clubpoker.data.FairnessVerificationStatus
 import com.example.clubpoker.data.GameplayDisplayPrefs
+import com.example.clubpoker.data.HandFairnessProof
+import com.example.clubpoker.data.HandReplayView
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.verifyHandFairness
 import com.example.clubpoker.proto.ActionAck
 import com.example.clubpoker.proto.ActionApplied
 import com.example.clubpoker.proto.ActionKind
@@ -1674,5 +1678,180 @@ class ProtoCodecAndReducerTest {
             ),
         )
         assertEquals(PreActionKind.PRE_ACTION_NONE, heroTurnSnap.viewerPreAction)
+    }
+
+    @Test
+    fun decodeFairnessHashField39OnSnapshotAndField12OnDealEventAndPropagateUiState() {
+        fun ByteArrayOutputStream.writeVarint(value: Long) {
+            var v = value
+            while ((v and 0x7FL.inv()) != 0L) {
+                write(((v and 0x7F) or 0x80).toInt())
+                v = v ushr 7
+            }
+            write((v and 0x7F).toInt())
+        }
+        fun ByteArrayOutputStream.writeTagVarint(field: Int, value: Long) {
+            writeVarint((field shl 3).toLong())
+            writeVarint(value)
+        }
+        fun ByteArrayOutputStream.writeTagString(field: Int, value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            writeVarint(((field shl 3) or 2).toLong())
+            writeVarint(bytes.size.toLong())
+            write(bytes)
+        }
+
+        val hash1 = "a".repeat(64)
+        val snapBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(8, 25L) // handId
+            writeTagVarint(9, Street.FLOP.wire.toLong())
+            writeTagVarint(11, 0L) // actingSeat = 0 (active hand, not clean idle)
+            writeTagString(39, hash1)
+        }.toByteArray()
+        val snapEnvBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 5L)
+            writeVarint(((3 shl 3) or 2).toLong())
+            writeVarint(snapBytes.size.toLong())
+            write(snapBytes)
+        }.toByteArray()
+
+        val snapEnv = ProtoCodec.decodeServerEnvelope(snapEnvBytes)
+        val decodedSnap = (snapEnv.payload as ServerPayload.Snapshot).snapshot
+        assertEquals(hash1, decodedSnap.fairnessHash)
+
+        var state = TableStateReducer.reduce(TableUiState(tableIdOrCode = "1", heroUserId = 1L), snapEnv)
+        assertEquals(hash1, state.fairnessHash)
+
+        // Subsequent street DealEvent without field 12 preserves current hand hash
+        val turnDealBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, Street.TURN.wire.toLong())
+        }.toByteArray()
+        val turnDeltaBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 25L)
+            writeVarint(((3 shl 3) or 2).toLong())
+            writeVarint(turnDealBytes.size.toLong())
+            write(turnDealBytes)
+        }.toByteArray()
+        val turnEnvBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 6L)
+            writeVarint(((4 shl 3) or 2).toLong())
+            writeVarint(turnDeltaBytes.size.toLong())
+            write(turnDeltaBytes)
+        }.toByteArray()
+
+        state = TableStateReducer.reduce(state, ProtoCodec.decodeServerEnvelope(turnEnvBytes))
+        assertEquals(hash1, state.fairnessHash)
+
+        // New hand DealEvent carrying field 12 replaces fairnessHash
+        val hash2 = "b".repeat(64)
+        val newHandDealBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, Street.PREFLOP.wire.toLong())
+            writeTagString(12, hash2)
+        }.toByteArray()
+        val newHandDeltaBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 26L)
+            writeVarint(((3 shl 3) or 2).toLong())
+            writeVarint(newHandDealBytes.size.toLong())
+            write(newHandDealBytes)
+        }.toByteArray()
+        val newHandEnvBytes = ByteArrayOutputStream().apply {
+            writeTagVarint(1, 7L)
+            writeVarint(((4 shl 3) or 2).toLong())
+            writeVarint(newHandDeltaBytes.size.toLong())
+            write(newHandDeltaBytes)
+        }.toByteArray()
+
+        val decodedNewDeal = ((ProtoCodec.decodeServerEnvelope(newHandEnvBytes).payload as ServerPayload.Delta).delta.kind as TableDeltaKind.Deal).event
+        assertEquals(hash2, decodedNewDeal.fairnessHash)
+        state = TableStateReducer.reduce(state, ProtoCodec.decodeServerEnvelope(newHandEnvBytes))
+        assertEquals(hash2, state.fairnessHash)
+
+        // Finished & paused clears fairnessHash
+        val cleared = TableStateReducer.clearFinishedHandIfPausedOrTerminated(
+            state.copy(isPaused = true, street = Street.SHOWDOWN),
+        )
+        assertEquals("", cleared.fairnessHash)
+    }
+
+    @Test
+    fun verifyHandFairnessValidStandardRitDoubleBoardRabbitHuntAndRejectsTampering() {
+        fun sha256Hex(input: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(input.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(java.util.Locale.US, it.toInt() and 0xFF) }
+        }
+        fun makeReplay(
+            runoutCards: List<Int>,
+            boardA: List<Int>,
+            boardB: List<Int>? = null,
+            rabbitHunt: List<Int> = emptyList(),
+        ): HandReplayView {
+            val salt = "0123456789abcdef".repeat(4)
+            val runoutCodes = runoutCards.map { PokerCard(it).canonicalCode }
+            val preimage = "v1:runout=${runoutCodes.joinToString(",")}:salt=$salt"
+            return HandReplayView(
+                handId = 99L,
+                tableId = 1L,
+                variant = "Nlh",
+                smallBlind = 10L,
+                bigBlind = 20L,
+                totalPot = 400L,
+                boardA = boardA,
+                boardB = boardB,
+                rabbitHuntCards = rabbitHunt,
+                participants = emptyList(),
+                anonymized = false,
+                textSummary = "",
+                fairness = HandFairnessProof(
+                    hash = sha256Hex(preimage),
+                    runout = runoutCodes,
+                    runoutCards = runoutCards,
+                    salt = salt,
+                    preimage = preimage,
+                ),
+            )
+        }
+
+        // Canonical Ten card check: 34 = 2*13 + 8 -> 10 of Hearts = "Th"
+        assertEquals("Th", PokerCard(34).canonicalCode)
+
+        // 1. Standard NLH with Rabbit Hunt (flop + turn dealt, river rabbit-hunted)
+        val runout = listOf(51, 34, 0, 14, 29, 5, 19, 31, 40, 12)
+        val standardWithRabbit = makeReplay(
+            runoutCards = runout,
+            boardA = listOf(51, 34, 0, 14),
+            rabbitHunt = listOf(29),
+        )
+        assertEquals(FairnessVerificationStatus.VERIFIED, verifyHandFairness(standardWithRabbit).status)
+
+        // 2. Flop Run-It-Twice (Board A takes turn+river from [3,4], Board B shares flop [0..2] + takes [5,6])
+        val flopRit = makeReplay(
+            runoutCards = runout,
+            boardA = listOf(51, 34, 0, 14, 29),
+            boardB = listOf(51, 34, 0, 5, 19),
+        )
+        assertEquals(FairnessVerificationStatus.VERIFIED, verifyHandFairness(flopRit).status)
+
+        // 3. Double-Board Bomb Pot (interleaved flop A [0..2], flop B [3..5], turns/rivers [6..9])
+        val doubleBoard = makeReplay(
+            runoutCards = runout,
+            boardA = listOf(runout[0], runout[1], runout[2], runout[6], runout[8]),
+            boardB = listOf(runout[3], runout[4], runout[5], runout[7], runout[9]),
+        )
+        assertEquals(FairnessVerificationStatus.VERIFIED, verifyHandFairness(doubleBoard).status)
+
+        // 4. Tampered Board A card outside runout -> MISMATCH
+        val tamperedBoard = standardWithRabbit.copy(boardA = listOf(51, 34, 0, 15))
+        assertEquals(FairnessVerificationStatus.MISMATCH, verifyHandFairness(tamperedBoard).status)
+
+        // 5. Tampered hash -> MISMATCH
+        val tamperedHash = standardWithRabbit.copy(
+            fairness = standardWithRabbit.fairness!!.copy(hash = "f".repeat(64)),
+        )
+        assertEquals(FairnessVerificationStatus.MISMATCH, verifyHandFairness(tamperedHash).status)
+
+        // 6. Legacy hand with null fairness -> UNAVAILABLE
+        val legacy = standardWithRabbit.copy(fairness = null)
+        assertEquals(FairnessVerificationStatus.UNAVAILABLE, verifyHandFairness(legacy).status)
     }
 }

@@ -2,8 +2,11 @@ package com.example.clubpoker.ui.history
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -31,6 +36,8 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -73,10 +80,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.FairnessVerificationStatus
 import com.example.clubpoker.data.HandReplayView
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.data.verifyHandFairness
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.table.PlayingCardView
 import com.example.clubpoker.ui.theme.PokerColors
@@ -644,7 +653,15 @@ fun HandReplayScreen(
                         }
                     }
 
-                    // 4. Optional Collapsible Text Log
+                    // 4. Provably Fair Verification Card (post-hand SHA-256 commit-reveal)
+                    if (r.fairness != null) {
+                        ReplayFairnessCard(
+                            replay = r,
+                            fourColorDeck = fourColorDeck,
+                        )
+                    }
+
+                    // 5. Optional Collapsible Text Log
                     TextButton(
                         onClick = { showTextLog = !showTextLog },
                         modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -1053,6 +1070,163 @@ private fun ShareHandBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun ReplayFairnessCard(
+    replay: HandReplayView,
+    fourColorDeck: Boolean,
+) {
+    val proof = replay.fairness ?: return
+    val result = remember(replay) { verifyHandFairness(replay) }
+    val verified = result.status == FairnessVerificationStatus.VERIFIED
+    var expanded by remember(replay.handId, proof.hash) { mutableStateOf(!verified) }
+    var copiedLabel by remember(replay.handId, proof.hash) { mutableStateOf<String?>(null) }
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+
+    val accentColor = if (verified) PokerColors.SignalGood else PokerColors.CrimsonFold
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (verified) Icons.Default.VerifiedUser else Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (verified) "Provably Fair • Verified ✓" else "Fairness Verification Failed",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (verified) {
+                            "SHA-256 runout commitment matches dealt boards"
+                        } else {
+                            result.reason ?: "Commitment check did not pass"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = PokerColors.TextMuted,
+                )
+            }
+
+            if (expanded) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
+
+                if (proof.runoutCards.isNotEmpty()) {
+                    Text(
+                        text = "Committed Post-Hole-Card Runout (${proof.runoutCards.size} cards)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        proof.runoutCards.forEach { cardRaw ->
+                            PlayingCardView(
+                                card = PokerCard(cardRaw),
+                                modifier = Modifier.size(width = 30.dp, height = 42.dp),
+                                fourColorDeck = fourColorDeck,
+                            )
+                        }
+                    }
+                }
+
+                FairnessMonoField(label = "SHA-256 Hash", value = proof.hash, valueColor = PokerColors.Gold)
+                FairnessMonoField(label = "Salt (256-bit)", value = proof.salt, valueColor = PokerColors.TextPrimary)
+                FairnessMonoField(label = "Canonical Preimage", value = proof.preimage, valueColor = PokerColors.TextPrimary)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(proof.hash))
+                            copiedLabel = "hash"
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copiedLabel == "hash") "Hash Copied" else "Copy Hash", fontSize = 12.sp, color = PokerColors.TextPrimary)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(proof.preimage))
+                            copiedLabel = "preimage"
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copiedLabel == "preimage") "Preimage Copied" else "Copy Preimage", fontSize = 12.sp, color = PokerColors.TextPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FairnessMonoField(
+    label: String,
+    value: String,
+    valueColor: Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = PokerColors.TextMuted,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(PokerColors.DeepBg)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = valueColor,
+            )
         }
     }
 }

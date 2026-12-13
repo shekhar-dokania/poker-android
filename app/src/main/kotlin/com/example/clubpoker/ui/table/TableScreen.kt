@@ -58,9 +58,11 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -109,9 +111,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -246,6 +250,8 @@ fun TableScreen(
         viewModel.setChatOpen(chatOpen)
     }
     var showTerminateDialog by remember { mutableStateOf(false) }
+    var showFairnessDialog by remember { mutableStateOf(false) }
+    var fairnessCopied by remember { mutableStateOf(false) }
     var feltEffects by remember { mutableStateOf<List<FeltEffect>>(emptyList()) }
     var nextEffectId by remember { mutableStateOf(1L) }
 
@@ -397,6 +403,10 @@ fun TableScreen(
                     onOpenTableLedger = {
                         val ledgerTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
                         onOpenTableLedger(ledgerTarget, state.tableName)
+                    },
+                    onOpenFairness = {
+                        fairnessCopied = false
+                        showFairnessDialog = true
                     },
                     onOpenSettings = { settingsOpen = true },
                     onOpenGrievance = onOpenGrievance,
@@ -955,6 +965,68 @@ fun TableScreen(
         )
     }
 
+    if (showFairnessDialog && state.fairnessHash.isNotBlank()) {
+        @Suppress("DEPRECATION")
+        val clipboardManager = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { showFairnessDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            icon = {
+                Icon(
+                    Icons.Default.VerifiedUser,
+                    contentDescription = null,
+                    tint = PokerColors.SignalGood,
+                )
+            },
+            title = {
+                Text("Provably Fair Commitment", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Published before the flop/runout. This SHA-256 hash locks the upcoming community card sequence for Hand #${state.handId} without revealing any player's hole cards. After the hand finishes, inspect Hand Replay to reveal and verify the preimage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.TextMuted,
+                    )
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PokerColors.SignalGood.copy(alpha = 0.35f)),
+                    ) {
+                        Text(
+                            text = state.fairnessHash,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = PokerColors.Gold,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(state.fairnessHash))
+                        fairnessCopied = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.EmeraldAction,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (fairnessCopied) "Copied!" else "Copy Hash", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFairnessDialog = false }) {
+                    Text("Close", color = PokerColors.TextMuted)
+                }
+            },
+        )
+    }
+
     if (showTerminateDialog) {
         AlertDialog(
             onDismissRequest = { showTerminateDialog = false },
@@ -1406,6 +1478,7 @@ private fun TableTopBar(
     onBack: () -> Unit,
     onOpenHandHistory: () -> Unit,
     onOpenTableLedger: () -> Unit,
+    onOpenFairness: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGrievance: () -> Unit,
     onShareCode: () -> Unit,
@@ -1518,6 +1591,17 @@ private fun TableTopBar(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
+                )
+            }
+        }
+
+        if (state.fairnessHash.isNotBlank()) {
+            IconButton(onClick = onOpenFairness, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Default.VerifiedUser,
+                    contentDescription = "Provably Fair Hash",
+                    tint = PokerColors.SignalGood,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

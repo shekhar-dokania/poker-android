@@ -1,5 +1,7 @@
 package com.example.clubpoker.data
 
+import com.example.clubpoker.proto.PokerCard
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -387,6 +389,115 @@ data class ReplayTimelineEvent(
     val label: String = "",
 )
 
+data class HandFairnessProof(
+    val hash: String,
+    val runout: List<String> = emptyList(),
+    val runoutCards: List<Int> = emptyList(),
+    val salt: String,
+    val preimage: String,
+)
+
+enum class FairnessVerificationStatus {
+    VERIFIED,
+    MISMATCH,
+    UNAVAILABLE,
+}
+
+data class FairnessVerificationResult(
+    val status: FairnessVerificationStatus,
+    val computedHash: String? = null,
+    val reason: String? = null,
+)
+
+/**
+ * Verifies a completed hand replay's provably-fair commit-reveal proof:
+ * 1. Canonical card notation (`2..9,T,J,Q,K,A` + `c,d,h,s`) and `v1:runout=<...>:salt=<hex>` preimage.
+ * 2. SHA-256(preimage) == fairness.hash.
+ * 3. Every dealt board card (Board A + rabbit hunt, and Board B if present) appears in strict deal order
+ *    inside the committed `runout_cards` prefix.
+ */
+fun verifyHandFairness(replay: HandReplayView): FairnessVerificationResult {
+    val proof = replay.fairness ?: return FairnessVerificationResult(
+        status = FairnessVerificationStatus.UNAVAILABLE,
+        reason = "No fairness commitment recorded for this hand.",
+    )
+    val normalizedHash = proof.hash.trim().lowercase(Locale.US)
+    val normalizedSalt = proof.salt.trim().lowercase(Locale.US)
+    if (normalizedHash.length != 64 || !normalizedHash.all { it in '0'..'9' || it in 'a'..'f' }) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Malformed SHA-256 hash.")
+    }
+    if (normalizedSalt.length != 64 || !normalizedSalt.all { it in '0'..'9' || it in 'a'..'f' }) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Malformed salt.")
+    }
+    if (proof.runoutCards.isEmpty()) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Committed runout is empty.")
+    }
+    if (proof.runoutCards.any { it !in 0..51 }) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Runout contains an invalid card byte.")
+    }
+    if (proof.runoutCards.distinct().size != proof.runoutCards.size) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Committed runout contains duplicate cards.")
+    }
+
+    val canonicalRunout = proof.runoutCards.map { PokerCard(it).canonicalCode }
+    if (proof.runout.isNotEmpty() && proof.runout != canonicalRunout) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Runout string list does not match card bytes.")
+    }
+    val expectedPreimage = "v1:runout=${canonicalRunout.joinToString(",")}:salt=$normalizedSalt"
+    if (proof.preimage != expectedPreimage) {
+        return FairnessVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Canonical preimage mismatch.")
+    }
+
+    val digest = MessageDigest.getInstance("SHA-256").digest(proof.preimage.toByteArray(Charsets.UTF_8))
+    val computedHash = digest.joinToString("") { "%02x".format(Locale.US, it.toInt() and 0xFF) }
+    if (computedHash != normalizedHash) {
+        return FairnessVerificationResult(
+            status = FairnessVerificationStatus.MISMATCH,
+            computedHash = computedHash,
+            reason = "SHA-256(preimage) does not match committed hash.",
+        )
+    }
+
+    val boardAAndRabbit = replay.boardA + replay.rabbitHuntCards
+    if (!isStrictSubsequence(boardAAndRabbit, proof.runoutCards)) {
+        return FairnessVerificationResult(
+            status = FairnessVerificationStatus.MISMATCH,
+            computedHash = computedHash,
+            reason = "Dealt Board A / rabbit-hunt cards do not match committed runout sequence.",
+        )
+    }
+    val boardB = replay.boardB.orEmpty()
+    if (boardB.isNotEmpty() && !isStrictSubsequence(boardB, proof.runoutCards)) {
+        return FairnessVerificationResult(
+            status = FairnessVerificationStatus.MISMATCH,
+            computedHash = computedHash,
+            reason = "Dealt Board B cards do not match committed runout sequence.",
+        )
+    }
+
+    return FairnessVerificationResult(
+        status = FairnessVerificationStatus.VERIFIED,
+        computedHash = computedHash,
+    )
+}
+
+private fun isStrictSubsequence(needle: List<Int>, haystack: List<Int>): Boolean {
+    var cursor = 0
+    for (item in needle) {
+        var found = false
+        while (cursor < haystack.size) {
+            if (haystack[cursor] == item) {
+                cursor += 1
+                found = true
+                break
+            }
+            cursor += 1
+        }
+        if (!found) return false
+    }
+    return true
+}
+
 data class HandReplayView(
     val handId: Long,
     val tableId: Long,
@@ -409,6 +520,7 @@ data class HandReplayView(
     val timeline: List<ReplayTimelineEvent> = emptyList(),
     val anonymized: Boolean,
     val textSummary: String,
+    val fairness: HandFairnessProof? = null,
 )
 
 data class ShareLinkResponse(

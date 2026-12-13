@@ -1842,6 +1842,22 @@ class PokerApiClient(
             timeline = timeline,
             anonymized = obj.optBool("anonymized", false),
             textSummary = obj.optStringOrNull("text_summary").orEmpty(),
+            fairness = obj.optObjOrNull("fairness")?.let { fObj ->
+                val hash = fObj.optStringOrNull("hash")?.takeIf { it.isNotBlank() }
+                val salt = fObj.optStringOrNull("salt")?.takeIf { it.isNotBlank() }
+                val preimage = fObj.optStringOrNull("preimage").orEmpty()
+                if (hash != null && salt != null) {
+                    HandFairnessProof(
+                        hash = hash,
+                        runout = fObj.optStringList("runout"),
+                        runoutCards = fObj.optIntList("runout_cards"),
+                        salt = salt,
+                        preimage = preimage,
+                    )
+                } else {
+                    null
+                }
+            },
         )
     }
 

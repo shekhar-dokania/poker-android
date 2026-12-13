@@ -135,6 +135,34 @@ data class PokerCard(val raw: Int) {
 
     val isRed: Boolean get() = suitIndex == 1 || suitIndex == 2
 
+    val canonicalCode: String
+        get() {
+            val rankChar = when (rankIndex) {
+                0 -> "2"
+                1 -> "3"
+                2 -> "4"
+                3 -> "5"
+                4 -> "6"
+                5 -> "7"
+                6 -> "8"
+                7 -> "9"
+                8 -> "T"
+                9 -> "J"
+                10 -> "Q"
+                11 -> "K"
+                12 -> "A"
+                else -> "?"
+            }
+            val suitChar = when (suitIndex) {
+                0 -> "c"
+                1 -> "d"
+                2 -> "h"
+                3 -> "s"
+                else -> "?"
+            }
+            return "$rankChar$suitChar"
+        }
+
     override fun toString(): String = "$rankText$suitSymbol"
 
     companion object {
@@ -197,6 +225,7 @@ data class TableSnapshot(
     val timebankChipMs: Int = 0,
     val viewerPreAction: PreActionKind = PreActionKind.PRE_ACTION_NONE,
     val viewerPreActionAmount: Long = 0L,
+    val fairnessHash: String = "",
 )
 
 data class PotView(
@@ -258,6 +287,7 @@ data class DealEvent(
     val isBombPot: Boolean = false,
     val isDoubleBoard: Boolean = false,
     val potTotal: Long = 0L,
+    val fairnessHash: String = "",
 )
 
 data class RitOfferEvent(

@@ -127,6 +127,7 @@ data class TableUiState(
     val showMuckDecidedHandId: Long? = null,
     val viewerPreAction: PreActionKind = PreActionKind.PRE_ACTION_NONE,
     val viewerPreActionAmount: Long = 0L,
+    val fairnessHash: String = "",
     val lastActionBanner: String? = null,
     val noticeBanner: String? = null,
     val tableLoadError: String? = null,
@@ -349,6 +350,7 @@ object TableStateReducer {
                     showMuckDecidedHandId = if (clearStaleShowdown) null else state.showMuckDecidedHandId,
                     viewerPreAction = if (clearViewerPreAction) PreActionKind.PRE_ACTION_NONE else s.viewerPreAction,
                     viewerPreActionAmount = if (clearViewerPreAction) 0L else s.viewerPreActionAmount,
+                    fairnessHash = if (isCleanIdle) "" else s.fairnessHash,
                     lastActionBanner = if (clearBannerAndBadges) null else state.lastActionBanner,
                     seatActionBadges = if (clearBannerAndBadges) emptyMap() else state.seatActionBadges,
                     rabbitHuntCards = if (clearStaleShowdown) emptyList() else state.rabbitHuntCards,
@@ -495,6 +497,7 @@ object TableStateReducer {
             showMuckDecidedHandId = null,
             viewerPreAction = PreActionKind.PRE_ACTION_NONE,
             viewerPreActionAmount = 0L,
+            fairnessHash = "",
             lastActionBanner = null,
             seatActionBadges = emptyMap(),
             seatReactions = emptyMap(),
@@ -568,6 +571,11 @@ object TableStateReducer {
                     showMuckDecidedHandId = if (isNewHand) null else state.showMuckDecidedHandId,
                     viewerPreAction = if (clearPreAction) PreActionKind.PRE_ACTION_NONE else state.viewerPreAction,
                     viewerPreActionAmount = if (clearPreAction) 0L else state.viewerPreActionAmount,
+                    fairnessHash = when {
+                        d.fairnessHash.isNotBlank() -> d.fairnessHash
+                        isNewHand -> ""
+                        else -> state.fairnessHash
+                    },
                     isAllInRunout = if (isNewHand) false else state.isAllInRunout,
                     postHandRemainingMs = 0,
                     postHandTotalMs = 0,
