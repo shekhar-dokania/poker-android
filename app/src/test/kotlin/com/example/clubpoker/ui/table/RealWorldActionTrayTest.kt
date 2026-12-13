@@ -381,14 +381,14 @@ class RealWorldActionTrayTest {
         for (w in widths) {
             for (h in playHeights) {
                 val wheelSize = computeRadialWheelSizeDp(w, h)
+                assertTrue("Wheel overflows playHeight $h on ${w}x$h", wheelSize + 8f <= h + 0.01f)
                 val minWheelX = 8f
                 val maxWheelX = (w - wheelSize - 8f).coerceAtLeast(minWheelX)
                 for (step in 0..20) {
                     val normX = step / 20f
                     val wheelLeft = minWheelX + normX * (maxWheelX - minWheelX)
-                    val wheelRight = wheelLeft + wheelSize
                     for (cardCount in listOf(2, 4)) {
-                        val layout = computeNonOverlappingCardsLayout(
+                        val activeLayout = computeNonOverlappingCardsLayout(
                             matWidthDp = w,
                             playHeightDp = h,
                             cardCount = cardCount,
@@ -397,13 +397,25 @@ class RealWorldActionTrayTest {
                             wheelLeftDp = wheelLeft,
                             wheelSizeDp = wheelSize,
                         )
-                        val cardsCenter = w / 2f + layout.centerOffsetXDp
-                        val cardsLeft = cardsCenter - layout.totalWidthDp / 2f
-                        val cardsRight = cardsCenter + layout.totalWidthDp / 2f
+                        val idleLayout = computeNonOverlappingCardsLayout(
+                            matWidthDp = w,
+                            playHeightDp = h,
+                            cardCount = cardCount,
+                            hasContextualPrompt = h < 120f,
+                            wheelVisible = false,
+                            wheelLeftDp = wheelLeft,
+                            wheelSizeDp = wheelSize,
+                        )
+                        assertEquals(0f, activeLayout.centerOffsetXDp, 0.01f)
+                        assertEquals(idleLayout, activeLayout)
+
+                        val cardsCenter = w / 2f + activeLayout.centerOffsetXDp
+                        val cardsLeft = cardsCenter - activeLayout.totalWidthDp / 2f
+                        val cardsRight = cardsCenter + activeLayout.totalWidthDp / 2f
 
                         assertTrue(
-                            "Cards height ${layout.cardHeightDp} exceeded playHeight $h on ${w}x$h",
-                            layout.cardHeightDp <= h,
+                            "Cards height ${activeLayout.cardHeightDp} exceeded playHeight $h on ${w}x$h",
+                            activeLayout.cardHeightDp <= h,
                         )
                         assertTrue(
                             "Cards left $cardsLeft clipped < 0 on ${w}x$h normX=$normX (count=$cardCount)",
@@ -413,27 +425,33 @@ class RealWorldActionTrayTest {
                             "Cards right $cardsRight clipped > $w on ${w}x$h normX=$normX (count=$cardCount)",
                             cardsRight <= w + 0.5f,
                         )
-                        val separated = (cardsRight <= wheelLeft - 4f) || (cardsLeft >= wheelRight + 4f)
-                        assertTrue(
-                            "Cards [$cardsLeft..$cardsRight] overlapped wheel [$wheelLeft..$wheelRight] on ${w}x$h normX=$normX (count=$cardCount)",
-                            separated,
-                        )
                     }
                 }
             }
         }
         val phoneWheel = computeRadialWheelSizeDp(393f, 200f)
-        assertTrue("Expected roomy wheel on 393x200, got $phoneWheel", phoneWheel >= 190f)
-        val restingRight = computeNonOverlappingCardsLayout(
+        assertTrue("Expected compact floating wheel >= 165dp on 393x200, got $phoneWheel", phoneWheel >= 165f)
+        assertTrue("Expected floating wheel <= 176dp on 393x200, got $phoneWheel", phoneWheel <= 176f)
+        val roomyLayout = computeNonOverlappingCardsLayout(
             matWidthDp = 393f,
-            playHeightDp = 200f,
+            playHeightDp = 210f,
             cardCount = 2,
             hasContextualPrompt = false,
             wheelVisible = true,
             wheelLeftDp = 8f + 0.04f * (393f - phoneWheel - 16f),
             wheelSizeDp = phoneWheel,
         )
-        assertTrue("Expected generous 2-card width at resting edge, got ${restingRight.cardWidthDp}", restingRight.cardWidthDp >= 74f)
+        assertTrue("Expected full-size centered 2-card width >= 120dp, got ${roomyLayout.cardWidthDp}", roomyLayout.cardWidthDp >= 120f)
+    }
+
+    @Test
+    fun wheelFadeAlphaFadesSmoothlyOnPeekAndFold() {
+        assertEquals(1f, computeWheelFadeAlpha(peekProgress = 0f, isFolding = false), 1e-4f)
+        assertEquals(1f, computeWheelFadeAlpha(peekProgress = 0.05f, isFolding = false), 1e-4f)
+        assertEquals(0.5f, computeWheelFadeAlpha(peekProgress = 0.30f, isFolding = false), 1e-4f)
+        assertEquals(0f, computeWheelFadeAlpha(peekProgress = 0.55f, isFolding = false), 1e-4f)
+        assertEquals(0f, computeWheelFadeAlpha(peekProgress = 0.88f, isFolding = false), 1e-4f)
+        assertEquals(0f, computeWheelFadeAlpha(peekProgress = 0f, isFolding = true), 1e-4f)
     }
 
     @Test
@@ -445,7 +463,7 @@ class RealWorldActionTrayTest {
         assertEquals(2, formatCountdownSeconds(1001))
 
         assertEquals(
-            "Double-tap felt: Check  •  Drag wheel ↑: Bet  •  Flick cards ↑: Fold",
+            "Double-tap to check • Wheel ↑ Bet • Cards ↑ Fold",
             computeRealFeltWhisperText(
                 isHeroTurn = true,
                 toCall = 0L,
@@ -460,7 +478,7 @@ class RealWorldActionTrayTest {
             ),
         )
         assertEquals(
-            "Drag wheel ↑: Call/Raise  •  Tap wedges: Size  •  Flick cards ↑: Fold",
+            "Wheel ↑ Call/Raise • Cards ↑ Fold",
             computeRealFeltWhisperText(
                 isHeroTurn = true,
                 toCall = 40L,
@@ -471,6 +489,21 @@ class RealWorldActionTrayTest {
                 tableTerminated = false,
                 heroSeated = true,
                 actingPlayerName = "Hero",
+                seatedCount = 2,
+            ),
+        )
+        assertEquals(
+            "Hold cards to peek",
+            computeRealFeltWhisperText(
+                isHeroTurn = false,
+                toCall = 0L,
+                hasCards = true,
+                postHandRemainingMs = 0,
+                street = Street.FLOP,
+                isPaused = false,
+                tableTerminated = false,
+                heroSeated = true,
+                actingPlayerName = "Villain",
                 seatedCount = 2,
             ),
         )

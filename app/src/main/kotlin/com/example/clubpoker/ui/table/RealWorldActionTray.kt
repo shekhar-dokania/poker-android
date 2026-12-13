@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -169,8 +170,8 @@ internal data class NonOverlappingCardsLayout(
  */
 internal fun computeRadialWheelSizeDp(matWidthDp: Float, playHeightDp: Float): Float {
     val maxByHeight = (playHeightDp - 8f).coerceAtLeast(72f)
-    val maxByWidth = matWidthDp * 0.53f
-    return min(208f, min(maxByHeight, maxByWidth)).coerceIn(72f, 208f)
+    val maxByWidth = matWidthDp * 0.45f
+    return min(176f, min(maxByHeight, maxByWidth)).coerceIn(72f, 176f)
 }
 
 internal fun computeNonOverlappingCardsLayout(
@@ -185,71 +186,31 @@ internal fun computeNonOverlappingCardsLayout(
     val safeW = matWidthDp.coerceAtLeast(240f)
     val safeH = playHeightDp.coerceAtLeast(64f)
     val count = cardCount.coerceIn(1, 4)
-
-    if (!wheelVisible) {
-        val (w, h) = computeFeltMatCardSize(
-            matWidthDp = safeW,
-            matHeightDp = safeH,
-            cardCount = count,
-            hasContextualPrompt = hasContextualPrompt,
-            squeezeForWheel = false,
-        )
-        val clampedH = h.coerceAtMost((safeH - 12f).coerceAtLeast(56f))
-        val clampedW = min(w, clampedH * 0.72f)
-        val spacing = if (count <= 2) -16f else -4f
-        val totalW = clampedW + (count - 1) * (clampedW + spacing)
-        return NonOverlappingCardsLayout(
-            cardWidthDp = clampedW,
-            cardHeightDp = clampedH,
-            cardSpacingDp = spacing,
-            centerOffsetXDp = 0f,
-            totalWidthDp = totalW,
-        )
-    }
-
-    val outerMarginDp = 8f
-    val gapDp = 10f
-    val wheelRightDp = wheelLeftDp + wheelSizeDp
-    val leftAvail = (wheelLeftDp - gapDp - outerMarginDp).coerceAtLeast(0f)
-    val rightAvail = (safeW - outerMarginDp - (wheelRightDp + gapDp)).coerceAtLeast(0f)
-    val placeOnRight = rightAvail >= leftAvail
-    val availRegionW = max(leftAvail, rightAvail).coerceAtLeast(56f)
-    val regionStart = if (placeOnRight) wheelRightDp + gapDp else outerMarginDp
-    val regionCenterX = regionStart + availRegionW / 2f
-    val centerOffsetX = regionCenterX - (safeW / 2f)
-
-    val playMaxH = (safeH - 12f).coerceIn(54f, 148f)
-    val cardW: Float
-    val cardH: Float
-    val spacing: Float
-
-    if (count <= 2) {
-        val idealW = (playMaxH * 0.71f).coerceIn(40f, 84f)
-        val overlapK = if (availRegionW < 110f) 0.36f else 0.24f
-        val maxWByZone = if (count == 1) availRegionW else availRegionW / (1f + (count - 1) * (1f - overlapK))
-        cardW = min(idealW, maxWByZone).coerceIn(28f, 84f)
-        cardH = (cardW / 0.71f).coerceAtMost(playMaxH)
-        val idealSpacing = (-cardW * overlapK).coerceIn(-22f, -6f)
-        val maxStep = ((availRegionW - cardW) / max(1, count - 1).toFloat()).coerceAtLeast(10f)
-        spacing = min(idealSpacing, maxStep - cardW)
-    } else {
-        val idealW = (playMaxH * 0.66f).coerceIn(34f, 56f)
-        val maxWByZone = (availRegionW - (count - 1) * 10f).coerceAtLeast(24f)
-        val maxW = (availRegionW / 2.15f).coerceIn(28f, 56f).coerceAtMost(maxWByZone)
-        cardW = min(idealW, maxW)
-        cardH = (cardW / 0.71f).coerceAtMost(playMaxH)
-        val idealSpacing = if (availRegionW >= 150f) -8f else -14f
-        val maxStep = ((availRegionW - cardW) / (count - 1).toFloat()).coerceAtLeast(8f)
-        spacing = min(idealSpacing, maxStep - cardW)
-    }
-    val totalW = cardW + (count - 1) * (cardW + spacing)
+    val isTwoCard = count <= 2
+    val aspect = if (isTwoCard) 0.72f else 0.66f
+    val maxCardH = (safeH - if (safeH < 110f) 10f else 12f).coerceAtLeast(46f)
+    val spacing = -4f
+    val fanSlack = 12f
+    val availableW = (safeW - 16f - fanSlack).coerceAtLeast(80f)
+    val maxWByZone = (availableW - (count - 1) * spacing) / count.toFloat()
+    val maxWByH = maxCardH * aspect
+    val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 46f else 36f)
+    val cardH = min(maxCardH, cardW / aspect)
+    val totalW = count * cardW + (count - 1) * spacing + fanSlack
     return NonOverlappingCardsLayout(
         cardWidthDp = cardW,
         cardHeightDp = cardH,
         cardSpacingDp = spacing,
-        centerOffsetXDp = centerOffsetX,
+        centerOffsetXDp = 0f,
         totalWidthDp = totalW,
     )
+}
+
+internal fun computeWheelFadeAlpha(peekProgress: Float, isFolding: Boolean): Float {
+    if (isFolding) return 0f
+    if (peekProgress <= 0.05f) return 1f
+    if (peekProgress >= 0.55f) return 0f
+    return (1f - (peekProgress - 0.05f) / 0.50f).coerceIn(0f, 1f)
 }
 
 internal fun computeRealFeltWhisperText(
@@ -267,11 +228,11 @@ internal fun computeRealFeltWhisperText(
     tableTerminated -> "Table closed"
     isPaused -> "Table paused"
     !heroSeated -> "Tap any '+ Sit' seat to join the table"
-    isHeroTurn && toCall == 0L -> "Double-tap felt: Check  •  Drag wheel ↑: Bet  •  Flick cards ↑: Fold"
-    isHeroTurn && toCall > 0L -> "Drag wheel ↑: Call/Raise  •  Tap wedges: Size  •  Flick cards ↑: Fold"
+    isHeroTurn && toCall == 0L -> "Double-tap to check • Wheel ↑ Bet • Cards ↑ Fold"
+    isHeroTurn && toCall > 0L -> "Wheel ↑ Call/Raise • Cards ↑ Fold"
     street == Street.SHOWDOWN && postHandRemainingMs > 0 -> "Next hand in ${formatCountdownSeconds(postHandRemainingMs)}s"
     street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
-    hasCards -> "Hold cards to peek  •  Drag wheel ◀▶ to move  •  Tap ? for guide"
+    hasCards -> "Hold cards to peek"
     actingPlayerName != null -> "Waiting for $actingPlayerName to act..."
     seatedCount < 2 -> "Waiting for another player to sit..."
     else -> "Waiting for next hand..."
@@ -674,6 +635,14 @@ fun RealWorldSplitTableLayout(
     val wheelTossAlpha = remember { Animatable(1f) }
     var wheelDragBanner by remember { mutableStateOf<String?>(null) }
     var wheelOverTable by remember { mutableStateOf(false) }
+    var bannerWidthPx by remember { mutableStateOf(0) }
+    var cardPeekProgress by remember(state.handId) { mutableFloatStateOf(0f) }
+    var cardFoldDragging by remember(state.handId) { mutableStateOf(false) }
+    val wheelFadeAlpha by animateFloatAsState(
+        targetValue = computeWheelFadeAlpha(cardPeekProgress, cardFoldDragging),
+        animationSpec = tween(100),
+        label = "wheelFadeAlpha",
+    )
 
     val isRitEligible = hero != null && (state.ritEligibleSeats.isEmpty() || hero.seat in state.ritEligibleSeats)
     val hasCardsInHand = hero != null && (hero.holeCards.isNotEmpty() || hero.holeCardCount > 0)
@@ -858,7 +827,7 @@ fun RealWorldSplitTableLayout(
                         modifier = Modifier
                             .fillMaxWidth()
                             .onSizeChanged { tier1HeightPx = it.height }
-                            .padding(top = 6.dp, start = 10.dp, end = 42.dp),
+                            .padding(top = 8.dp, start = 12.dp, end = 12.dp),
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Column(
@@ -1162,28 +1131,13 @@ fun RealWorldSplitTableLayout(
                                     cardWidth = animatedCardW,
                                     cardHeight = animatedCardH,
                                     cardSpacing = cardsLayout.cardSpacingDp.dp,
-                                    fanAngleDeg = if (isTwoCard) 7.5f else 3f,
-                                    showPeekHint = hideCards && !state.isAllInRunout,
+                                    fanAngleDeg = if (isTwoCard) 4f else 2.5f,
+                                    showPeekHint = false,
+                                    onCardInteractionChanged = { progress, isFolding ->
+                                        cardPeekProgress = progress
+                                        cardFoldDragging = isFolding
+                                    },
                                 )
-
-                                if (canDragToFold) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .offset(y = (-14).dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(Color(0xAA0A1C15))
-                                            .border(0.8.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
-                                            .padding(horizontal = 7.dp, vertical = 1.dp),
-                                    ) {
-                                        Text(
-                                            text = "↑ FOLD",
-                                            color = PokerColors.GoldSoft,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                        )
-                                    }
-                                }
                             }
                         } else if (showRebuyCta) {
                             Button(
@@ -1216,13 +1170,14 @@ fun RealWorldSplitTableLayout(
                         actingPlayerName = actingName,
                         seatedCount = state.seatedCount,
                     )
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(24.dp)
                             .background(Color(0x5506140E))
                             .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = footerText,
@@ -1231,29 +1186,25 @@ fun RealWorldSplitTableLayout(
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xE60A1C15))
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.65f), CircleShape)
+                                .clickable { onOpenGuide() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "?",
+                                color = PokerColors.Gold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                            )
+                        }
                     }
-                }
-
-                // Subtle `?` Guide reopen pill in upper-right corner of the personal felt mat
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 8.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xCC0D211A))
-                        .border(1.dp, PokerColors.Gold, CircleShape)
-                        .clickable { onOpenGuide() }
-                        .zIndex(25f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "?",
-                        color = PokerColors.Gold,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
                 }
             }
         }
@@ -1273,7 +1224,7 @@ fun RealWorldSplitTableLayout(
                     )
                 }
                 .graphicsLayer {
-                    alpha = wheelTossAlpha.value
+                    alpha = wheelTossAlpha.value * wheelFadeAlpha
                     val s = if (wheelOverTable) 1.07f else 1f
                     scaleX = s
                     scaleY = s
@@ -1299,7 +1250,7 @@ fun RealWorldSplitTableLayout(
                     selectedRaise = selectedRaise,
                     canRaise = canRaise,
                     sliderFraction = sliderFraction,
-                    enabled = enabled,
+                    enabled = enabled && wheelFadeAlpha > 0.5f,
                     hapticsEnabled = displayPrefs.hapticsEnabled,
                     feedback = feedback,
                     onSliderFractionChange = { frac ->
@@ -1432,14 +1383,37 @@ fun RealWorldSplitTableLayout(
             }
         }
 
-        // Floating Betting-Line Drop Indicator above the gold divider when dragging the wheel
+        // Floating Betting-Line Drop Indicator
+        val wheelCenterX = restingWheelX + wheelSizePx / 2f + wheelDragX.value
+        val wheelCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
+        val minBannerX = with(density) { 110.dp.toPx() }
+        val bannerCenterX = if (wheelOverTable) {
+            wheelCenterX.coerceIn(minBannerX, (totalWidthPx - minBannerX).coerceAtLeast(minBannerX))
+        } else {
+            totalWidthPx / 2f
+        }
+        val bannerY = if (wheelOverTable) {
+            (wheelCenterY + wheelSizePx * 0.34f).coerceIn(
+                with(density) { 24.dp.toPx() },
+                (totalHeightPx - with(density) { 40.dp.toPx() }).coerceAtLeast(with(density) { 24.dp.toPx() }),
+            )
+        } else {
+            (dividerYPx - with(density) { 42.dp.toPx() }).coerceAtLeast(with(density) { 20.dp.toPx() })
+        }
+
         AnimatedVisibility(
             visible = wheelDragBanner != null,
             enter = fadeIn(tween(90)),
             exit = fadeOut(tween(110)),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset { IntOffset(0, (dividerYPx - with(density) { 42.dp.toPx() }).roundToInt()) }
+                .align(Alignment.TopStart)
+                .onSizeChanged { bannerWidthPx = it.width }
+                .offset {
+                    val xPx = (bannerCenterX - bannerWidthPx / 2f)
+                        .roundToInt()
+                        .coerceIn(0, (totalWidthPx - bannerWidthPx).roundToInt().coerceAtLeast(0))
+                    IntOffset(xPx, bannerY.roundToInt())
+                }
                 .zIndex(40f),
         ) {
             Box(

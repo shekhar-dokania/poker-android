@@ -1,15 +1,11 @@
 package com.example.clubpoker.ui.table
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,24 +32,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -191,6 +194,7 @@ fun PeekableHoleCardTray(
     cardSpacing: Dp? = null,
     fanAngleDeg: Float? = null,
     showPeekHint: Boolean = true,
+    onCardInteractionChanged: (peekProgress: Float, isFolding: Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     if (cards.isEmpty()) return
@@ -218,6 +222,7 @@ fun PeekableHoleCardTray(
     val soundEnabledState by rememberUpdatedState(soundEnabled)
     val onFoldByMuckState by rememberUpdatedState(onFoldByMuck)
     val onDoubleTapCheckState by rememberUpdatedState(onDoubleTapCheck)
+    val onCardInteractionChangedState by rememberUpdatedState(onCardInteractionChanged)
 
     val peekProgress = remember(handId) { Animatable(if (hideByDefault) 0f else 1f) }
     val muckOffsetY = remember(handId) { Animatable(0f) }
@@ -229,14 +234,16 @@ fun PeekableHoleCardTray(
     var muckDragging by remember(handId) { mutableStateOf(false) }
     var muckCommitted by remember(handId) { mutableStateOf(false) }
     var lastQuickTapReleaseMs by remember(handId) { mutableStateOf(0L) }
-    val peekLiftDp by animateDpAsState(
-        targetValue = if (isHoldingPeek && !muckDragging) (-34).dp else 0.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "peekLiftDp",
-    )
+
+    LaunchedEffect(handId) {
+        snapshotFlow { peekProgress.value to muckDragging }
+            .collect { (progress, isFolding) ->
+                onCardInteractionChangedState(progress, isFolding)
+            }
+    }
+    DisposableEffect(handId) {
+        onDispose { onCardInteractionChangedState(0f, false) }
+    }
 
     // Sync smoothly whenever hideByDefault flips (e.g., Showdown reveal or menu toggle)
     LaunchedEffect(hideByDefault, handId) {
@@ -295,8 +302,8 @@ fun PeekableHoleCardTray(
                             }
                         }
                         peekProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                            targetValue = 0.88f,
+                            animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
                         )
                     }
                 }
@@ -476,7 +483,7 @@ fun PeekableHoleCardTray(
                 Row(
                     modifier = Modifier
                         .graphicsLayer {
-                            translationY = muckOffsetY.value + peekLiftDp.toPx()
+                            translationY = muckOffsetY.value
                             val shrink = if (muckOffsetY.value < 0f) {
                                 (1f + (muckOffsetY.value / (muckFlyPx * 3.2f))).coerceIn(0.68f, 1f)
                             } else {
@@ -540,13 +547,9 @@ fun PeekableHoleCardTray(
                 }
             }
 
-            AnimatedVisibility(
-                visible = showPeekHint && hideByDefault && !hasPeekedThisHand,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
+            if (showPeekHint && hideByDefault && !hasPeekedThisHand) {
                 Text(
-                    text = "Tap & hold cards to peek",
+                    text = "Hold cards to peek",
                     color = PokerColors.TextMuted,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
@@ -554,32 +557,15 @@ fun PeekableHoleCardTray(
             }
         }
 
-        // Thumb-clear overhead peek preview pill so the hand/thumb never obscures the cards
-        AnimatedVisibility(
-            visible = isHoldingPeek && !muckDragging && hideByDefault,
-            enter = fadeIn(tween(110)),
-            exit = fadeOut(tween(110)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-42).dp)
-                .zIndex(30f),
-        ) {
-            PeekPreviewPill(cards = cards, fourColorDeck = fourColorDeck)
-        }
-
-        // Floating Muck Zone indicator overhead while sliding cards upward (never shifts card layout)
-        AnimatedVisibility(
-            visible = muckDragging,
-            enter = fadeIn(tween(90)),
-            exit = fadeOut(tween(110)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-28).dp),
-        ) {
+        // Floating Muck Zone indicator at the top edge of the cards while sliding upward
+        if (muckDragging) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-6).dp)
+                    .zIndex(30f)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (muckCommitted) PokerColors.CrimsonFold else Color(0xCC2A0E12))
+                    .background(if (muckCommitted) PokerColors.CrimsonFold else Color(0xE02A0E12))
                     .border(
                         width = 1.5.dp,
                         color = if (muckCommitted) Color.White else PokerColors.CrimsonFold,
@@ -588,62 +574,10 @@ fun PeekableHoleCardTray(
                     .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = if (muckCommitted) "✓ Release to Muck / Fold" else "↑ Keep sliding to Muck",
+                    text = if (muckCommitted) "✓ Release to fold" else "↑ Slide up to fold",
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PeekPreviewPill(
-    cards: List<PokerCard>,
-    fourColorDeck: Boolean,
-) {
-    Row(
-        modifier = Modifier
-            .shadow(8.dp, RoundedCornerShape(999.dp))
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xF20A1C15))
-            .border(1.2.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        cards.forEach { card ->
-            val fg = if (fourColorDeck) {
-                when (card.suitIndex) {
-                    0 -> PeekFourColorClubs
-                    1 -> PeekFourColorDiamonds
-                    2 -> PokerColors.CardRed
-                    else -> PokerColors.CardBlack
-                }
-            } else {
-                if (card.isRed) PokerColors.CardRed else PokerColors.CardBlack
-            }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = card.rankText,
-                    color = fg,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Black,
-                    lineHeight = 13.sp,
-                    maxLines = 1,
-                )
-                SuitIcon(
-                    suitIndex = card.suitIndex,
-                    color = fg,
-                    size = 11.5.dp,
                 )
             }
         }
@@ -687,17 +621,20 @@ private fun PeelableHoleCard(
             .graphicsLayer {
                 val deal = dealAnim.value
                 val p = peekProgressProvider().coerceIn(0f, 1f)
+                val isPeelInFlight = p >= 0.005f && p < 0.995f
                 val dealScale = 0.78f + (0.22f * deal)
                 val liftScale = 1f + (0.055f * p)
                 scaleX = dealScale * liftScale
                 scaleY = dealScale * liftScale
                 alpha = deal.coerceIn(0f, 1f)
-                translationY = ((1f - deal) * -14f) - (p * 7.dp.toPx())
+                translationY = ((1f - deal) * -14f) - (p * 5.dp.toPx())
                 rotationZ = rotationDeg * deal * (1f - 0.35f * p)
-                rotationX = p * 9f
+                rotationX = p * 6f
                 cameraDistance = 12f * density
+                shadowElevation = if (isPeelInFlight) 0f else if (dimmed) 2.dp.toPx() else 6.dp.toPx()
+                this.shape = shape
+                clip = true
             }
-            .shadow(if (dimmed) 2.dp else 6.dp, shape)
             .clip(shape)
             .then(
                 if (highlighted) {
@@ -707,7 +644,7 @@ private fun PeelableHoleCard(
                 },
             ),
     ) {
-        // Layer 1: Corner-indexed Hero Card Face underneath (visible as the back peels away)
+        // Layer 1: Full Hero Card Face (shown when card is revealed flat face-up)
         HeroCardFace(
             card = card,
             dimmed = dimmed,
@@ -716,11 +653,19 @@ private fun PeelableHoleCard(
             medium = width in 76.dp..109.dp,
             large = width >= 110.dp,
             showTopRightIndex = showTopRightIndex,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (peekProgressProvider().coerceIn(0f, 1f) >= 0.995f) 1f else 0f
+                },
         )
 
-        // Layer 2: Draw-phase-only peeling card back (zero per-frame recomposition!)
+        // Layer 2: Draw-phase-only physical corner-lift card back + curled flap with rank/suit
         PeelingCardBackOverlay(
+            card = card,
+            dimmed = dimmed,
+            fourColorDeck = fourColorDeck,
+            cardWidthDp = width.value,
             peelProgressProvider = peekProgressProvider,
             peelCorner = peelCorner,
             showCornerCue = showCornerCue,
@@ -870,33 +815,62 @@ private fun HeroCardFace(
 
 @Composable
 private fun PeelingCardBackOverlay(
+    card: PokerCard,
+    dimmed: Boolean,
+    fourColorDeck: Boolean,
+    cardWidthDp: Float,
     peelProgressProvider: () -> Float,
     peelCorner: PeelCorner,
     showCornerCue: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val textMeasurer = rememberTextMeasurer()
+    val fg = if (fourColorDeck) {
+        when (card.suitIndex) {
+            0 -> PeekFourColorClubs
+            1 -> PeekFourColorDiamonds
+            2 -> PokerColors.CardRed
+            else -> PokerColors.CardBlack
+        }
+    } else {
+        if (card.isRed) PokerColors.CardRed else PokerColors.CardBlack
+    }
+    val rankFontSp = minOf(maxOf(13f, cardWidthDp * 0.21f), 30f).sp
+    val suitSizeDp = minOf(maxOf(11f, cardWidthDp * 0.17f), 24f).dp
+    val measuredRank = remember(card.rankText, rankFontSp, fg) {
+        textMeasurer.measure(
+            text = card.rankText,
+            style = TextStyle(
+                color = fg,
+                fontSize = rankFontSp,
+                fontWeight = FontWeight.Black,
+                lineHeight = rankFontSp,
+            ),
+            maxLines = 1,
+        )
+    }
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val p = peelProgressProvider().coerceIn(0f, 1f)
         if (p >= 0.995f) return@Canvas
 
-        // Effective diagonal peel distance from the lifted corner (includes subtle idle corner cue)
         val effectiveP = if (p < 0.005f && showCornerCue) 0.09f else p
-        val d = effectiveP * (w + h)
-
+        val isPeeling = effectiveP >= 0.005f
+        val maxPeelD = minOf(w * 1.02f, h * 0.84f)
+        val d = (effectiveP / 0.88f).coerceAtMost(1f) * maxPeelD
         val isRight = peelCorner == PeelCorner.BOTTOM_RIGHT
 
-        // Compute the unpeeled card-back polygon and the two fold-line endpoints (edgeA, edgeB)
         val backPath = Path()
-        val edgeA: Offset
-        val edgeB: Offset
-        val cornerPt: Offset
+        var edgeA = Offset.Zero
+        var edgeB = Offset.Zero
+        var cornerPt = Offset.Zero
 
-        if (isRight) {
+        if (!isPeeling) {
+            backPath.addRect(androidx.compose.ui.geometry.Rect(0f, 0f, w, h))
+        } else if (isRight) {
             cornerPt = Offset(w, h)
-            // Fold line equation: (w - x) + (h - y) = d
-            // Intersection with bottom/left edges (edgeA) and right/top edges (edgeB)
             edgeA = if (d <= w) Offset(w - d, h) else Offset(0f, h - (d - w))
             edgeB = if (d <= h) Offset(w, h - d) else Offset(w - (d - h), 0f)
 
@@ -914,7 +888,6 @@ private fun PeelingCardBackOverlay(
             backPath.close()
         } else {
             cornerPt = Offset(0f, h)
-            // Fold line equation: x + (h - y) = d
             edgeA = if (d <= w) Offset(d, h) else Offset(w, h - (d - w))
             edgeB = if (d <= h) Offset(0f, h - d) else Offset(d - h, 0f)
 
@@ -932,33 +905,42 @@ private fun PeelingCardBackOverlay(
             backPath.close()
         }
 
-        // 1. Cast shadow onto the exposed card face just behind the fold line
-        if (effectiveP > 0.01f) {
-            val shadowDir = if (isRight) Offset(1f, 1f) else Offset(-1f, 1f)
-            val shadowWidth = (10.dp.toPx() * (0.4f + 0.6f * p)).coerceAtLeast(3f)
-            val shadowPath = Path().apply {
-                moveTo(edgeA.x, edgeA.y)
-                lineTo(edgeB.x, edgeB.y)
-                lineTo(edgeB.x + shadowDir.x * shadowWidth, edgeB.y + shadowDir.y * shadowWidth)
-                lineTo(edgeA.x + shadowDir.x * shadowWidth, edgeA.y + shadowDir.y * shadowWidth)
-                close()
-            }
-            drawPath(
-                path = shadowPath,
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0x66000000), Color.Transparent),
-                    start = Offset((edgeA.x + edgeB.x) / 2f, (edgeA.y + edgeB.y) / 2f),
-                    end = Offset(
-                        (edgeA.x + edgeB.x) / 2f + shadowDir.x * shadowWidth,
-                        (edgeA.y + edgeB.y) / 2f + shadowDir.y * shadowWidth,
-                    ),
-                ),
-            )
+        val vx = edgeB.x - edgeA.x
+        val vy = edgeB.y - edgeA.y
+        val lenSq = vx * vx + vy * vy
+
+        fun reflect(pt: Offset): Pair<Offset, Offset> {
+            if (lenSq <= 1f) return edgeA to edgeA
+            val t = ((pt.x - edgeA.x) * vx + (pt.y - edgeA.y) * vy) / lenSq
+            val px = edgeA.x + t * vx
+            val py = edgeA.y + t * vy
+            return Offset(px, py) to Offset(px + (px - pt.x) * 0.85f, py + (py - pt.y) * 0.85f)
         }
 
-        // 2. Royal Casino Navy & Gold card back with crisp ivory border (high contrast vs green felt)
+        val (projPt, tipPt) = if (isPeeling) reflect(cornerPt) else (Offset.Zero to Offset.Zero)
+        val flapPath = Path().apply {
+            if (isPeeling && lenSq > 1f) {
+                moveTo(edgeA.x, edgeA.y)
+                if (d > w) {
+                    val secondCorner = if (isRight) Offset(0f, h) else Offset(w, h)
+                    val (_, reflSecond) = reflect(secondCorner)
+                    lineTo(reflSecond.x, reflSecond.y)
+                }
+                lineTo(tipPt.x, tipPt.y)
+                lineTo(edgeB.x, edgeB.y)
+                close()
+            }
+        }
+
+        // 1. Subtle shadow behind unpeeled card back over the green felt while peeling
+        if (isPeeling) {
+            translate(left = 0f, top = 2.5.dp.toPx()) {
+                drawPath(path = backPath, color = Color(0x40000000))
+            }
+        }
+
+        // 2. Royal Casino Navy & Gold card back with crisp ivory border clipped to unpeeled region
         clipPath(backPath) {
-            // Classic ivory/cream casino card outer margin
             drawRect(color = Color(0xFFF5F0E4))
 
             val margin = 3.5.dp.toPx()
@@ -974,7 +956,6 @@ private fun PeelingCardBackOverlay(
                 size = androidx.compose.ui.geometry.Size(innerW, innerH),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx(), 6.dp.toPx()),
             )
-            // Subtle gold filigree inner frame
             val inset = margin + 3.5.dp.toPx()
             if (w > inset * 2.2f && h > inset * 2.2f) {
                 drawRoundRect(
@@ -985,7 +966,6 @@ private fun PeelingCardBackOverlay(
                     style = Stroke(width = 1.1.dp.toPx()),
                 )
             }
-            // Center ornate gold medallion
             val cx = w / 2f
             val cy = h / 2f
             val r = minOf(w, h) * 0.19f
@@ -1010,51 +990,141 @@ private fun PeelingCardBackOverlay(
                 close()
             }
             drawPath(innerDiamond, color = PokerColors.Gold.copy(alpha = 0.78f))
-            // Subtle outer edge stroke
             drawRoundRect(
                 color = Color(0x55000000),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(9.dp.toPx(), 9.dp.toPx()),
                 style = Stroke(width = 1.dp.toPx()),
             )
+
+            // Soft crease shadow cast by curled flap onto the unpeeled back
+            if (isPeeling && lenSq > 1f) {
+                translate(left = if (isRight) -2.5.dp.toPx() else 2.5.dp.toPx(), top = -3.dp.toPx()) {
+                    drawPath(path = flapPath, color = Color(0x4D000000))
+                }
+            }
         }
 
-        // 3. Curled underside paper flap folded over the unpeeled back along the crease
-        if (effectiveP > 0.01f && effectiveP < 0.96f) {
-            // Reflect cornerPt across the fold line (edgeA -> edgeB)
-            val vx = edgeB.x - edgeA.x
-            val vy = edgeB.y - edgeA.y
-            val lenSq = vx * vx + vy * vy
-            if (lenSq > 1f) {
-                val t = ((cornerPt.x - edgeA.x) * vx + (cornerPt.y - edgeA.y) * vy) / lenSq
-                val projX = edgeA.x + t * vx
-                val projY = edgeA.y + t * vy
-                // Foreshorten slightly (0.62f) for a realistic curled-card perspective
-                val tipX = projX + (projX - cornerPt.x) * 0.62f
-                val tipY = projY + (projY - cornerPt.y) * 0.62f
+        // 3. Curled white underside flap folded up along the crease + large upright rank & suit
+        if (isPeeling && effectiveP < 0.96f && lenSq > 1f) {
+            drawPath(
+                path = flapPath,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFFFFFFF),
+                        Color(0xFFF1F5F3),
+                        Color(0xFFD8E0DC),
+                    ),
+                    start = tipPt,
+                    end = projPt,
+                ),
+            )
+            drawPath(
+                path = flapPath,
+                color = Color(0xFFCBD5D0),
+                style = Stroke(width = 1.dp.toPx()),
+            )
 
-                val flapPath = Path().apply {
-                    moveTo(edgeA.x, edgeA.y)
-                    lineTo(edgeB.x, edgeB.y)
-                    lineTo(tipX, tipY)
+            val rankAlpha = ((effectiveP - 0.14f) / 0.28f).coerceIn(0f, 1f) * (if (dimmed) 0.65f else 1f)
+            if (rankAlpha > 0.01f) {
+                val anchor = Offset(
+                    x = 0.25f * edgeA.x + 0.25f * edgeB.x + 0.50f * tipPt.x,
+                    y = 0.25f * edgeA.y + 0.25f * edgeB.y + 0.50f * tipPt.y,
+                )
+                val suitPx = suitSizeDp.toPx()
+                val gapPx = 1.5.dp.toPx()
+                val totalIndexH = measuredRank.size.height + gapPx + suitPx
+
+                clipPath(flapPath) {
+                    rotate(degrees = if (isRight) 8f else -8f, pivot = anchor) {
+                        val rankTopLeft = Offset(
+                            x = anchor.x - measuredRank.size.width / 2f,
+                            y = anchor.y - totalIndexH / 2f,
+                        )
+                        drawText(
+                            textLayoutResult = measuredRank,
+                            topLeft = rankTopLeft,
+                            alpha = rankAlpha,
+                        )
+                        val suitTopLeft = Offset(
+                            x = anchor.x - suitPx / 2f,
+                            y = rankTopLeft.y + measuredRank.size.height + gapPx,
+                        )
+                        drawSuitVector(
+                            suitIndex = card.suitIndex,
+                            color = fg.copy(alpha = rankAlpha),
+                            topLeft = suitTopLeft,
+                            suitSize = suitPx,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawSuitVector(
+    suitIndex: Int,
+    color: Color,
+    topLeft: Offset,
+    suitSize: Float,
+) {
+    translate(left = topLeft.x, top = topLeft.y) {
+        val w = suitSize
+        val h = suitSize
+        when (suitIndex) {
+            0 -> {
+                val r = w * 0.22f
+                drawCircle(color = color, radius = r, center = Offset(w * 0.50f, h * 0.29f))
+                drawCircle(color = color, radius = r, center = Offset(w * 0.27f, h * 0.56f))
+                drawCircle(color = color, radius = r, center = Offset(w * 0.73f, h * 0.56f))
+                drawCircle(color = color, radius = w * 0.14f, center = Offset(w * 0.50f, h * 0.50f))
+                val stem = Path().apply {
+                    moveTo(w * 0.44f, h * 0.58f)
+                    lineTo(w * 0.56f, h * 0.58f)
+                    lineTo(w * 0.65f, h * 0.94f)
+                    lineTo(w * 0.35f, h * 0.94f)
                     close()
                 }
-                drawPath(
-                    path = flapPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFE8ECEA),
-                            Color(0xFFCBD5D0),
-                            Color(0xFF9FB3AA),
-                        ),
-                        start = Offset(projX, projY),
-                        end = Offset(tipX, tipY),
-                    ),
-                )
-                drawPath(
-                    path = flapPath,
-                    color = PokerColors.Gold.copy(alpha = 0.65f),
-                    style = Stroke(width = 0.9.dp.toPx()),
-                )
+                drawPath(path = stem, color = color)
+            }
+            1 -> {
+                val diamond = Path().apply {
+                    moveTo(w * 0.50f, h * 0.05f)
+                    lineTo(w * 0.88f, h * 0.50f)
+                    lineTo(w * 0.50f, h * 0.95f)
+                    lineTo(w * 0.12f, h * 0.50f)
+                    close()
+                }
+                drawPath(path = diamond, color = color)
+            }
+            2 -> {
+                val heart = Path().apply {
+                    moveTo(w * 0.50f, h * 0.92f)
+                    cubicTo(w * 0.16f, h * 0.68f, w * 0.04f, h * 0.46f, w * 0.06f, h * 0.30f)
+                    cubicTo(w * 0.08f, h * 0.11f, w * 0.28f, h * 0.05f, w * 0.42f, h * 0.16f)
+                    cubicTo(w * 0.46f, h * 0.20f, w * 0.49f, h * 0.25f, w * 0.50f, h * 0.29f)
+                    cubicTo(w * 0.51f, h * 0.25f, w * 0.54f, h * 0.20f, w * 0.58f, h * 0.16f)
+                    cubicTo(w * 0.72f, h * 0.05f, w * 0.92f, h * 0.11f, w * 0.94f, h * 0.30f)
+                    cubicTo(w * 0.96f, h * 0.46f, w * 0.84f, h * 0.68f, w * 0.50f, h * 0.92f)
+                    close()
+                }
+                drawPath(path = heart, color = color)
+            }
+            else -> {
+                val spade = Path().apply {
+                    moveTo(w * 0.50f, h * 0.06f)
+                    cubicTo(w * 0.84f, h * 0.30f, w * 0.95f, h * 0.48f, w * 0.92f, h * 0.64f)
+                    cubicTo(w * 0.89f, h * 0.79f, w * 0.70f, h * 0.83f, w * 0.56f, h * 0.71f)
+                    lineTo(w * 0.53f, h * 0.68f)
+                    lineTo(w * 0.65f, h * 0.94f)
+                    lineTo(w * 0.35f, h * 0.94f)
+                    lineTo(w * 0.47f, h * 0.68f)
+                    lineTo(w * 0.44f, h * 0.71f)
+                    cubicTo(w * 0.30f, h * 0.83f, w * 0.11f, h * 0.79f, w * 0.08f, h * 0.64f)
+                    cubicTo(w * 0.05f, h * 0.48f, w * 0.16f, h * 0.30f, w * 0.50f, h * 0.06f)
+                    close()
+                }
+                drawPath(path = spade, color = color)
             }
         }
     }
