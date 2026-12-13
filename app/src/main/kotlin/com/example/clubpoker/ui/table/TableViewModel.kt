@@ -15,6 +15,8 @@ import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.ChatContent
 import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.PreActionKind
+import com.example.clubpoker.proto.SeedCeremonyResponder
+import com.example.clubpoker.proto.SeedCeremonyResponse
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.TableDeltaKind
@@ -94,6 +96,7 @@ class TableViewModel(
     private val reactionJobs = mutableMapOf<Int, Job>()
     private val actionBadgeJobs = mutableMapOf<Int, Job>()
     private val refillIdempotencyTracker = TopUpIdempotencyTracker()
+    private val seedCeremonyResponder = SeedCeremonyResponder()
 
     init {
         viewModelScope.launch {
@@ -118,6 +121,15 @@ class TableViewModel(
         }
         viewModelScope.launch {
             ws.envelopes.collect { env ->
+                val ceremonyPayload = env.payload as? ServerPayload.SeedCeremony
+                if (ceremonyPayload != null) {
+                    when (val resp = seedCeremonyResponder.onEvent(ceremonyPayload.event)) {
+                        is SeedCeremonyResponse.Commit -> ws.sendSeedCommit(resp.handId, resp.clientCommit)
+                        is SeedCeremonyResponse.Reveal -> ws.sendSeedReveal(resp.handId, resp.clientSecret)
+                        null -> Unit
+                    }
+                    return@collect
+                }
                 val prevBanner = _uiState.value.noticeBanner
                 val prevNumericId = _uiState.value.numericTableId
                 val prevPreviewId = _uiState.value.latestChatPreview?.id

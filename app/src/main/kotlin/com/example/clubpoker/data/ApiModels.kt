@@ -397,6 +397,32 @@ data class HandFairnessProof(
     val preimage: String,
 )
 
+data class SeedCeremonyContribution(
+    val seat: Int,
+    val playerId: Long? = null,
+    val clientCommit: String,
+    val clientSecret: String? = null,
+    val verified: Boolean,
+)
+
+data class SeedCeremonyProof(
+    val serverSeed: String,
+    val serverCommit: String,
+    val finalSeed: String,
+    val contributions: List<SeedCeremonyContribution> = emptyList(),
+    val serverVerified: Boolean? = null,
+)
+
+data class SeedCeremonyVerificationResult(
+    val status: FairnessVerificationStatus,
+    val serverCommitValid: Boolean = false,
+    val finalSeedValid: Boolean = false,
+    val computedFinalSeed: String? = null,
+    val verifiedContributors: Int = 0,
+    val totalContributors: Int = 0,
+    val reason: String? = null,
+)
+
 enum class FairnessVerificationStatus {
     VERIFIED,
     MISMATCH,
@@ -481,6 +507,91 @@ fun verifyHandFairness(replay: HandReplayView): FairnessVerificationResult {
     )
 }
 
+/**
+ * Independently verifies the multi-party commit-reveal hand seed ceremony:
+ * 1. `SHA-256(server_seed) == server_commit`
+ * 2. Each seat contribution's `SHA-256(client_secret) == client_commit`
+ * 3. `SHA-256("CP_SEED_V1" || server_seed || sorted_verified_client_secrets) == final_seed`
+ */
+fun verifySeedCeremony(replay: HandReplayView): SeedCeremonyVerificationResult {
+    val proof = replay.seedCeremony ?: return SeedCeremonyVerificationResult(
+        status = FairnessVerificationStatus.UNAVAILABLE,
+        reason = "No multi-party seed ceremony recorded for this hand.",
+    )
+    val serverSeed = decodeHex32(proof.serverSeed)
+        ?: return SeedCeremonyVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Malformed server_seed.")
+    val serverCommit = decodeHex32(proof.serverCommit)
+        ?: return SeedCeremonyVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Malformed server_commit.")
+    val recordedFinalSeed = decodeHex32(proof.finalSeed)
+        ?: return SeedCeremonyVerificationResult(FairnessVerificationStatus.MISMATCH, reason = "Malformed final_seed.")
+
+    val sha256 = MessageDigest.getInstance("SHA-256")
+    val serverCommitValid = sha256.digest(serverSeed).contentEquals(serverCommit)
+
+    val sortedContribs = proof.contributions.sortedBy { it.seat }
+    val verifiedSecrets = mutableListOf<ByteArray>()
+    var flagsMatch = true
+    for (c in sortedContribs) {
+        val commitBytes = decodeHex32(c.clientCommit)
+        val secretBytes = c.clientSecret?.let(::decodeHex32)
+        val hashValid = commitBytes != null && secretBytes != null && sha256.digest(secretBytes).contentEquals(commitBytes)
+        if (hashValid && secretBytes != null) {
+            verifiedSecrets += secretBytes
+        }
+        if (c.verified != hashValid) {
+            flagsMatch = false
+        }
+    }
+
+    val preimageSize = 10 + 32 + verifiedSecrets.size * 32
+    val preimage = ByteArray(preimageSize)
+    val tag = "CP_SEED_V1".toByteArray(Charsets.US_ASCII)
+    System.arraycopy(tag, 0, preimage, 0, tag.size)
+    System.arraycopy(serverSeed, 0, preimage, 10, 32)
+    var offset = 42
+    for (sec in verifiedSecrets) {
+        System.arraycopy(sec, 0, preimage, offset, 32)
+        offset += 32
+    }
+    val computedFinalBytes = sha256.digest(preimage)
+    val computedFinalHex = computedFinalBytes.joinToString("") { "%02x".format(Locale.US, it.toInt() and 0xFF) }
+    val finalSeedValid = serverCommitValid && flagsMatch && computedFinalBytes.contentEquals(recordedFinalSeed)
+
+    val status = if (serverCommitValid && finalSeedValid && (proof.serverVerified != false)) {
+        FairnessVerificationStatus.VERIFIED
+    } else {
+        FairnessVerificationStatus.MISMATCH
+    }
+    val reason = when {
+        status == FairnessVerificationStatus.VERIFIED -> null
+        !serverCommitValid -> "Revealed server seed does not match pre-deal commitment."
+        !flagsMatch -> "Contributor verification flag mismatch."
+        !computedFinalBytes.contentEquals(recordedFinalSeed) -> "Recomputed CP_SEED_V1 final seed does not match."
+        else -> "Server-side deck verification failed."
+    }
+    return SeedCeremonyVerificationResult(
+        status = status,
+        serverCommitValid = serverCommitValid,
+        finalSeedValid = finalSeedValid,
+        computedFinalSeed = computedFinalHex,
+        verifiedContributors = verifiedSecrets.size,
+        totalContributors = sortedContribs.size,
+        reason = reason,
+    )
+}
+
+private fun decodeHex32(hex: String): ByteArray? {
+    val clean = hex.trim()
+    if (clean.length != 64) return null
+    val out = ByteArray(32)
+    for (i in 0 until 32) {
+        val hi = clean[i * 2].digitToIntOrNull(16) ?: return null
+        val lo = clean[i * 2 + 1].digitToIntOrNull(16) ?: return null
+        out[i] = ((hi shl 4) or lo).toByte()
+    }
+    return out
+}
+
 private fun isStrictSubsequence(needle: List<Int>, haystack: List<Int>): Boolean {
     var cursor = 0
     for (item in needle) {
@@ -521,6 +632,7 @@ data class HandReplayView(
     val anonymized: Boolean,
     val textSummary: String,
     val fairness: HandFairnessProof? = null,
+    val seedCeremony: SeedCeremonyProof? = null,
 )
 
 data class ShareLinkResponse(

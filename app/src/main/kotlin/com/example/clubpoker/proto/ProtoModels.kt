@@ -184,6 +184,82 @@ sealed interface ServerPayload {
     data class PongPayload(val pong: Pong) : ServerPayload
     data class SignalUpdate(val update: SignalMapUpdate) : ServerPayload
     data class Notice(val notice: SessionNotice) : ServerPayload
+    data class SeedCeremony(val event: SeedCeremonyEvent) : ServerPayload
+}
+
+enum class SeedCeremonyPhase(val wire: Int) {
+    SEED_CEREMONY_UNSPECIFIED(0),
+    SEED_CEREMONY_COMMIT(1),
+    SEED_CEREMONY_REVEAL(2),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): SeedCeremonyPhase =
+            entries.firstOrNull { it.wire == value } ?: SEED_CEREMONY_UNSPECIFIED
+    }
+}
+
+data class SeatSeedCommit(
+    val seat: Int = 0,
+    val clientCommit: ByteArray = ByteArray(0),
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SeatSeedCommit) return false
+        return seat == other.seat && clientCommit.contentEquals(other.clientCommit)
+    }
+
+    override fun hashCode(): Int = 31 * seat + clientCommit.contentHashCode()
+}
+
+data class SeedCeremonyEvent(
+    val handId: Long = 0L,
+    val phase: SeedCeremonyPhase = SeedCeremonyPhase.SEED_CEREMONY_UNSPECIFIED,
+    val serverCommit: ByteArray = ByteArray(0),
+    val clientCommits: List<SeatSeedCommit> = emptyList(),
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SeedCeremonyEvent) return false
+        return handId == other.handId &&
+            phase == other.phase &&
+            serverCommit.contentEquals(other.serverCommit) &&
+            clientCommits == other.clientCommits
+    }
+
+    override fun hashCode(): Int {
+        var result = handId.hashCode()
+        result = 31 * result + phase.hashCode()
+        result = 31 * result + serverCommit.contentHashCode()
+        result = 31 * result + clientCommits.hashCode()
+        return result
+    }
+}
+
+data class SeedCommitCmd(
+    val handId: Long = 0L,
+    val clientCommit: ByteArray = ByteArray(0),
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SeedCommitCmd) return false
+        return handId == other.handId && clientCommit.contentEquals(other.clientCommit)
+    }
+
+    override fun hashCode(): Int = 31 * handId.hashCode() + clientCommit.contentHashCode()
+}
+
+data class SeedRevealCmd(
+    val handId: Long = 0L,
+    val clientSecret: ByteArray = ByteArray(0),
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SeedRevealCmd) return false
+        return handId == other.handId && clientSecret.contentEquals(other.clientSecret)
+    }
+
+    override fun hashCode(): Int = 31 * handId.hashCode() + clientSecret.contentHashCode()
 }
 
 data class TableSnapshot(

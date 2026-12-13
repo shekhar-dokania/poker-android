@@ -1858,6 +1858,34 @@ class PokerApiClient(
                     null
                 }
             },
+            seedCeremony = obj.optObjOrNull("seed_ceremony")?.let { scObj ->
+                val serverSeed = scObj.optStringOrNull("server_seed")?.takeIf { it.isNotBlank() }
+                val serverCommit = scObj.optStringOrNull("server_commit")?.takeIf { it.isNotBlank() }
+                val finalSeed = scObj.optStringOrNull("final_seed")?.takeIf { it.isNotBlank() }
+                if (serverSeed != null && serverCommit != null && finalSeed != null) {
+                    val contribs = scObj.optObjList("contributions").map { cObj ->
+                        SeedCeremonyContribution(
+                            seat = cObj.optIntOrNull("seat") ?: 0,
+                            playerId = cObj.optLongOrNull("player_id"),
+                            clientCommit = cObj.optStringOrNull("client_commit").orEmpty(),
+                            clientSecret = cObj.optStringOrNull("client_secret")?.takeIf { it.isNotBlank() },
+                            verified = cObj.optBool("verified", false),
+                        )
+                    }
+                    val serverVerified = scObj.optObjOrNull("verification")?.let { vObj ->
+                        vObj.optBool("verified", false)
+                    }
+                    SeedCeremonyProof(
+                        serverSeed = serverSeed,
+                        serverCommit = serverCommit,
+                        finalSeed = finalSeed,
+                        contributions = contribs,
+                        serverVerified = serverVerified,
+                    )
+                } else {
+                    null
+                }
+            },
         )
     }
 

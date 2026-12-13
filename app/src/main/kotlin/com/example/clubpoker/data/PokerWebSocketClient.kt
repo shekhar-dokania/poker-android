@@ -461,6 +461,20 @@ class PokerWebSocketClient(
         return if (ws.send(ByteString.of(*frame))) msgId else null
     }
 
+    fun sendSeedCommit(handId: Long, clientCommit: ByteArray): Long? {
+        val ws = socket ?: return null
+        val msgId = msgIdCounter.getAndIncrement()
+        val frame = ProtoCodec.encodeSeedCommit(msgId, handId, clientCommit)
+        return if (ws.send(ByteString.of(*frame))) msgId else null
+    }
+
+    fun sendSeedReveal(handId: Long, clientSecret: ByteArray): Long? {
+        val ws = socket ?: return null
+        val msgId = msgIdCounter.getAndIncrement()
+        val frame = ProtoCodec.encodeSeedReveal(msgId, handId, clientSecret)
+        return if (ws.send(ByteString.of(*frame))) msgId else null
+    }
+
     fun sendSetPreAction(handId: Long, kind: PreActionKind, expectedBet: Long = 0L): Long? {
         val ws = socket ?: return null
         val msgId = msgIdCounter.getAndIncrement()

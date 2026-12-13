@@ -4,10 +4,13 @@ import com.example.clubpoker.data.FairnessVerificationStatus
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.HandFairnessProof
 import com.example.clubpoker.data.HandReplayView
+import com.example.clubpoker.data.SeedCeremonyContribution
+import com.example.clubpoker.data.SeedCeremonyProof
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.verifyHandFairness
+import com.example.clubpoker.data.verifySeedCeremony
 import com.example.clubpoker.proto.ActionAck
 import com.example.clubpoker.proto.ActionApplied
 import com.example.clubpoker.proto.ActionKind
@@ -25,8 +28,15 @@ import com.example.clubpoker.proto.ProtoCodec
 import com.example.clubpoker.proto.RabbitHuntEvent
 import com.example.clubpoker.proto.RevealedHand
 import com.example.clubpoker.proto.RitOfferEvent
+import com.example.clubpoker.proto.SeatSeedCommit
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.SeedCeremonyEvent
+import com.example.clubpoker.proto.SeedCeremonyPhase
+import com.example.clubpoker.proto.SeedCeremonyResponder
+import com.example.clubpoker.proto.SeedCeremonyResponse
+import com.example.clubpoker.proto.SeedCommitCmd
+import com.example.clubpoker.proto.SeedRevealCmd
 import com.example.clubpoker.proto.ServerEnvelope
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
@@ -1853,5 +1863,110 @@ class ProtoCodecAndReducerTest {
         // 6. Legacy hand with null fairness -> UNAVAILABLE
         val legacy = standardWithRabbit.copy(fairness = null)
         assertEquals(FairnessVerificationStatus.UNAVAILABLE, verifyHandFairness(legacy).status)
+    }
+
+    @Test
+    fun seedCeremony_protoRoundTrip_responderCommitReveal_andLocalVerification() {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+        // 1. SeedCeremonyEvent ServerEnvelope round-trip
+        val serverCommit = ByteArray(32) { (it + 1).toByte() }
+        val c0Hash = ByteArray(32) { 0x11.toByte() }
+        val c1Hash = ByteArray(32) { 0x22.toByte() }
+        val ev = SeedCeremonyEvent(
+            handId = 77L,
+            phase = SeedCeremonyPhase.SEED_CEREMONY_REVEAL,
+            serverCommit = serverCommit,
+            clientCommits = listOf(
+                SeatSeedCommit(seat = 0, clientCommit = c0Hash),
+                SeatSeedCommit(seat = 2, clientCommit = c1Hash),
+            ),
+        )
+        val encodedEv = ProtoCodec.encodeServerEnvelopeForTest(
+            ServerEnvelope(serverSeq = 99L, serverTimeMs = 1234L, payload = ServerPayload.SeedCeremony(ev)),
+        )
+        val decodedEv = ProtoCodec.decodeServerEnvelope(encodedEv)
+        assertEquals(ev, (decodedEv.payload as ServerPayload.SeedCeremony).event)
+
+        // 2. SeedCommitCmd & SeedRevealCmd ClientEnvelope round-trip
+        val commitBytes = ProtoCodec.encodeSeedCommit(10L, 77L, c0Hash)
+        val (commitMsgId, decodedCommit) = ProtoCodec.decodeSeedCommitEnvelope(commitBytes)
+        assertEquals(10L, commitMsgId)
+        assertEquals(SeedCommitCmd(handId = 77L, clientCommit = c0Hash), decodedCommit)
+
+        val secretRaw = ByteArray(32) { 0x55.toByte() }
+        val revealBytes = ProtoCodec.encodeSeedReveal(11L, 77L, secretRaw)
+        val (revealMsgId, decodedReveal) = ProtoCodec.decodeSeedRevealEnvelope(revealBytes)
+        assertEquals(11L, revealMsgId)
+        assertEquals(SeedRevealCmd(handId = 77L, clientSecret = secretRaw), decodedReveal)
+
+        // 3. SeedCeremonyResponder generates matching secret & commit per hand
+        val responder = SeedCeremonyResponder()
+        val commitResp = responder.onEvent(
+            SeedCeremonyEvent(handId = 88L, phase = SeedCeremonyPhase.SEED_CEREMONY_COMMIT, serverCommit = serverCommit),
+        ) as SeedCeremonyResponse.Commit
+        val revealResp = responder.onEvent(
+            SeedCeremonyEvent(handId = 88L, phase = SeedCeremonyPhase.SEED_CEREMONY_REVEAL, serverCommit = serverCommit),
+        ) as SeedCeremonyResponse.Reveal
+        assertTrue(md.digest(revealResp.clientSecret).contentEquals(commitResp.clientCommit))
+        // Second reveal returns null after secret consumed
+        assertEquals(
+            null,
+            responder.onEvent(SeedCeremonyEvent(handId = 88L, phase = SeedCeremonyPhase.SEED_CEREMONY_REVEAL)),
+        )
+
+        // 4. Local CP_SEED_V1 verification passes valid proof & rejects tampering
+        val serverSeed = ByteArray(32) { 0x99.toByte() }
+        val honestSecret = revealResp.clientSecret
+        val preimage = "CP_SEED_V1".toByteArray(Charsets.US_ASCII) + serverSeed + honestSecret
+        val finalSeed = md.digest(preimage)
+        val replayWithSeed = HandReplayView(
+            handId = 88L,
+            tableId = 1L,
+            variant = "Nlh",
+            smallBlind = 10L,
+            bigBlind = 20L,
+            totalPot = 40L,
+            boardA = emptyList(),
+            boardB = null,
+            rabbitHuntCards = emptyList(),
+            participants = emptyList(),
+            anonymized = false,
+            textSummary = "",
+            seedCeremony = SeedCeremonyProof(
+                serverSeed = serverSeed.toHex(),
+                serverCommit = md.digest(serverSeed).toHex(),
+                finalSeed = finalSeed.toHex(),
+                contributions = listOf(
+                    SeedCeremonyContribution(
+                        seat = 0,
+                        playerId = 1L,
+                        clientCommit = commitResp.clientCommit.toHex(),
+                        clientSecret = honestSecret.toHex(),
+                        verified = true,
+                    ),
+                    SeedCeremonyContribution(
+                        seat = 1,
+                        playerId = 2L,
+                        clientCommit = "33".repeat(32),
+                        clientSecret = null,
+                        verified = false,
+                    ),
+                ),
+                serverVerified = true,
+            ),
+        )
+        val validRes = verifySeedCeremony(replayWithSeed)
+        assertEquals(FairnessVerificationStatus.VERIFIED, validRes.status)
+        assertTrue(validRes.serverCommitValid)
+        assertTrue(validRes.finalSeedValid)
+        assertEquals(1, validRes.verifiedContributors)
+        assertEquals(2, validRes.totalContributors)
+
+        val tamperedReplay = replayWithSeed.copy(
+            seedCeremony = replayWithSeed.seedCeremony!!.copy(finalSeed = "00".repeat(32)),
+        )
+        assertEquals(FairnessVerificationStatus.MISMATCH, verifySeedCeremony(tamperedReplay).status)
     }
 }

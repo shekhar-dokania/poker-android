@@ -86,6 +86,7 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.verifyHandFairness
+import com.example.clubpoker.data.verifySeedCeremony
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.table.PlayingCardView
 import com.example.clubpoker.ui.theme.PokerColors
@@ -654,7 +655,7 @@ fun HandReplayScreen(
                     }
 
                     // 4. Provably Fair Verification Card (post-hand SHA-256 commit-reveal)
-                    if (r.fairness != null) {
+                    if (r.fairness != null || r.seedCeremony != null) {
                         ReplayFairnessCard(
                             replay = r,
                             fourColorDeck = fourColorDeck,
@@ -1079,11 +1080,17 @@ private fun ReplayFairnessCard(
     replay: HandReplayView,
     fourColorDeck: Boolean,
 ) {
-    val proof = replay.fairness ?: return
-    val result = remember(replay) { verifyHandFairness(replay) }
-    val verified = result.status == FairnessVerificationStatus.VERIFIED
-    var expanded by remember(replay.handId, proof.hash) { mutableStateOf(!verified) }
-    var copiedLabel by remember(replay.handId, proof.hash) { mutableStateOf<String?>(null) }
+    val proof = replay.fairness
+    val seedProof = replay.seedCeremony
+    if (proof == null && seedProof == null) return
+    val result = remember(replay) { if (proof != null) verifyHandFairness(replay) else null }
+    val seedResult = remember(replay) { if (seedProof != null) verifySeedCeremony(replay) else null }
+    val runoutVerified = result == null || result.status == FairnessVerificationStatus.VERIFIED
+    val seedVerified = seedResult == null || seedResult.status == FairnessVerificationStatus.VERIFIED
+    val verified = runoutVerified && seedVerified
+    val keySalt = proof?.hash ?: seedProof?.finalSeed ?: ""
+    var expanded by remember(replay.handId, keySalt) { mutableStateOf(!verified) }
+    var copiedLabel by remember(replay.handId, keySalt) { mutableStateOf<String?>(null) }
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
 
@@ -1123,9 +1130,17 @@ private fun ReplayFairnessCard(
                     )
                     Text(
                         text = if (verified) {
-                            "SHA-256 runout commitment matches dealt boards"
+                            buildString {
+                                if (proof != null) append("SHA-256 runout commitment matches dealt boards")
+                                if (proof != null && seedProof != null) append(" • ")
+                                if (seedProof != null) {
+                                    append("Multi-party seed verified (${seedResult?.verifiedContributors ?: 0}/${seedResult?.totalContributors ?: 0} seats)")
+                                }
+                            }
                         } else {
-                            result.reason ?: "Commitment check did not pass"
+                            seedResult?.takeIf { it.status != FairnessVerificationStatus.VERIFIED }?.reason
+                                ?: result?.reason
+                                ?: "Commitment check did not pass"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = PokerColors.TextMuted,
@@ -1141,60 +1156,96 @@ private fun ReplayFairnessCard(
             if (expanded) {
                 HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
 
-                if (proof.runoutCards.isNotEmpty()) {
-                    Text(
-                        text = "Committed Post-Hole-Card Runout (${proof.runoutCards.size} cards)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PokerColors.TextMuted,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                if (proof != null) {
+                    if (proof.runoutCards.isNotEmpty()) {
+                        Text(
+                            text = "Committed Post-Hole-Card Runout (${proof.runoutCards.size} cards)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            proof.runoutCards.forEach { cardRaw ->
+                                PlayingCardView(
+                                    card = PokerCard(cardRaw),
+                                    modifier = Modifier.size(width = 30.dp, height = 42.dp),
+                                    fourColorDeck = fourColorDeck,
+                                )
+                            }
+                        }
+                    }
+
+                    FairnessMonoField(label = "SHA-256 Hash", value = proof.hash, valueColor = PokerColors.Gold)
+                    FairnessMonoField(label = "Salt (256-bit)", value = proof.salt, valueColor = PokerColors.TextPrimary)
+                    FairnessMonoField(label = "Canonical Preimage", value = proof.preimage, valueColor = PokerColors.TextPrimary)
+
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        proof.runoutCards.forEach { cardRaw ->
-                            PlayingCardView(
-                                card = PokerCard(cardRaw),
-                                modifier = Modifier.size(width = 30.dp, height = 42.dp),
-                                fourColorDeck = fourColorDeck,
-                            )
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(proof.hash))
+                                copiedLabel = "hash"
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (copiedLabel == "hash") "Hash Copied" else "Copy Hash", fontSize = 12.sp, color = PokerColors.TextPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(proof.preimage))
+                                copiedLabel = "preimage"
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (copiedLabel == "preimage") "Preimage Copied" else "Copy Preimage", fontSize = 12.sp, color = PokerColors.TextPrimary)
                         }
                     }
                 }
 
-                FairnessMonoField(label = "SHA-256 Hash", value = proof.hash, valueColor = PokerColors.Gold)
-                FairnessMonoField(label = "Salt (256-bit)", value = proof.salt, valueColor = PokerColors.TextPrimary)
-                FairnessMonoField(label = "Canonical Preimage", value = proof.preimage, valueColor = PokerColors.TextPrimary)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(proof.hash))
-                            copiedLabel = "hash"
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (copiedLabel == "hash") "Hash Copied" else "Copy Hash", fontSize = 12.sp, color = PokerColors.TextPrimary)
+                if (seedProof != null && seedResult != null) {
+                    if (proof != null) {
+                        HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
                     }
-                    OutlinedButton(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(proof.preimage))
-                            copiedLabel = "preimage"
+                    Text(
+                        text = if (seedVerified) {
+                            "Multi-Party Seed Ceremony • Verified (${seedResult.verifiedContributors}/${seedResult.totalContributors} players)"
+                        } else {
+                            "Multi-Party Seed Ceremony • Failed (${seedResult.reason ?: "Mismatch"})"
                         },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (copiedLabel == "preimage") "Preimage Copied" else "Copy Preimage", fontSize = 12.sp, color = PokerColors.TextPrimary)
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (seedVerified) PokerColors.SignalGood else PokerColors.CrimsonFold,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FairnessMonoField(label = "Server Commit", value = seedProof.serverCommit, valueColor = PokerColors.TextPrimary)
+                    FairnessMonoField(label = "Server Seed (Revealed)", value = seedProof.serverSeed, valueColor = PokerColors.Gold)
+                    FairnessMonoField(label = "Final Mixed Seed (CP_SEED_V1)", value = seedProof.finalSeed, valueColor = PokerColors.TextPrimary)
+                    seedProof.contributions.sortedBy { it.seat }.forEach { c ->
+                        val statusTag = when {
+                            c.verified -> "Verified ✓"
+                            c.clientSecret != null -> "Hash Mismatch (Excluded)"
+                            else -> "Timed Out (Excluded)"
+                        }
+                        FairnessMonoField(
+                            label = "Seat ${c.seat + 1} Commit • $statusTag",
+                            value = buildString {
+                                append("commit: ${c.clientCommit}")
+                                if (c.clientSecret != null) append("\nsecret: ${c.clientSecret}")
+                            },
+                            valueColor = if (c.verified) PokerColors.SignalGood else PokerColors.TextMuted,
+                        )
                     }
                 }
             }

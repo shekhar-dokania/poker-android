@@ -36,6 +36,13 @@ object ProtoCodec {
         out.write(bytes)
     }
 
+    private fun writeBytes(out: ByteArrayOutputStream, field: Int, value: ByteArray, always: Boolean = false) {
+        if (!always && value.isEmpty()) return
+        writeTag(out, field, WIRE_LEN)
+        writeVarint(out, value.size.toLong())
+        out.write(value)
+    }
+
     private fun writeUInt64(out: ByteArrayOutputStream, field: Int, value: Long, always: Boolean = false) {
         if (!always && value == 0L) return
         writeTag(out, field, WIRE_VARINT)
@@ -292,6 +299,80 @@ object ProtoCodec {
         return wrapClientEnvelope(clientMsgId, 12, body)
     }
 
+    fun encodeSeedCommit(
+        clientMsgId: Long,
+        handId: Long,
+        clientCommit: ByteArray,
+    ): ByteArray {
+        val body = ByteArrayOutputStream().apply {
+            writeUInt64(this, 1, handId)
+            writeBytes(this, 2, clientCommit)
+        }.toByteArray()
+        return wrapClientEnvelope(clientMsgId, 13, body)
+    }
+
+    fun encodeSeedReveal(
+        clientMsgId: Long,
+        handId: Long,
+        clientSecret: ByteArray,
+    ): ByteArray {
+        val body = ByteArrayOutputStream().apply {
+            writeUInt64(this, 1, handId)
+            writeBytes(this, 2, clientSecret)
+        }.toByteArray()
+        return wrapClientEnvelope(clientMsgId, 14, body)
+    }
+
+    internal fun decodeSeedCommitEnvelope(bytes: ByteArray): Pair<Long, SeedCommitCmd> {
+        val r = Reader(bytes)
+        var clientMsgId = 0L
+        var handId = 0L
+        var commit = ByteArray(0)
+        r.forEachField { field, _ ->
+            when (field) {
+                1 -> { clientMsgId = r.readVarint(); true }
+                13 -> {
+                    val sub = r.readSubReader()
+                    sub.forEachField { f, _ ->
+                        when (f) {
+                            1 -> { handId = sub.readVarint(); true }
+                            2 -> { commit = sub.readBytes(); true }
+                            else -> false
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        return clientMsgId to SeedCommitCmd(handId = handId, clientCommit = commit)
+    }
+
+    internal fun decodeSeedRevealEnvelope(bytes: ByteArray): Pair<Long, SeedRevealCmd> {
+        val r = Reader(bytes)
+        var clientMsgId = 0L
+        var handId = 0L
+        var secret = ByteArray(0)
+        r.forEachField { field, _ ->
+            when (field) {
+                1 -> { clientMsgId = r.readVarint(); true }
+                14 -> {
+                    val sub = r.readSubReader()
+                    sub.forEachField { f, _ ->
+                        when (f) {
+                            1 -> { handId = sub.readVarint(); true }
+                            2 -> { secret = sub.readBytes(); true }
+                            else -> false
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        return clientMsgId to SeedRevealCmd(handId = handId, clientSecret = secret)
+    }
+
     internal fun decodeSetPreActionEnvelope(bytes: ByteArray): Pair<Long, SetPreActionCmd> {
         val r = Reader(bytes)
         var clientMsgId = 0L
@@ -421,10 +502,71 @@ object ProtoCodec {
                 6 -> { payload = ServerPayload.PongPayload(decodePong(r.readSubReader())); true }
                 7 -> { payload = ServerPayload.SignalUpdate(decodeSignalMap(r.readSubReader())); true }
                 8 -> { payload = ServerPayload.Notice(decodeSessionNotice(r.readSubReader())); true }
+                9 -> { payload = ServerPayload.SeedCeremony(decodeSeedCeremonyEvent(r.readSubReader())); true }
                 else -> false
             }
         }
         return ServerEnvelope(serverSeq = seq, serverTimeMs = timeMs, payload = payload)
+    }
+
+    internal fun encodeServerEnvelopeForTest(env: ServerEnvelope): ByteArray {
+        val out = ByteArrayOutputStream()
+        writeUInt64(out, 1, env.serverSeq)
+        writeUInt64(out, 2, env.serverTimeMs)
+        when (val p = env.payload) {
+            is ServerPayload.SeedCeremony -> {
+                val evOut = ByteArrayOutputStream().apply {
+                    writeUInt64(this, 1, p.event.handId)
+                    writeUInt32(this, 2, p.event.phase.wire)
+                    writeBytes(this, 3, p.event.serverCommit)
+                    for (c in p.event.clientCommits) {
+                        val cOut = ByteArrayOutputStream().apply {
+                            writeUInt32(this, 1, c.seat)
+                            writeBytes(this, 2, c.clientCommit)
+                        }.toByteArray()
+                        writeMessage(this, 4, cOut)
+                    }
+                }.toByteArray()
+                writeMessage(out, 9, evOut)
+            }
+            else -> Unit
+        }
+        return out.toByteArray()
+    }
+
+    private fun decodeSeedCeremonyEvent(r: Reader): SeedCeremonyEvent {
+        var handId = 0L
+        var phase = SeedCeremonyPhase.SEED_CEREMONY_UNSPECIFIED
+        var serverCommit = ByteArray(0)
+        val clientCommits = mutableListOf<SeatSeedCommit>()
+        r.forEachField { field, _ ->
+            when (field) {
+                1 -> { handId = r.readVarint(); true }
+                2 -> { phase = SeedCeremonyPhase.fromWire(r.readVarint().toInt()); true }
+                3 -> { serverCommit = r.readBytes(); true }
+                4 -> {
+                    val sub = r.readSubReader()
+                    var seat = 0
+                    var commit = ByteArray(0)
+                    sub.forEachField { f, _ ->
+                        when (f) {
+                            1 -> { seat = sub.readVarint().toInt(); true }
+                            2 -> { commit = sub.readBytes(); true }
+                            else -> false
+                        }
+                    }
+                    clientCommits += SeatSeedCommit(seat = seat, clientCommit = commit)
+                    true
+                }
+                else -> false
+            }
+        }
+        return SeedCeremonyEvent(
+            handId = handId,
+            phase = phase,
+            serverCommit = serverCommit,
+            clientCommits = clientCommits,
+        )
     }
 
     private fun decodeTableSnapshot(r: Reader): TableSnapshot {

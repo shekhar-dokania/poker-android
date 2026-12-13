@@ -441,6 +441,8 @@ object TableStateReducer {
                     lastServerSeq = nextSeq,
                 )
             }
+
+            is ServerPayload.SeedCeremony -> state
         }
         return clearFinishedHandIfPausedOrTerminated(reduced)
     }
