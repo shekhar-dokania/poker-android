@@ -100,8 +100,8 @@ internal fun computePeelProgress(
 internal fun resolvePeelCorner(dragX: Float): PeelCorner =
     if (dragX > 18f) PeelCorner.BOTTOM_LEFT else PeelCorner.BOTTOM_RIGHT
 
-internal const val QUICK_TAP_MAX_DURATION_MS = 180L
-internal const val DOUBLE_TAP_MAX_INTERVAL_MS = 320L
+internal const val QUICK_TAP_MAX_DURATION_MS = 260L
+internal const val DOUBLE_TAP_MAX_INTERVAL_MS = 400L
 
 /**
  * Pure helper: returns true when a pointer down→up sequence is short enough and stayed within
@@ -113,6 +113,7 @@ internal fun isQuickTap(
     maxTravelThresholdPx: Float,
 ): Boolean = durationMs in 0L..QUICK_TAP_MAX_DURATION_MS &&
     maxTravelThresholdPx > 0f &&
+    maxTravelPx >= 0f &&
     maxTravelPx <= maxTravelThresholdPx
 
 /**
@@ -207,7 +208,7 @@ fun PeekableHoleCardTray(
     val cardW = cardWidth ?: if (isTwoCard) 66.dp else 48.dp
     val cardH = cardHeight ?: if (isTwoCard) 94.dp else 68.dp
     val cardHeightPx = with(density) { cardH.toPx() }
-    val quickTapSlopPx = with(density) { 14.dp.toPx() }
+    val quickTapSlopPx = with(density) { 20.dp.toPx() }
     val holdMoveSlopPx = with(density) { 22.dp.toPx() }
     val muckEngagePx = with(density) { 28.dp.toPx() }
     val muckCommitPx = with(density) { 88.dp.toPx() }
@@ -288,7 +289,7 @@ fun PeekableHoleCardTray(
 
             var holdJob: Job? = if (hideByDefaultState) {
                 scope.launch {
-                    delay(80L)
+                    delay(130L)
                     if (!dragging && hideByDefaultState) {
                         holdPeekActive = true
                         isHoldingPeek = true
@@ -302,8 +303,8 @@ fun PeekableHoleCardTray(
                             }
                         }
                         peekProgress.animateTo(
-                            targetValue = 0.88f,
-                            animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+                            targetValue = if (isTwoCard) 0.88f else 1.0f,
+                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                         )
                     }
                 }
@@ -397,7 +398,6 @@ fun PeekableHoleCardTray(
                     )
                 val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
                 val wasQuickTap = !shouldFold &&
-                    !holdPeekActive &&
                     canDoubleTapCheckState &&
                     isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
                 muckDragging = false
@@ -533,8 +533,9 @@ fun PeekableHoleCardTray(
                                 peekProgressProvider = cardPeekProvider,
                                 peelCorner = peelCorner,
                                 showCornerCue = false,
-                                showTopRightIndex = idx == cards.lastIndex,
+                                showTopRightIndex = isTwoCard && idx == cards.lastIndex,
                                 highlighted = inCombo,
+                                isMultiCard = !isTwoCard,
                                 width = cardW,
                                 height = cardH,
                                 dimmed = dimmed,
@@ -593,6 +594,7 @@ private fun PeelableHoleCard(
     showCornerCue: Boolean,
     showTopRightIndex: Boolean = false,
     highlighted: Boolean = false,
+    isMultiCard: Boolean = false,
     width: Dp,
     height: Dp,
     dimmed: Boolean,
@@ -623,11 +625,11 @@ private fun PeelableHoleCard(
                 val p = peekProgressProvider().coerceIn(0f, 1f)
                 val isPeelInFlight = p >= 0.005f && p < 0.995f
                 val dealScale = 0.78f + (0.22f * deal)
-                val liftScale = 1f + (0.055f * p)
+                val liftScale = 1f + ((if (isMultiCard) 0.03f else 0.055f) * p)
                 scaleX = dealScale * liftScale
                 scaleY = dealScale * liftScale
                 alpha = deal.coerceIn(0f, 1f)
-                translationY = ((1f - deal) * -14f) - (p * 5.dp.toPx())
+                translationY = ((1f - deal) * -14f) - (p * if (isMultiCard) 26.dp.toPx() else 6.dp.toPx())
                 rotationZ = rotationDeg * deal * (1f - 0.35f * p)
                 rotationX = p * 6f
                 cameraDistance = 12f * density
@@ -650,7 +652,7 @@ private fun PeelableHoleCard(
             dimmed = dimmed,
             fourColorDeck = fourColorDeck,
             compact = width < 58.dp,
-            medium = width in 76.dp..109.dp,
+            medium = width in 68.dp..109.dp,
             large = width >= 110.dp,
             showTopRightIndex = showTopRightIndex,
             modifier = Modifier

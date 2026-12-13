@@ -442,6 +442,18 @@ class RealWorldActionTrayTest {
             wheelSizeDp = phoneWheel,
         )
         assertTrue("Expected full-size centered 2-card width >= 120dp, got ${roomyLayout.cardWidthDp}", roomyLayout.cardWidthDp >= 120f)
+
+        val ploLayout = computeNonOverlappingCardsLayout(
+            matWidthDp = 393f,
+            playHeightDp = 130f,
+            cardCount = 4,
+            hasContextualPrompt = true,
+            wheelVisible = false,
+            wheelLeftDp = 8f,
+            wheelSizeDp = phoneWheel,
+        )
+        assertTrue("Expected positive spacing for 4-card PLO4, got ${ploLayout.cardSpacingDp}", ploLayout.cardSpacingDp > 0f)
+        assertTrue("Expected PLO4 cards to fit inside 130dp play height, got ${ploLayout.cardHeightDp}", ploLayout.cardHeightDp <= 112f)
     }
 
     @Test

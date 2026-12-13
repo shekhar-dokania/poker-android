@@ -3057,6 +3057,7 @@ private fun HeroZone(
 
     val heroAlreadyShown = hero.seat in state.showdownRevealedSeats
     val showMuckPending = state.street == Street.SHOWDOWN &&
+        hero.status != SeatStatus.SITTING_OUT &&
         hasCardsInHand &&
         !heroAlreadyShown &&
         state.showMuckDecidedHandId != state.handId
@@ -3160,6 +3161,16 @@ private fun HeroZone(
                 ) {
                     FilterChip(
                         selected = false,
+                        onClick = { onShowCards(ShowMask.MUCK, 0) },
+                        label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { onShowCards(ShowMask.BOTH, 0) },
+                        label = { Text("Show All", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    )
+                    FilterChip(
+                        selected = false,
                         onClick = { onShowCards(ShowMask.FIRST, 0) },
                         label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                     )
@@ -3180,16 +3191,6 @@ private fun HeroZone(
                             label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                         )
                     }
-                    FilterChip(
-                        selected = false,
-                        onClick = { onShowCards(ShowMask.BOTH, 0) },
-                        label = { Text(if (isPlo) "Show All" else "Show Both", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { onShowCards(ShowMask.MUCK, 0) },
-                        label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    )
                 }
             }
         }

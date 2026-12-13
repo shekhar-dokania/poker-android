@@ -33,7 +33,9 @@ class PeekableHoleCardTrayTest {
 
     @Test
     fun quickTapDisambiguatesFromHoldToPeekAndDrag() {
+        assertTrue(isQuickTap(durationMs = 80L, maxTravelPx = 0f, maxTravelThresholdPx = 35f))
         assertTrue(isQuickTap(durationMs = 80L, maxTravelPx = 4f, maxTravelThresholdPx = 35f))
+        assertTrue(isQuickTap(durationMs = 200L, maxTravelPx = 4f, maxTravelThresholdPx = 35f))
         assertTrue(isQuickTap(durationMs = QUICK_TAP_MAX_DURATION_MS, maxTravelPx = 35f, maxTravelThresholdPx = 35f))
         // Hold-to-peek exceeds quick tap duration
         assertFalse(isQuickTap(durationMs = QUICK_TAP_MAX_DURATION_MS + 1L, maxTravelPx = 0f, maxTravelThresholdPx = 35f))

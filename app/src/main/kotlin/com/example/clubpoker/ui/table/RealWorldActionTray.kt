@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -188,8 +189,8 @@ internal fun computeNonOverlappingCardsLayout(
     val count = cardCount.coerceIn(1, 4)
     val isTwoCard = count <= 2
     val aspect = if (isTwoCard) 0.72f else 0.66f
-    val maxCardH = (safeH - if (safeH < 110f) 10f else 12f).coerceAtLeast(46f)
-    val spacing = -4f
+    val maxCardH = (safeH - if (safeH < 120f) 18f else 22f).coerceAtLeast(46f)
+    val spacing = if (isTwoCard) -4f else 4f
     val fanSlack = 12f
     val availableW = (safeW - 16f - fanSlack).coerceAtLeast(80f)
     val maxWByZone = (availableW - (count - 1) * spacing) / count.toFloat()
@@ -627,6 +628,7 @@ fun RealWorldSplitTableLayout(
     val density = LocalDensity.current
     val matCheckRipple = remember { Animatable(0f) }
     var matTapOffset by remember { mutableStateOf(Offset.Zero) }
+    var lastDoubleTapCheckMs by remember(state.handId) { mutableLongStateOf(0L) }
     var tier1HeightPx by remember { mutableStateOf(0) }
 
     // Live wheel drag state (for repositioning inside action felt OR dragging onto table to bet)
@@ -649,6 +651,7 @@ fun RealWorldSplitTableLayout(
     val heroAlreadyShown = hero != null && hero.seat in state.showdownRevealedSeats
     val showMuckPending = hero != null &&
         state.street == Street.SHOWDOWN &&
+        hero.status != SeatStatus.SITTING_OUT &&
         hasCardsInHand &&
         !heroAlreadyShown &&
         state.showMuckDecidedHandId != state.handId
@@ -666,6 +669,26 @@ fun RealWorldSplitTableLayout(
         hero.status == SeatStatus.SITTING_OUT &&
         !state.tableTerminated
     val canDoubleTapCheck = hero != null && state.isHeroTurn && toCall == 0L && enabled
+    fun triggerDoubleTapCheck(tapPos: Offset?) {
+        if (!canDoubleTapCheck) return
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastDoubleTapCheckMs < 400L) return
+        lastDoubleTapCheckMs = nowMs
+        feedback.play(
+            PokerCue.CHECK_KNOCK,
+            displayPrefs.soundEffectsEnabled,
+            displayPrefs.hapticsEnabled,
+        )
+        if (tapPos != null) {
+            matTapOffset = tapPos
+            scope.launch {
+                matCheckRipple.snapTo(0.05f)
+                matCheckRipple.animateTo(1f, tween(280))
+                matCheckRipple.snapTo(0f)
+            }
+        }
+        onAction(ActionKind.CHECK, 0L)
+    }
     val showHeroTurnTimer = state.isHeroTurn && state.turnRemainingMs > 0
     val preActionOptions = remember(state, displayPrefs.displayInBigBlinds) {
         computePreActionOptions(state, displayPrefs.displayInBigBlinds)
@@ -737,7 +760,15 @@ fun RealWorldSplitTableLayout(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(tableFraction),
+                    .weight(tableFraction)
+                    .pointerInput(canDoubleTapCheck, displayPrefs.hapticsEnabled, displayPrefs.soundEffectsEnabled) {
+                        if (!canDoubleTapCheck) return@pointerInput
+                        detectTapGestures(
+                            onDoubleTap = {
+                                triggerDoubleTapCheck(null)
+                            },
+                        )
+                    },
             ) {
                 tableContent()
             }
@@ -779,18 +810,7 @@ fun RealWorldSplitTableLayout(
                         if (!canDoubleTapCheck) return@pointerInput
                         detectTapGestures(
                             onDoubleTap = { tapPos ->
-                                matTapOffset = tapPos
-                                feedback.play(
-                                    PokerCue.CHECK_KNOCK,
-                                    displayPrefs.soundEffectsEnabled,
-                                    displayPrefs.hapticsEnabled,
-                                )
-                                scope.launch {
-                                    matCheckRipple.snapTo(0.05f)
-                                    matCheckRipple.animateTo(1f, tween(280))
-                                    matCheckRipple.snapTo(0f)
-                                }
-                                onAction(ActionKind.CHECK, 0L)
+                                triggerDoubleTapCheck(tapPos)
                             },
                         )
                     },
@@ -826,6 +846,7 @@ fun RealWorldSplitTableLayout(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(20f)
                             .onSizeChanged { tier1HeightPx = it.height }
                             .padding(top = 8.dp, start = 12.dp, end = 12.dp),
                         contentAlignment = Alignment.TopCenter,
@@ -1024,6 +1045,27 @@ fun RealWorldSplitTableLayout(
                                         )
                                         FilterChip(
                                             selected = false,
+                                            onClick = { onShowCards(ShowMask.MUCK, 0) },
+                                            colors = chipColors,
+                                            label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                            modifier = Modifier.height(28.dp),
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { onShowCards(ShowMask.BOTH, 0) },
+                                            colors = chipColors,
+                                            label = {
+                                                Text(
+                                                    text = "Show All",
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                            },
+                                            modifier = Modifier.height(28.dp),
+                                        )
+                                        FilterChip(
+                                            selected = false,
                                             onClick = { onShowCards(ShowMask.FIRST, 0) },
                                             colors = chipColors,
                                             label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
@@ -1052,27 +1094,6 @@ fun RealWorldSplitTableLayout(
                                                 modifier = Modifier.height(28.dp),
                                             )
                                         }
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { onShowCards(ShowMask.BOTH, 0) },
-                                            colors = chipColors,
-                                            label = {
-                                                Text(
-                                                    text = if (isPlo) "Show All" else "Show Both",
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                )
-                                            },
-                                            modifier = Modifier.height(28.dp),
-                                        )
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { onShowCards(ShowMask.MUCK, 0) },
-                                            colors = chipColors,
-                                            label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                            modifier = Modifier.height(28.dp),
-                                        )
                                     }
                                 }
                             }
@@ -1125,13 +1146,13 @@ fun RealWorldSplitTableLayout(
                                     canDragToFold = canDragToFold,
                                     onFoldByMuck = { onAction(ActionKind.FOLD, 0L) },
                                     canDoubleTapCheck = canDoubleTapCheck,
-                                    onDoubleTapCheck = { onAction(ActionKind.CHECK, 0L) },
+                                    onDoubleTapCheck = { triggerDoubleTapCheck(null) },
                                     highlightedCards = heroWinningCards,
                                     forcedRevealedIndices = forcedRevealed,
                                     cardWidth = animatedCardW,
                                     cardHeight = animatedCardH,
                                     cardSpacing = cardsLayout.cardSpacingDp.dp,
-                                    fanAngleDeg = if (isTwoCard) 4f else 2.5f,
+                                    fanAngleDeg = if (isTwoCard) 4f else 0f,
                                     showPeekHint = false,
                                     onCardInteractionChanged = { progress, isFolding ->
                                         cardPeekProgress = progress
