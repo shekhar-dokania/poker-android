@@ -116,6 +116,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
@@ -2743,9 +2744,12 @@ private fun SeatNode(
     // Fixed-origin container: avatar + nameplate stay anchored at (pos.left, pos.top);
     // opponent hole cards sit cleanly centered above the avatar (in front, never behind or over the board).
     Box(
-        modifier = Modifier
-            .scale(seatScale)
-            .alpha(seatAlpha),
+        modifier = Modifier.graphicsLayer {
+            scaleX = seatScale
+            scaleY = seatScale
+            alpha = seatAlpha
+            clip = false
+        },
         contentAlignment = Alignment.Center,
     ) {
         // 1. Core Avatar + Nameplate Column (fixed anchor, zero downward shift)
