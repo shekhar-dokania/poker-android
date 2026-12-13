@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColor
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -22,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -40,6 +42,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -102,14 +105,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -160,7 +168,9 @@ import com.example.clubpoker.ui.common.PokerAvatarCatalog
 import com.example.clubpoker.ui.theme.PokerColors
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -1749,8 +1759,9 @@ internal fun computeBetChipCenter(
         keepOutLeft = geom.cx - 122f
         keepOutRight = geom.cx + 122f
         val dualHalfH = minOf(106f, geom.ry * 0.84f).coerceAtLeast(82f)
+        val singleKeepOutBottomOffset = if (geom.cy >= 215f) 72f else (geom.cy * 0.28f).coerceIn(46f, 72f)
         keepOutTop = geom.cy - (if (hasDualBoard) dualHalfH else 74f)
-        keepOutBottom = geom.cy + (if (hasDualBoard) dualHalfH + 4f else 72f)
+        keepOutBottom = geom.cy + (if (hasDualBoard) dualHalfH + 4f else singleKeepOutBottomOffset)
     }
 
     var bx: Float
@@ -1768,11 +1779,20 @@ internal fun computeBetChipCenter(
                     by = pos.centerY.coerceAtLeast(keepOutBottom + pillHalfH + 2f)
                 }
             } else {
-                bx = geom.cx
-                by = if (heroInDock) {
-                    (pos.centerY - 12f).coerceAtLeast(keepOutBottom + pillHalfH + 6f)
+                val minClearY = keepOutBottom + pillHalfH + 2f
+                if (heroInDock) {
+                    bx = geom.cx
+                    by = (pos.centerY - 12f).coerceAtLeast(minClearY)
                 } else {
-                    (pos.top - pillHalfH - 10f).coerceAtLeast(keepOutBottom + pillHalfH + 4f)
+                    val heroAvatarHalfW = if (geom.compact) 21f else 27f
+                    val maxClearY = pos.top - pillHalfH - 2f
+                    if (minClearY <= maxClearY) {
+                        bx = geom.cx
+                        by = (pos.top - pillHalfH - 10f).coerceIn(minClearY, maxClearY)
+                    } else {
+                        bx = (geom.cx + heroAvatarHalfW + pillHalfW + 3f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
+                        by = minClearY
+                    }
                 }
             }
         }
@@ -1942,8 +1962,69 @@ private fun PortraitPokerFelt(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wDp = maxWidth.value
         val hDp = maxHeight.value
+        val totalSeats = state.maxSeats.coerceAtLeast(2)
+        val rotationOffset = state.heroSeat?.seat ?: 0
+        val seatsByIdx = state.seats.associateBy { it.seat }
+        val geom = computeSeatRingGeometry(
+            widthDp = wDp,
+            heightDp = hDp,
+            totalSeats = totalSeats,
+            edgeMarginDp = 14f,
+            bottomMarginDp = 34f,
+        )
 
-        // Draw wider full-bleed portrait stadium oval felt + wood rail
+        val actingSeat = state.actingSeat
+        val hasActiveActor = actingSeat != null &&
+            !state.isPaused &&
+            state.street != Street.WAITING &&
+            state.street != Street.SHOWDOWN
+        val actingPos = if (hasActiveActor) {
+            val activeIdx = actingSeat
+            val visualSlot = ((activeIdx - rotationOffset) % totalSeats + totalSeats) % totalSeats
+            geom.seats.firstOrNull { it.visualSlot == visualSlot }
+        } else {
+            null
+        }
+        val targetSpotlightAngle = actingPos?.let {
+            atan2(it.centerY - geom.cy, it.centerX - geom.cx)
+        }
+        var unwrappedSpotlightAngle by remember { mutableFloatStateOf(targetSpotlightAngle ?: 0f) }
+        var wasSpotlightVisible by remember { mutableStateOf(actingPos != null) }
+        androidx.compose.runtime.LaunchedEffect(targetSpotlightAngle, actingPos != null) {
+            if (targetSpotlightAngle != null) {
+                unwrappedSpotlightAngle = if (wasSpotlightVisible) {
+                    unwrapShortestAngle(unwrappedSpotlightAngle, targetSpotlightAngle)
+                } else {
+                    targetSpotlightAngle
+                }
+                wasSpotlightVisible = true
+            } else {
+                wasSpotlightVisible = false
+            }
+        }
+        val animatedSpotlightAngle by animateFloatAsState(
+            targetValue = unwrappedSpotlightAngle,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 220f),
+            label = "spotlightAngle",
+        )
+        val spotlightAlpha by animateFloatAsState(
+            targetValue = if (actingPos != null) 1f else 0f,
+            animationSpec = tween(durationMillis = 220),
+            label = "spotlightAlpha",
+        )
+        val spotlightTargetColor = when {
+            state.isTimebankActive || state.isDisconnectGrace -> Color(0xFFF59E0B)
+            state.turnRemainingMs in 1..3_000 -> PokerColors.CrimsonFold
+            state.turnRemainingMs in 3_001..5_000 -> Color(0xFFF59E0B)
+            else -> Color(0xFFF5D782)
+        }
+        val animatedSpotlightColor by animateColorAsState(
+            targetValue = spotlightTargetColor,
+            animationSpec = tween(durationMillis = 240),
+            label = "spotlightColor",
+        )
+
+        // Draw wider full-bleed portrait stadium oval felt + wood rail + rotating acting spotlight cone
         Canvas(modifier = Modifier.fillMaxSize()) {
             val padX = size.width * 0.065f
             val padY = size.height * 0.045f
@@ -1987,6 +2068,72 @@ private fun PortraitPokerFelt(
                     cornerRadius = CornerRadius((corner - inset).coerceAtLeast(12f), (corner - inset).coerceAtLeast(12f)),
                     style = Stroke(width = 1.5f),
                 )
+            }
+            // Rotating casino spotlight cone pointing toward the acting player
+            if (spotlightAlpha > 0.01f && ovalW > 20f && ovalH > 20f) {
+                val feltClip = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            left = padX,
+                            top = padY,
+                            right = padX + ovalW,
+                            bottom = padY + ovalH,
+                            cornerRadius = CornerRadius(corner, corner),
+                        ),
+                    )
+                }
+                clipPath(feltClip) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val spread = 0.38f
+                    val reach = hypot(ovalW, ovalH) * 0.62f
+                    val leftPt = Offset(
+                        cx + cos(animatedSpotlightAngle - spread) * reach,
+                        cy + sin(animatedSpotlightAngle - spread) * reach,
+                    )
+                    val rightPt = Offset(
+                        cx + cos(animatedSpotlightAngle + spread) * reach,
+                        cy + sin(animatedSpotlightAngle + spread) * reach,
+                    )
+                    val endPt = Offset(
+                        cx + cos(animatedSpotlightAngle) * reach,
+                        cy + sin(animatedSpotlightAngle) * reach,
+                    )
+                    val conePath = Path().apply {
+                        moveTo(cx, cy)
+                        lineTo(leftPt.x, leftPt.y)
+                        lineTo(rightPt.x, rightPt.y)
+                        close()
+                    }
+                    drawPath(
+                        path = conePath,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                animatedSpotlightColor.copy(alpha = 0.03f * spotlightAlpha),
+                                animatedSpotlightColor.copy(alpha = 0.24f * spotlightAlpha),
+                            ),
+                            start = Offset(cx, cy),
+                            end = endPt,
+                        ),
+                    )
+                    val poolCenter = Offset(
+                        cx + cos(animatedSpotlightAngle) * ovalW * 0.43f,
+                        cy + sin(animatedSpotlightAngle) * ovalH * 0.43f,
+                    )
+                    val poolRadius = (if (geom.compact) 54f else 68f) * density
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                animatedSpotlightColor.copy(alpha = 0.26f * spotlightAlpha),
+                                Color.Transparent,
+                            ),
+                            center = poolCenter,
+                            radius = poolRadius,
+                        ),
+                        radius = poolRadius,
+                        center = poolCenter,
+                    )
+                }
             }
         }
 
@@ -2362,18 +2509,6 @@ private fun PortraitPokerFelt(
             }
         }
 
-        // Dynamic Seat Ring rotated so Hero is anchored at bottom-center (angle = +90 deg)
-        val totalSeats = state.maxSeats.coerceAtLeast(2)
-        val rotationOffset = state.heroSeat?.seat ?: 0
-        val seatsByIdx = state.seats.associateBy { it.seat }
-        val geom = computeSeatRingGeometry(
-            widthDp = wDp,
-            heightDp = hDp,
-            totalSeats = totalSeats,
-            edgeMarginDp = 14f,
-            bottomMarginDp = 18f,
-        )
-
         val seatWonAmounts = remember(state.lastAwards) {
             buildMap<Int, Long> {
                 state.lastAwards.forEach { award ->
@@ -2405,14 +2540,19 @@ private fun PortraitPokerFelt(
             Box(
                 modifier = Modifier
                     .offset(x = pos.left.dp, y = pos.top.dp)
-                    .width(geom.badgeWidth.dp),
+                    .width(geom.badgeWidth.dp)
+                    .zIndex(if (state.actingSeat == seat.seat) 10f else 1f),
                 contentAlignment = Alignment.Center,
             ) {
                 SeatNode(
                     seat = seat,
+                    seatCenterX = pos.centerX,
+                    seatTopY = pos.top,
+                    arenaWidth = wDp,
                     isHero = isHeroSeat,
                     heroAlreadySeated = state.heroSeat != null,
                     canManage = canManage,
+                    hasActiveActor = hasActiveActor,
                     isLeftSide = isLeftSide,
                     isRightSide = isRightSide,
                     isDealer = state.dealerSeat == seat.seat && state.street != Street.WAITING,
@@ -2489,9 +2629,13 @@ private fun PortraitPokerFelt(
 @Composable
 private fun SeatNode(
     seat: SeatView,
+    seatCenterX: Float = 200f,
+    seatTopY: Float = 100f,
+    arenaWidth: Float = 400f,
     isHero: Boolean,
     heroAlreadySeated: Boolean,
     canManage: Boolean = false,
+    hasActiveActor: Boolean = false,
     isLeftSide: Boolean = false,
     isRightSide: Boolean = false,
     isDealer: Boolean,
@@ -2564,14 +2708,72 @@ private fun SeatNode(
         else -> Color(0x99FFFFFF)
     }
 
+    val seatScale by animateFloatAsState(
+        targetValue = if (isActing) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+        label = "seatScale",
+    )
+    val seatAlpha by animateFloatAsState(
+        targetValue = actingSeatAlpha(
+            isActing = isActing,
+            isHero = isHero,
+            isFolded = seat.status == SeatStatus.FOLDED,
+            hasActiveActor = hasActiveActor,
+            wonAmount = wonAmount,
+        ),
+        animationSpec = tween(durationMillis = 220),
+        label = "seatAlpha",
+    )
+    val haloScale = if (isActing) {
+        val haloTransition = rememberInfiniteTransition(label = "seatHalo")
+        val s by haloTransition.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "seatHaloScale",
+        )
+        s
+    } else {
+        1f
+    }
+
     // Fixed-origin container: avatar + nameplate stay anchored at (pos.left, pos.top);
     // opponent hole cards sit cleanly centered above the avatar (in front, never behind or over the board).
-    Box(contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .scale(seatScale)
+            .alpha(seatAlpha),
+        contentAlignment = Alignment.Center,
+    ) {
         // 1. Core Avatar + Nameplate Column (fixed anchor, zero downward shift)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(avatarSize)
+                    .drawBehind {
+                        if (isActing) {
+                            val haloRadius = maxOf(1f, ((avatarSize + 28.dp).toPx() / 2f) * haloScale)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        timerColor.copy(alpha = 0.48f),
+                                        Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = haloRadius,
+                                ),
+                                radius = haloRadius,
+                                center = center,
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
                 if (isActing) {
-                    Canvas(modifier = Modifier.size(countdownSize)) {
+                    Canvas(modifier = Modifier.requiredSize(countdownSize)) {
                         drawArc(
                             color = Color(0x28FFFFFF),
                             startAngle = 0f,
@@ -2682,11 +2884,29 @@ private fun SeatNode(
                     .wrapContentWidth(unbounded = true)
                     .widthIn(min = if (compact) 58.dp else 66.dp, max = if (compact) 90.dp else 98.dp)
                     .offset(y = (-4).dp)
+                    .then(
+                        if (isActing) {
+                            Modifier.shadow(elevation = 6.dp, shape = RoundedCornerShape(8.dp), ambientColor = timerColor, spotColor = timerColor)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xE60A1813))
+                    .background(if (isActing) Color(0xF00A1813) else Color(0xE60A1813))
+                    .then(
+                        if (isActing) {
+                            Modifier.background(timerColor.copy(alpha = 0.14f))
+                        } else {
+                            Modifier
+                        },
+                    )
                     .border(
-                        width = 1.dp,
-                        color = if (wonAmount > 0L) PokerColors.Gold else Color(0x33FFFFFF),
+                        width = if (isActing) 1.5.dp else 1.dp,
+                        color = when {
+                            wonAmount > 0L -> PokerColors.Gold
+                            isActing -> timerColor
+                            else -> Color(0x33FFFFFF)
+                        },
                         shape = RoundedCornerShape(8.dp),
                     )
                     .then(
@@ -2757,25 +2977,44 @@ private fun SeatNode(
                     )
                 }
             } else {
-                SeatStatusTag(seat = seat, topPad = false)
-            }
-            val seatTbBadge = if (isHero && !isActing) formatSeatTimebankChipBadge(seat.timebankChips) else null
-            if (seatTbBadge != null) {
-                Box(
-                    modifier = Modifier
-                        .offset(y = (-2).dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xD92B1D05))
-                        .border(0.8.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        text = seatTbBadge,
-                        color = PokerColors.Gold,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
+                val hasStatusTag = seat.status in listOf(
+                    SeatStatus.FOLDED,
+                    SeatStatus.ALL_IN,
+                    SeatStatus.SITTING_OUT,
+                    SeatStatus.DISCONNECTED,
+                )
+                val seatTbBadge = if (isHero && !isActing) formatSeatTimebankChipBadge(seat.timebankChips) else null
+                if (hasStatusTag || seatTbBadge != null) {
+                    Row(
+                        modifier = Modifier
+                            .offset(y = (-2).dp)
+                            .wrapContentWidth(unbounded = true),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (hasStatusTag) {
+                            SeatStatusTag(seat = seat, topPad = false)
+                        }
+                        if (seatTbBadge != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xD92B1D05))
+                                    .border(0.8.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text(
+                                    text = seatTbBadge,
+                                    color = PokerColors.Gold,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2818,50 +3057,29 @@ private fun SeatNode(
             else -> null
         }
 
-        // 2. Opponent hole cards rendered ON TOP of avatar; folded seats never show cards (Item 5)
+        // 2. Opponent hole cards rendered ON TOP of avatar, clamped within arena bounds; folded seats never show cards
         val hasOpponentCards = !isHero && seat.status != SeatStatus.FOLDED && (seat.holeCards.isNotEmpty() || seat.holeCardCount > 0)
         val hasRevealedOpponentCards = !isHero && seat.status != SeatStatus.FOLDED && seat.holeCards.isNotEmpty()
+        val visibleCardCount = if (hasRevealedOpponentCards) seat.holeCards.size else seat.holeCardCount.coerceIn(0, 4)
+        val cardLayout = computeOpponentCardOverlayLayout(
+            seatCenterX = seatCenterX,
+            seatTopY = seatTopY,
+            arenaWidth = arenaWidth,
+            cardCount = visibleCardCount,
+            isRevealed = hasRevealedOpponentCards,
+            hasOpponentCards = hasOpponentCards,
+            compact = compact,
+            hasFloatingPill = floatingPill != null,
+        )
         if (hasOpponentCards) {
-            val isMultiCard = seat.holeCards.size > 2 || seat.holeCardCount > 2
-            val cardSpacing = if (compact || isMultiCard) 2.dp else 3.dp
-            val cardsOffsetX = if (hasRevealedOpponentCards) {
-                when {
-                    isLeftSide -> 10.dp
-                    isRightSide -> (-10).dp
-                    else -> 0.dp
-                }
-            } else if (compact) {
-                // On 9-max side seats, nudge card backs outward away from the center board
-                when {
-                    isLeftSide -> (-6).dp
-                    isRightSide -> 6.dp
-                    else -> 0.dp
-                }
-            } else {
-                0.dp
-            }
-            val cardsOffsetY = when {
-                hasRevealedOpponentCards -> if (compact) (-34).dp else (-42).dp
-                else -> if (compact) (-24).dp else (-26).dp
-            }
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(x = cardsOffsetX, y = cardsOffsetY)
+                    .offset(x = cardLayout.cardsOffsetX.dp, y = cardLayout.cardsOffsetY.dp)
                     .wrapContentWidth(unbounded = true),
-                horizontalArrangement = Arrangement.spacedBy(cardSpacing),
+                horizontalArrangement = Arrangement.spacedBy(cardLayout.cardSpacing.dp),
             ) {
                 if (hasRevealedOpponentCards) {
-                    val cardW = when {
-                        isMultiCard -> if (compact) 28.dp else 34.dp
-                        compact -> 38.dp
-                        else -> 44.dp
-                    }
-                    val cardH = when {
-                        isMultiCard -> if (compact) 40.dp else 48.dp
-                        compact -> 54.dp
-                        else -> 62.dp
-                    }
                     val hasWinHighlight = wonAmount > 0L && winningCards.isNotEmpty()
                     seat.holeCards.forEach { c ->
                         val inCombo = hasWinHighlight && c.raw in winningCards
@@ -2880,37 +3098,29 @@ private fun SeatNode(
                         ) {
                             PlayingCardView(
                                 card = c,
-                                width = cardW,
-                                height = cardH,
+                                width = cardLayout.cardWidth.dp,
+                                height = cardLayout.cardHeight.dp,
                                 fourColorDeck = displayPrefs.fourColorDeck,
                             )
                         }
                     }
                 } else {
-                    val backW = if (compact) 22.dp else 26.dp
-                    val backH = if (compact) 30.dp else 36.dp
                     repeat(seat.holeCardCount.coerceAtMost(4)) {
-                        PlayingCardView(card = null, width = backW, height = backH)
+                        PlayingCardView(
+                            card = null,
+                            width = cardLayout.cardWidth.dp,
+                            height = cardLayout.cardHeight.dp,
+                        )
                     }
                 }
             }
         }
 
         if (floatingPill != null) {
-            val pillOffsetY = when {
-                hasRevealedOpponentCards -> if (compact) (-56).dp else (-64).dp
-                hasOpponentCards -> if (compact) (-40).dp else (-46).dp
-                else -> (-18).dp
-            }
-            val pillOffsetX = when {
-                isLeftSide -> 6.dp
-                isRightSide -> (-6).dp
-                else -> 0.dp
-            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(x = pillOffsetX, y = pillOffsetY),
+                    .offset(x = cardLayout.pillOffsetX.dp, y = cardLayout.pillOffsetY.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 floatingPill()
@@ -2918,6 +3128,105 @@ private fun SeatNode(
         }
     }
 }
+
+internal data class OpponentCardOverlayLayout(
+    val cardWidth: Float,
+    val cardHeight: Float,
+    val cardSpacing: Float,
+    val cardsOffsetX: Float,
+    val cardsOffsetY: Float,
+    val pillOffsetX: Float,
+    val pillOffsetY: Float,
+)
+
+internal fun computeOpponentCardOverlayLayout(
+    seatCenterX: Float,
+    seatTopY: Float,
+    arenaWidth: Float,
+    cardCount: Int,
+    isRevealed: Boolean,
+    hasOpponentCards: Boolean,
+    compact: Boolean,
+    hasFloatingPill: Boolean,
+): OpponentCardOverlayLayout {
+    val clampedCount = cardCount.coerceIn(0, 4)
+    val isMultiCard = clampedCount > 2
+    val cardSpacing = if (compact || isMultiCard || !isRevealed) 2f else 3f
+    val cardWidth: Float
+    val cardHeight: Float
+    if (isRevealed) {
+        if (isMultiCard) {
+            cardWidth = if (compact) 26f else 32f
+            cardHeight = if (compact) 37f else 45f
+        } else {
+            cardWidth = if (compact) 36f else 44f
+            cardHeight = if (compact) 50f else 62f
+        }
+    } else {
+        cardWidth = if (compact) 22f else 26f
+        cardHeight = if (compact) 30f else 36f
+    }
+
+    val safeMargin = 6f
+    val rowWidth = if (clampedCount > 0) clampedCount * cardWidth + (clampedCount - 1) * cardSpacing else 0f
+    val clampedCardsCenterX = if (hasOpponentCards && rowWidth > 0f && arenaWidth > safeMargin * 2f) {
+        val halfRow = rowWidth / 2f
+        val minCenter = safeMargin + halfRow
+        val maxCenter = maxOf(minCenter, arenaWidth - safeMargin - halfRow)
+        seatCenterX.coerceIn(minCenter, maxCenter)
+    } else {
+        seatCenterX
+    }
+    val cardsOffsetX = clampedCardsCenterX - seatCenterX
+
+    val desiredCardsOffsetY = if (isRevealed) {
+        if (compact) -28f else -34f
+    } else {
+        if (compact) -18f else -22f
+    }
+    val minCardsTop = if (hasFloatingPill) 22f else 4f
+    val cardsOffsetY = maxOf(desiredCardsOffsetY, minCardsTop - seatTopY)
+
+    val pillHalfWidth = 28f
+    val desiredPillCenterX = if (hasOpponentCards) clampedCardsCenterX else seatCenterX
+    val clampedPillCenterX = if (arenaWidth > (safeMargin + pillHalfWidth) * 2f) {
+        val minPillX = safeMargin + pillHalfWidth
+        val maxPillX = arenaWidth - safeMargin - pillHalfWidth
+        desiredPillCenterX.coerceIn(minPillX, maxPillX)
+    } else {
+        desiredPillCenterX
+    }
+    val pillOffsetX = clampedPillCenterX - seatCenterX
+    val desiredPillOffsetY = if (hasOpponentCards) cardsOffsetY - 20f else -18f
+    val pillOffsetY = maxOf(desiredPillOffsetY, 2f - seatTopY)
+
+    return OpponentCardOverlayLayout(
+        cardWidth = cardWidth,
+        cardHeight = cardHeight,
+        cardSpacing = cardSpacing,
+        cardsOffsetX = cardsOffsetX,
+        cardsOffsetY = cardsOffsetY,
+        pillOffsetX = pillOffsetX,
+        pillOffsetY = pillOffsetY,
+    )
+}
+
+internal fun unwrapShortestAngle(current: Float, target: Float): Float {
+    val twoPi = (2.0 * PI).toFloat()
+    val piF = PI.toFloat()
+    var delta = (target - current) % twoPi
+    if (delta > piF) delta -= twoPi
+    if (delta <= -piF) delta += twoPi
+    return current + delta
+}
+
+internal fun actingSeatAlpha(
+    isActing: Boolean,
+    isHero: Boolean,
+    isFolded: Boolean,
+    hasActiveActor: Boolean,
+    wonAmount: Long,
+): Float = if (isActing || isHero || wonAmount > 0L || !hasActiveActor || isFolded) 1f else 0.80f
 
 @Composable
 private fun SeatEquityPill(equityBps: Int) {

@@ -462,4 +462,86 @@ class UiLogicAndValidationTest {
             resolvePausedTableCardAction(nonOwnerState.copy(isPaused = true, pausedZeroBalance = false)),
         )
     }
+
+    @Test
+    fun opponentPlo4CardsAndEquityPillsStayInsideArenaBounds() {
+        val arenaW = 393f
+        val arenaH = 380f
+        for (totalSeats in listOf(6, 9)) {
+            val geom = com.example.clubpoker.ui.table.computeSeatRingGeometry(
+                widthDp = arenaW,
+                heightDp = arenaH,
+                totalSeats = totalSeats,
+                edgeMarginDp = 14f,
+                bottomMarginDp = 18f,
+            )
+            for (pos in geom.seats) {
+                if (pos.visualSlot == 0) continue
+                val layout = com.example.clubpoker.ui.table.computeOpponentCardOverlayLayout(
+                    seatCenterX = pos.centerX,
+                    seatTopY = pos.top,
+                    arenaWidth = arenaW,
+                    cardCount = 4,
+                    isRevealed = true,
+                    hasOpponentCards = true,
+                    compact = geom.compact,
+                    hasFloatingPill = true,
+                )
+                val rowWidth = 4 * layout.cardWidth + 3 * layout.cardSpacing
+                val leftEdge = pos.centerX + layout.cardsOffsetX - rowWidth / 2f
+                val rightEdge = pos.centerX + layout.cardsOffsetX + rowWidth / 2f
+                assertTrue("seat ${pos.visualSlot} clipped left ($totalSeats-max): $leftEdge", leftEdge >= 6f - 0.01f)
+                assertTrue("seat ${pos.visualSlot} clipped right ($totalSeats-max): $rightEdge", rightEdge <= arenaW - 6f + 0.01f)
+                assertTrue("seat ${pos.visualSlot} pill clipped top ($totalSeats-max)", pos.top + layout.pillOffsetY >= 2f - 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun spotlightShortestAngleAndSeatAlphaWorkAcrossPiBoundary() {
+        val pi = kotlin.math.PI.toFloat()
+        val current = pi - 0.2f
+        val target = -pi + 0.2f
+        val unwrapped = com.example.clubpoker.ui.table.unwrapShortestAngle(current, target)
+        assertEquals(current + 0.4f, unwrapped, 1e-4f)
+
+        val rev = com.example.clubpoker.ui.table.unwrapShortestAngle(-pi + 0.15f, pi - 0.15f)
+        assertEquals((-pi + 0.15f) - 0.3f, rev, 1e-4f)
+
+        assertEquals(1f, com.example.clubpoker.ui.table.actingSeatAlpha(isActing = true, isHero = false, isFolded = false, hasActiveActor = true, wonAmount = 0L), 1e-4f)
+        assertEquals(1f, com.example.clubpoker.ui.table.actingSeatAlpha(isActing = false, isHero = true, isFolded = false, hasActiveActor = true, wonAmount = 0L), 1e-4f)
+        assertEquals(1f, com.example.clubpoker.ui.table.actingSeatAlpha(isActing = false, isHero = false, isFolded = true, hasActiveActor = true, wonAmount = 0L), 1e-4f)
+        assertEquals(1f, com.example.clubpoker.ui.table.actingSeatAlpha(isActing = false, isHero = false, isFolded = false, hasActiveActor = true, wonAmount = 100L), 1e-4f)
+        assertEquals(1f, com.example.clubpoker.ui.table.actingSeatAlpha(isActing = false, isHero = false, isFolded = false, hasActiveActor = false, wonAmount = 0L), 1e-4f)
+        assertEquals(0.80f, com.example.clubpoker.ui.table.actingSeatAlpha(isActing = false, isHero = false, isFolded = false, hasActiveActor = true, wonAmount = 0L), 1e-4f)
+    }
+
+    @Test
+    fun heroSeatBottomClearanceFitsTimebankAndTimerPillsWithoutClipping() {
+        val viewports = listOf(360f to 360f, 412f to 430f, 430f to 480f)
+        for ((w, h) in viewports) {
+            for (totalSeats in listOf(2, 6, 9)) {
+                val geom = com.example.clubpoker.ui.table.computeSeatRingGeometry(
+                    widthDp = w,
+                    heightDp = h,
+                    totalSeats = totalSeats,
+                    edgeMarginDp = 14f,
+                    bottomMarginDp = 34f,
+                )
+                val hero = geom.seats.first { it.visualSlot == 0 }
+                val minRoomBelowTop = if (geom.compact) 88f else 108f
+                assertTrue(
+                    "hero clipped bottom in $totalSeats-max (${w}x${h}): room=${h - hero.top}",
+                    h - hero.top >= minRoomBelowTop - 0.01f,
+                )
+
+                val (_, betCy) = com.example.clubpoker.ui.table.computeBetChipCenter(pos = hero, geom = geom)
+                assertTrue("hero bet chip out of bounds: $betCy", betCy >= 12f && betCy <= h - 12f)
+                assertTrue(
+                    "hero bet chip collided with avatar in $totalSeats-max (${w}x${h}): betCy=$betCy, heroTop=${hero.top}",
+                    betCy + 12f <= hero.top + 2f,
+                )
+            }
+        }
+    }
 }
