@@ -40,6 +40,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.clubpoker.billing.GooglePlayBillingManager
+import com.example.clubpoker.data.ActiveTableSession
 import com.example.clubpoker.data.AuthSessionManager
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.MiniJson
@@ -321,12 +322,32 @@ private fun ClubPokerRoot(
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var notifClubs by remember { mutableStateOf<List<ClubSummary>>(emptyList()) }
     var notifPermissionRequested by remember { mutableStateOf(false) }
+    val hasLaunchDeepLink = pendingNotifLink != null ||
+        !pendingInviteCode.isNullOrBlank() ||
+        !pendingTableCode.isNullOrBlank() ||
+        pendingHandReplayId != null ||
+        !pendingHandShareSlug.isNullOrBlank()
+    val initialResumableTable = remember {
+        if (session.isSignedIn && session.ageVerified && !hasLaunchDeepLink) {
+            sessionStore.loadActiveTable(session.serverUrl)
+        } else {
+            null
+        }
+    }
     var backStack by rememberSaveable(stateSaver = AppRouteListSaver) {
         mutableStateOf(
-            listOf(if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth),
+            resolveInitialBackStack(
+                isAuthenticated = session.isSignedIn && session.ageVerified,
+                hasLaunchDeepLink = hasLaunchDeepLink,
+                resumableTable = initialResumableTable,
+            ),
         )
     }
     val tableStores = remember { mutableMapOf<String, ViewModelStore>() }
+    val unavailableTableInstanceIds = remember { mutableSetOf<String>() }
+    var lastPersistedTableInstanceId by remember {
+        mutableStateOf(backStack.filterIsInstance<AppRoute.Table>().lastOrNull()?.instanceId)
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -356,6 +377,9 @@ private fun ClubPokerRoot(
         authSessionManager.sessionInvalidatedEvents.collect {
             tableStores.values.forEach { it.clear() }
             tableStores.clear()
+            unavailableTableInstanceIds.clear()
+            lastPersistedTableInstanceId = null
+            sessionStore.clearActiveTable(session.serverUrl)
             backStack = listOf(AppRoute.Auth)
         }
     }
@@ -406,11 +430,38 @@ private fun ClubPokerRoot(
     val currentRoute = backStack.lastOrNull()
         ?: if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth
 
+    fun syncActiveTablePersistence(routes: List<AppRoute>) {
+        if (!session.isSignedIn || !session.ageVerified) {
+            lastPersistedTableInstanceId = null
+            return
+        }
+        val topValidTable = routes.lastOrNull {
+            it is AppRoute.Table && it.instanceId !in unavailableTableInstanceIds
+        } as? AppRoute.Table
+        if (topValidTable == null) {
+            lastPersistedTableInstanceId = null
+            sessionStore.clearActiveTable(session.serverUrl)
+        } else if (topValidTable.instanceId != lastPersistedTableInstanceId) {
+            lastPersistedTableInstanceId = topValidTable.instanceId
+            sessionStore.saveActiveTable(
+                ActiveTableSession(
+                    tableIdOrCode = topValidTable.tableIdOrCode,
+                    roomCode = topValidTable.roomCode,
+                    tableName = topValidTable.tableName,
+                    numericTableId = topValidTable.numericTableId,
+                ),
+                serverUrl = session.serverUrl,
+            )
+        }
+    }
+
     fun setBackStack(next: List<AppRoute>) {
         val activeTableIds = next.filterIsInstance<AppRoute.Table>().map { it.instanceId }.toSet()
         val staleKeys = tableStores.keys.filter { it !in activeTableIds }
         staleKeys.forEach { key -> tableStores.remove(key)?.clear() }
+        unavailableTableInstanceIds.retainAll(activeTableIds)
         backStack = next
+        syncActiveTablePersistence(next)
     }
 
     fun pushRoute(next: AppRoute) {
@@ -469,6 +520,9 @@ private fun ClubPokerRoot(
                 accessToken = previous.accessToken,
             )
         }
+        unavailableTableInstanceIds.clear()
+        lastPersistedTableInstanceId = null
+        sessionStore.clearActiveTable(previous.serverUrl)
         authSessionManager.clearSession()
         if (!targetServerUrl.isNullOrBlank()) {
             authSessionManager.saveServerUrl(targetServerUrl)
@@ -770,7 +824,7 @@ private fun ClubPokerRoot(
                                 initialTableName = r.tableName,
                                 initialNumericTableId = r.numericTableId,
                                 storeBilling = playBilling,
-                                onResolvedTableInfo = { resolvedId, resolvedName ->
+                                onResolvedTableInfo = { resolvedId, resolvedName, resolvedRoomCode ->
                                     sessionStore.addRecentTableId(
                                         tableIdOrCode = r.tableIdOrCode,
                                         label = resolvedName,
@@ -778,6 +832,24 @@ private fun ClubPokerRoot(
                                         serverUrl = session.serverUrl,
                                     )
                                     recentTables = sessionStore.recentTableIds(session.serverUrl)
+                                    unavailableTableInstanceIds.remove(r.instanceId)
+                                    val topTableInstanceId = backStack.filterIsInstance<AppRoute.Table>().lastOrNull()?.instanceId
+                                    if (topTableInstanceId == r.instanceId && session.isSignedIn && session.ageVerified) {
+                                        lastPersistedTableInstanceId = r.instanceId
+                                        sessionStore.saveActiveTable(
+                                            ActiveTableSession(
+                                                tableIdOrCode = r.tableIdOrCode,
+                                                roomCode = resolvedRoomCode ?: r.roomCode,
+                                                tableName = resolvedName,
+                                                numericTableId = resolvedId,
+                                            ),
+                                            serverUrl = session.serverUrl,
+                                        )
+                                    }
+                                },
+                                onTableUnavailable = {
+                                    unavailableTableInstanceIds.add(r.instanceId)
+                                    syncActiveTablePersistence(backStack)
                                 },
                             ) as T
                     },
@@ -871,4 +943,24 @@ private fun ClubPokerRoot(
             onDismiss = { showNotificationsSheet = false },
         )
     }
+}
+
+internal fun resolveInitialBackStack(
+    isAuthenticated: Boolean,
+    hasLaunchDeepLink: Boolean,
+    resumableTable: ActiveTableSession?,
+): List<AppRoute> {
+    if (!isAuthenticated) return listOf(AppRoute.Auth)
+    if (!hasLaunchDeepLink && resumableTable != null) {
+        return listOf(
+            AppRoute.Lobby,
+            AppRoute.Table(
+                tableIdOrCode = resumableTable.tableIdOrCode,
+                roomCode = resumableTable.roomCode,
+                tableName = resumableTable.tableName,
+                numericTableId = resumableTable.numericTableId,
+            ),
+        )
+    }
+    return listOf(AppRoute.Lobby)
 }

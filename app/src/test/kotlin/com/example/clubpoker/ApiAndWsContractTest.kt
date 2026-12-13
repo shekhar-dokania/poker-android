@@ -1,6 +1,7 @@
 package com.example.clubpoker
 
 import android.content.SharedPreferences
+import com.example.clubpoker.data.ActiveTableSession
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.CreateTableParams
 import com.example.clubpoker.data.MiniJson
@@ -908,6 +909,136 @@ class ApiAndWsContractTest {
             listOf(RecentTableEntry("UCTWSR", "Local Table Renamed", tableId = 1796931133605L)),
             reloaded.recentTableIds(),
         )
+    }
+
+    @Test
+    fun sessionStoreActiveTablePersistenceIsolationTtlAndClear() {
+        val prefs = InMemorySharedPreferences()
+        val store = SessionStore(prefs)
+        val localUrl = "http://127.0.0.1:8443"
+        val flyUrl = "https://club-poker-backend.fly.dev"
+        val baseNowMs = 1_797_200_000_000L
+
+        // Signed-out user (userId == 0) must not save or load active table
+        store.saveActiveTable(ActiveTableSession(tableIdOrCode = "ANON1", savedAtMs = baseNowMs))
+        assertNull(store.loadActiveTable(nowMs = baseNowMs))
+
+        store.save(
+            UserSession(
+                serverUrl = localUrl,
+                accessToken = "jwt-u10",
+                userId = 10L,
+                displayName = "UserTen",
+                ageVerified = true,
+            ),
+        )
+        val saved = ActiveTableSession(
+            tableIdOrCode = "ROOM10",
+            roomCode = "ROOM10",
+            tableName = "NLH 10/20",
+            numericTableId = 5001L,
+            savedAtMs = baseNowMs,
+        )
+        store.saveActiveTable(saved)
+
+        val reloaded = SessionStore(prefs)
+        assertEquals(saved, reloaded.loadActiveTable(nowMs = baseNowMs + 60_000L))
+        assertNull(reloaded.loadActiveTable(serverUrl = flyUrl, nowMs = baseNowMs + 60_000L))
+
+        // Another user on the same server must not see user 10's active table
+        reloaded.save(
+            UserSession(
+                serverUrl = localUrl,
+                accessToken = "jwt-u20",
+                userId = 20L,
+                displayName = "UserTwenty",
+                ageVerified = true,
+            ),
+        )
+        assertNull(reloaded.loadActiveTable(nowMs = baseNowMs + 60_000L))
+
+        // Switch back to user 10 -> valid at TTL boundary, cleared after TTL
+        reloaded.save(
+            UserSession(
+                serverUrl = localUrl,
+                accessToken = "jwt-u10",
+                userId = 10L,
+                displayName = "UserTen",
+                ageVerified = true,
+            ),
+        )
+        assertEquals(saved, reloaded.loadActiveTable(nowMs = baseNowMs + SessionStore.ACTIVE_TABLE_TTL_MS))
+        assertNull(reloaded.loadActiveTable(nowMs = baseNowMs + SessionStore.ACTIVE_TABLE_TTL_MS + 1L))
+        assertNull(reloaded.loadActiveTable(nowMs = baseNowMs))
+
+        // clearActiveTable removes entry
+        reloaded.saveActiveTable(saved)
+        assertEquals(saved, reloaded.loadActiveTable(nowMs = baseNowMs))
+        reloaded.clearActiveTable()
+        assertNull(reloaded.loadActiveTable(nowMs = baseNowMs))
+
+        // clearAuth removes entry for the user
+        reloaded.saveActiveTable(saved)
+        reloaded.clearAuth()
+        reloaded.save(
+            UserSession(
+                serverUrl = localUrl,
+                accessToken = "jwt-u10",
+                userId = 10L,
+                displayName = "UserTen",
+                ageVerified = true,
+            ),
+        )
+        assertNull(reloaded.loadActiveTable(nowMs = baseNowMs))
+    }
+
+    @Test
+    fun resolveInitialBackStackRestoresActiveTableUnlessDeepLinkOrUnauthenticated() {
+        val table = ActiveTableSession(
+            tableIdOrCode = "ROOM10",
+            roomCode = "ROOM10",
+            tableName = "NLH 10/20",
+            numericTableId = 5001L,
+            savedAtMs = 1_797_200_000_000L,
+        )
+
+        assertEquals(
+            listOf(AppRoute.Auth),
+            resolveInitialBackStack(
+                isAuthenticated = false,
+                hasLaunchDeepLink = false,
+                resumableTable = table,
+            ),
+        )
+        assertEquals(
+            listOf(AppRoute.Lobby),
+            resolveInitialBackStack(
+                isAuthenticated = true,
+                hasLaunchDeepLink = true,
+                resumableTable = table,
+            ),
+        )
+        assertEquals(
+            listOf(AppRoute.Lobby),
+            resolveInitialBackStack(
+                isAuthenticated = true,
+                hasLaunchDeepLink = false,
+                resumableTable = null,
+            ),
+        )
+
+        val resumed = resolveInitialBackStack(
+            isAuthenticated = true,
+            hasLaunchDeepLink = false,
+            resumableTable = table,
+        )
+        assertEquals(2, resumed.size)
+        assertEquals(AppRoute.Lobby, resumed[0])
+        val route = resumed[1] as AppRoute.Table
+        assertEquals("ROOM10", route.tableIdOrCode)
+        assertEquals("ROOM10", route.roomCode)
+        assertEquals("NLH 10/20", route.tableName)
+        assertEquals(5001L, route.numericTableId)
     }
 
     @Test

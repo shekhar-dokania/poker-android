@@ -112,6 +112,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1760,8 +1761,9 @@ internal fun computeBetChipCenter(
         keepOutLeft = geom.cx - 122f
         keepOutRight = geom.cx + 122f
         val dualHalfH = minOf(106f, geom.ry * 0.84f).coerceAtLeast(82f)
+        val singleKeepOutTopOffset = if (geom.cy >= 215f) 74f else (geom.cy * 0.22f).coerceIn(38f, 60f)
         val singleKeepOutBottomOffset = if (geom.cy >= 215f) 72f else (geom.cy * 0.28f).coerceIn(46f, 72f)
-        keepOutTop = geom.cy - (if (hasDualBoard) dualHalfH else 74f)
+        keepOutTop = geom.cy - (if (hasDualBoard) dualHalfH else singleKeepOutTopOffset)
         keepOutBottom = geom.cy + (if (hasDualBoard) dualHalfH + 4f else singleKeepOutBottomOffset)
     }
 
@@ -1797,18 +1799,27 @@ internal fun computeBetChipCenter(
                 }
             }
         }
-        // Top-center seat: directly beneath the top player's nameplate
+        // Top-center seat: directly beneath the top player's rendered nameplate without colliding into it or the board
         kotlin.math.abs(dx) < geom.rx * 0.25f && dy < 0f -> {
-            bx = pos.centerX
-            by = if (isReplay) {
+            if (isReplay) {
+                bx = pos.centerX
                 val verticalGap = keepOutTop - pos.bottom
-                if (verticalGap >= pillHalfH * 2f + 2f) {
+                by = if (verticalGap >= pillHalfH * 2f + 2f) {
                     (pos.bottom + keepOutTop) / 2f
                 } else {
                     (pos.bottom + pillHalfH + 2f).coerceAtMost(keepOutTop - pillHalfH - 2f)
                 }
             } else {
-                (pos.bottom + pillHalfH + 6f).coerceAtMost(keepOutTop - pillHalfH - 4f)
+                val seatVisualBottom = pos.bottom + (if (geom.compact) 8f else 10f)
+                val minClearY = seatVisualBottom + pillHalfH + 2f
+                val maxClearY = keepOutTop - pillHalfH - 2f
+                if (minClearY <= maxClearY) {
+                    bx = pos.centerX
+                    by = minClearY + (maxClearY - minClearY) * 0.35f
+                } else {
+                    bx = (pos.right + pillHalfW + 2f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
+                    by = (keepOutTop - pillHalfH - 6f).coerceIn(pillHalfH + 4f, seatVisualBottom)
+                }
             }
         }
         // Upper side seats: inward and slightly below the player
@@ -2599,7 +2610,8 @@ private fun PortraitPokerFelt(
                         x = (betCx - betPillW / 2f).dp,
                         y = (betCy - betPillH / 2f).dp,
                     )
-                    .width(betPillW.dp),
+                    .width(betPillW.dp)
+                    .zIndex(6f),
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedVisibility(
@@ -2743,17 +2755,24 @@ private fun SeatNode(
 
     // Fixed-origin container: avatar + nameplate stay anchored at (pos.left, pos.top);
     // opponent hole cards sit cleanly centered above the avatar (in front, never behind or over the board).
+    // Apply alpha on children (ModulateAlpha) rather than the outer Box so Auto saveLayer never clips negative-Y cards.
     Box(
         modifier = Modifier.graphicsLayer {
             scaleX = seatScale
             scaleY = seatScale
-            alpha = seatAlpha
             clip = false
         },
         contentAlignment = Alignment.Center,
     ) {
         // 1. Core Avatar + Nameplate Column (fixed anchor, zero downward shift)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.graphicsLayer {
+                alpha = seatAlpha
+                clip = false
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Box(
                 modifier = Modifier
                     .size(avatarSize)
@@ -2947,76 +2966,41 @@ private fun SeatNode(
                 )
             }
 
-            if (isActing && turnRemainingMs > 0) {
-                val secs = formatCountdownSeconds(turnRemainingMs)
-                val pillLabel = when {
-                    isDisconnectGrace -> "DC ${secs}s"
-                    isTimebankActive -> "TB ${secs}s"
-                    else -> "${secs}s"
-                }
-                val pillBg = when {
-                    isTimebankActive -> Color(0xEE78350F)
-                    isDisconnectGrace -> Color(0xEE92400E)
-                    secs <= 3 -> Color(0xEE7F1D1D)
-                    secs <= 5 -> Color(0xEE78350F)
-                    else -> Color(0xEE0B291E)
-                }
-                Box(
+            val hasStatusTag = seat.status in listOf(
+                SeatStatus.FOLDED,
+                SeatStatus.ALL_IN,
+                SeatStatus.SITTING_OUT,
+                SeatStatus.DISCONNECTED,
+            )
+            val seatTbBadge = if (isHero && !isActing) formatSeatTimebankChipBadge(seat.timebankChips) else null
+            if (hasStatusTag || seatTbBadge != null) {
+                Row(
                     modifier = Modifier
                         .offset(y = (-2).dp)
-                        .wrapContentWidth(unbounded = true)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(pillBg)
-                        .border(1.dp, timerColor, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                    contentAlignment = Alignment.Center,
+                        .wrapContentWidth(unbounded = true),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = pillLabel,
-                        color = if (isTimebankActive) PokerColors.Gold else Color.White,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            } else {
-                val hasStatusTag = seat.status in listOf(
-                    SeatStatus.FOLDED,
-                    SeatStatus.ALL_IN,
-                    SeatStatus.SITTING_OUT,
-                    SeatStatus.DISCONNECTED,
-                )
-                val seatTbBadge = if (isHero && !isActing) formatSeatTimebankChipBadge(seat.timebankChips) else null
-                if (hasStatusTag || seatTbBadge != null) {
-                    Row(
-                        modifier = Modifier
-                            .offset(y = (-2).dp)
-                            .wrapContentWidth(unbounded = true),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (hasStatusTag) {
-                            SeatStatusTag(seat = seat, topPad = false)
-                        }
-                        if (seatTbBadge != null) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xD92B1D05))
-                                    .border(0.8.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            ) {
-                                Text(
-                                    text = seatTbBadge,
-                                    color = PokerColors.Gold,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
+                    if (hasStatusTag) {
+                        SeatStatusTag(seat = seat, topPad = false)
+                    }
+                    if (seatTbBadge != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xD92B1D05))
+                                .border(0.8.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = seatTbBadge,
+                                color = PokerColors.Gold,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -3080,7 +3064,12 @@ private fun SeatNode(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset(x = cardLayout.cardsOffsetX.dp, y = cardLayout.cardsOffsetY.dp)
-                    .wrapContentWidth(unbounded = true),
+                    .wrapContentWidth(unbounded = true)
+                    .graphicsLayer {
+                        alpha = seatAlpha
+                        clip = false
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
                 horizontalArrangement = Arrangement.spacedBy(cardLayout.cardSpacing.dp),
             ) {
                 if (hasRevealedOpponentCards) {
@@ -3124,7 +3113,12 @@ private fun SeatNode(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(x = cardLayout.pillOffsetX.dp, y = cardLayout.pillOffsetY.dp),
+                    .offset(x = cardLayout.pillOffsetX.dp, y = cardLayout.pillOffsetY.dp)
+                    .graphicsLayer {
+                        alpha = seatAlpha
+                        clip = false
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 floatingPill()

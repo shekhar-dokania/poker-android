@@ -544,4 +544,58 @@ class UiLogicAndValidationTest {
             }
         }
     }
+
+    @Test
+    fun topCenterOpponentBetChipClearsNameplateAndBoardAcrossViewports() {
+        val viewports = listOf(360f to 400f, 393f to 420f, 412f to 440f, 412f to 460f)
+        for ((w, h) in viewports) {
+            for (totalSeats in listOf(2, 6)) {
+                val geom = computeSeatRingGeometry(
+                    widthDp = w,
+                    heightDp = h,
+                    totalSeats = totalSeats,
+                    edgeMarginDp = 14f,
+                    bottomMarginDp = 34f,
+                )
+                val topSeat = geom.seats.minBy { it.centerY }
+                val seatVisualBottom = topSeat.bottom + (if (geom.compact) 8f else 10f)
+                for (hasDual in listOf(false, true)) {
+                    val (bx, by) = computeBetChipCenter(
+                        pos = topSeat,
+                        geom = geom,
+                        heroInDock = false,
+                        hasDualBoard = hasDual,
+                    )
+                    val dualHalfH = minOf(106f, geom.ry * 0.84f).coerceAtLeast(82f)
+                    val singleKeepOutTopOffset = if (geom.cy >= 215f) 74f else (geom.cy * 0.22f).coerceIn(38f, 60f)
+                    val keepOutTop = geom.cy - (if (hasDual) dualHalfH else singleKeepOutTopOffset)
+                    val keepOutLeft = geom.cx - 122f
+                    val keepOutRight = geom.cx + 122f
+
+                    if (!hasDual) {
+                        assertEquals(
+                            "$totalSeats-max (${w}x${h}) single-board top-center chip must stay centered beneath nameplate",
+                            topSeat.centerX,
+                            bx,
+                            0.01f,
+                        )
+                    }
+
+                    val overlapsSeatX = (bx + 39f) > topSeat.left && (bx - 39f) < topSeat.right
+                    val overlapsNameplateY = (by - 13f) < seatVisualBottom && (by + 13f) > topSeat.top
+                    assertFalse(
+                        "$totalSeats-max dual=$hasDual (${w}x${h}) top-center chip ($bx,$by) overlaps nameplate (seatBottom=$seatVisualBottom)",
+                        overlapsSeatX && overlapsNameplateY,
+                    )
+
+                    val hitsBoardX = (bx + 39f) > keepOutLeft && (bx - 39f) < keepOutRight
+                    val hitsBoardY = (by + 13f) > keepOutTop
+                    assertFalse(
+                        "$totalSeats-max dual=$hasDual (${w}x${h}) top-center chip ($bx,$by) overlaps board (keepOutTop=$keepOutTop)",
+                        hitsBoardX && hitsBoardY,
+                    )
+                }
+            }
+        }
+    }
 }

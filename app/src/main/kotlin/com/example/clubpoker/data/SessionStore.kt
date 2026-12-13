@@ -24,6 +24,14 @@ data class UserSession(
     val isSignedIn: Boolean get() = accessToken.isNotBlank() && userId > 0L
 }
 
+data class ActiveTableSession(
+    val tableIdOrCode: String,
+    val roomCode: String? = null,
+    val tableName: String? = null,
+    val numericTableId: Long? = null,
+    val savedAtMs: Long = System.currentTimeMillis(),
+)
+
 class SessionStore(private val prefs: SharedPreferences) {
 
     constructor(context: Context) : this(createAndMigrateEncryptedPrefs(context.applicationContext))
@@ -168,6 +176,7 @@ class SessionStore(private val prefs: SharedPreferences) {
     fun clearAuth(): Unit = synchronized(lock) {
         val current = load()
         val clubsKey = scopedKey(KEY_SAVED_CLUBS, current.serverUrl, current.userId)
+        val activeTableKey = scopedKey(KEY_ACTIVE_TABLE, current.serverUrl, current.userId)
         val legacyServerKey = serverScopeKey(current.serverUrl)
         clubsCache[clubsKey] = emptyList()
         cachedSession = current.copy(
@@ -195,6 +204,7 @@ class SessionStore(private val prefs: SharedPreferences) {
             .remove(KEY_SESSION_ID)
             .remove(KEY_PROVIDER)
             .remove(clubsKey)
+            .remove(activeTableKey)
             .remove(KEY_SAVED_CLUBS)
             .remove("${KEY_SAVED_CLUBS}_$legacyServerKey")
             .remove("${KEY_RECENT_TABLES}_$legacyServerKey")
@@ -328,9 +338,74 @@ class SessionStore(private val prefs: SharedPreferences) {
         prefs.edit().putString(key, encoded).apply()
     }
 
+    fun saveActiveTable(
+        entry: ActiveTableSession,
+        serverUrl: String = activeServerUrl(),
+    ): Unit = synchronized(lock) {
+        val current = load()
+        if (current.userId <= 0L) return
+        val cleanId = entry.tableIdOrCode.trim()
+        if (cleanId.isBlank()) return
+        val key = scopedKey(KEY_ACTIVE_TABLE, serverUrl, current.userId)
+        val cleanRoomCode = entry.roomCode?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanName = entry.tableName?.trim()?.takeIf { it.isNotEmpty() }
+        val encoded = MiniJson.stringify(
+            linkedMapOf<String, Any?>(
+                "id" to cleanId,
+                "saved_at_ms" to entry.savedAtMs,
+            ).apply {
+                if (cleanRoomCode != null) this["room_code"] = cleanRoomCode
+                if (cleanName != null) this["name"] = cleanName
+                if (entry.numericTableId != null) this["table_id"] = entry.numericTableId
+            },
+        )
+        prefs.edit().putString(key, encoded).apply()
+    }
+
+    fun loadActiveTable(
+        serverUrl: String = activeServerUrl(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): ActiveTableSession? = synchronized(lock) {
+        val current = load()
+        if (current.userId <= 0L) return null
+        val key = scopedKey(KEY_ACTIVE_TABLE, serverUrl, current.userId)
+        val raw = prefs.getString(key, null)?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val obj = runCatching { MiniJson.parseObject(raw) }.getOrNull()
+        val cleanId = obj?.optStringOrNull("id")?.trim()?.takeIf { it.isNotEmpty() }
+        val savedAtMs = obj?.optLongOrNull("saved_at_ms")
+        if (cleanId == null || savedAtMs == null || savedAtMs <= 0L) {
+            prefs.edit().remove(key).apply()
+            return null
+        }
+        val expired = if (nowMs >= savedAtMs) {
+            (nowMs - savedAtMs) > ACTIVE_TABLE_TTL_MS
+        } else {
+            (savedAtMs - nowMs) > 300_000L
+        }
+        if (expired) {
+            prefs.edit().remove(key).apply()
+            return null
+        }
+        return ActiveTableSession(
+            tableIdOrCode = cleanId,
+            roomCode = obj.optStringOrNull("room_code")?.trim()?.takeIf { it.isNotEmpty() },
+            tableName = obj.optStringOrNull("name")?.trim()?.takeIf { it.isNotEmpty() },
+            numericTableId = obj.optLongOrNull("table_id"),
+            savedAtMs = savedAtMs,
+        )
+    }
+
+    fun clearActiveTable(serverUrl: String = activeServerUrl()): Unit = synchronized(lock) {
+        val current = load()
+        val key = scopedKey(KEY_ACTIVE_TABLE, serverUrl, current.userId)
+        prefs.edit().remove(key).apply()
+    }
+
     companion object {
         const val LEGACY_PREFS_NAME = "club_poker_session"
         const val SECURE_PREFS_NAME = "club_poker_secure_session"
+        const val ACTIVE_TABLE_TTL_MS: Long = 24L * 60L * 60L * 1000L
 
         private const val KEY_MIGRATED_FROM_LEGACY = "_migrated_from_legacy_v1"
         private const val KEY_SERVER_URL = "server_url"
@@ -347,6 +422,7 @@ class SessionStore(private val prefs: SharedPreferences) {
         private const val KEY_RECENT_CODES = "recent_codes"
         private const val KEY_SAVED_CLUBS = "saved_clubs"
         private const val KEY_RECENT_TABLES = "recent_tables"
+        private const val KEY_ACTIVE_TABLE = "active_table"
 
         private val SENSITIVE_AUTH_KEYS = listOf(
             KEY_TOKEN,

@@ -46,7 +46,8 @@ class TableViewModel(
     initialTableName: String? = null,
     initialNumericTableId: Long? = tableIdOrCode.trim().toLongOrNull(),
     private val storeBilling: StoreBillingPort? = null,
-    private val onResolvedTableInfo: (numericTableId: Long, tableName: String) -> Unit = { _, _ -> },
+    private val onResolvedTableInfo: (numericTableId: Long, tableName: String, roomCode: String?) -> Unit = { _, _, _ -> },
+    private val onTableUnavailable: () -> Unit = {},
 ) : ViewModel() {
 
     val storeProducts: StateFlow<Map<String, StoreProductInfo>> =
@@ -137,10 +138,11 @@ class TableViewModel(
                 val after = _uiState.value
                 val resolvedId = after.numericTableId
                 if (resolvedId != null && prevNumericId == null) {
-                    onResolvedTableInfo(resolvedId, after.tableName)
+                    onResolvedTableInfo(resolvedId, after.tableName, after.roomCode)
                 }
                 if (after.tableTerminated) {
                     ws.disconnect()
+                    onTableUnavailable()
                 }
                 if (_uiState.value.pendingActionMsgId == null) {
                     pendingActionTimeoutJob?.cancel()
@@ -234,11 +236,11 @@ class TableViewModel(
                             tableLoadError = null,
                         )
                     }
-                    onResolvedTableInfo(detail.tableId, resolvedName)
+                    onResolvedTableInfo(detail.tableId, resolvedName, detail.roomCode ?: _uiState.value.roomCode)
                 }
                 .onFailure { err ->
                     val raw = err.message.orEmpty()
-                    val isAuthOrMissing = raw.contains("404") ||
+                    val isMissingOrForbidden = raw.contains("404") ||
                         raw.contains("403") ||
                         raw.contains("not_found", ignoreCase = true) ||
                         raw.contains("forbidden", ignoreCase = true)
@@ -250,8 +252,9 @@ class TableViewModel(
                         else -> raw.ifBlank { "Unable to load table details." }
                     }
                     _uiState.update { it.copy(tableLoadError = friendly) }
-                    if (isAuthOrMissing) {
+                    if (isMissingOrForbidden) {
                         ws.disconnect()
+                        onTableUnavailable()
                     }
                 }
         }
@@ -885,6 +888,7 @@ class TableViewModel(
                 .onSuccess { resp ->
                     if (resp.terminated) {
                         ws.disconnect()
+                        onTableUnavailable()
                         onTerminated()
                     } else {
                         _uiState.update {
