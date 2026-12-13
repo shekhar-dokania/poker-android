@@ -237,10 +237,15 @@ fun PeekableHoleCardTray(
     var lastQuickTapReleaseMs by remember(handId) { mutableStateOf(0L) }
 
     LaunchedEffect(handId) {
-        snapshotFlow { peekProgress.value to muckDragging }
-            .collect { (progress, isFolding) ->
-                onCardInteractionChangedState(progress, isFolding)
-            }
+        snapshotFlow {
+            computeActiveCardPeekInteraction(
+                hideByDefault = hideByDefaultState,
+                isHoldingPeek = isHoldingPeek,
+                peekProgress = peekProgress.value,
+            ) to muckDragging
+        }.collect { (progress, isFolding) ->
+            onCardInteractionChangedState(progress, isFolding)
+        }
     }
     DisposableEffect(handId) {
         onDispose { onCardInteractionChangedState(0f, false) }
@@ -1130,4 +1135,14 @@ private fun DrawScope.drawSuitVector(
             }
         }
     }
+}
+
+internal fun computeActiveCardPeekInteraction(
+    hideByDefault: Boolean,
+    isHoldingPeek: Boolean,
+    peekProgress: Float,
+): Float = if (hideByDefault && isHoldingPeek) {
+    peekProgress.coerceIn(0f, 1f)
+} else {
+    0f
 }

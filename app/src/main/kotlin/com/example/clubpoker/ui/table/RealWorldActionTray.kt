@@ -169,10 +169,18 @@ internal data class NonOverlappingCardsLayout(
  * inside Tier 2 of the personal felt mat so cards NEVER collide with [RadialBettingWheel]
  * at any `restingWheelX` (`normX in 0f..1f`) across `360dp..430dp` viewports.
  */
-internal fun computeRadialWheelSizeDp(matWidthDp: Float, playHeightDp: Float): Float {
+internal fun computeRadialWheelSizeDp(
+    matWidthDp: Float,
+    playHeightDp: Float,
+    cardCount: Int = 2,
+    avoidWheelOverlap: Boolean = false,
+): Float {
+    val trimForPlo = avoidWheelOverlap && cardCount > 2
+    val maxCap = if (trimForPlo) 166f else 176f
+    val widthRatio = if (trimForPlo) 0.41f else 0.45f
     val maxByHeight = (playHeightDp - 8f).coerceAtLeast(72f)
-    val maxByWidth = matWidthDp * 0.45f
-    return min(176f, min(maxByHeight, maxByWidth)).coerceIn(72f, 176f)
+    val maxByWidth = matWidthDp * widthRatio
+    return min(maxCap, min(maxByHeight, maxByWidth)).coerceIn(72f, maxCap)
 }
 
 internal fun computeNonOverlappingCardsLayout(
@@ -183,6 +191,7 @@ internal fun computeNonOverlappingCardsLayout(
     wheelVisible: Boolean,
     wheelLeftDp: Float,
     wheelSizeDp: Float,
+    avoidWheelOverlap: Boolean = false,
 ): NonOverlappingCardsLayout {
     val safeW = matWidthDp.coerceAtLeast(240f)
     val safeH = playHeightDp.coerceAtLeast(64f)
@@ -190,19 +199,70 @@ internal fun computeNonOverlappingCardsLayout(
     val isTwoCard = count <= 2
     val aspect = if (isTwoCard) 0.72f else 0.66f
     val maxCardH = (safeH - if (safeH < 120f) 18f else 22f).coerceAtLeast(46f)
-    val spacing = if (isTwoCard) -4f else 4f
-    val fanSlack = 12f
-    val availableW = (safeW - 16f - fanSlack).coerceAtLeast(80f)
-    val maxWByZone = (availableW - (count - 1) * spacing) / count.toFloat()
-    val maxWByH = maxCardH * aspect
-    val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 46f else 36f)
+
+    if (!wheelVisible || !avoidWheelOverlap) {
+        val spacing = if (isTwoCard) -4f else 4f
+        val fanSlack = 12f
+        val availableW = (safeW - 16f - fanSlack).coerceAtLeast(80f)
+        val maxWByZone = (availableW - (count - 1) * spacing) / count.toFloat()
+        val maxWByH = maxCardH * aspect
+        val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 46f else 36f)
+        val cardH = min(maxCardH, cardW / aspect)
+        val totalW = count * cardW + (count - 1) * spacing + fanSlack
+        return NonOverlappingCardsLayout(
+            cardWidthDp = cardW,
+            cardHeightDp = cardH,
+            cardSpacingDp = spacing,
+            centerOffsetXDp = 0f,
+            totalWidthDp = totalW,
+        )
+    }
+
+    val edgePad = 8f
+    val wheelGap = 6f
+    val wheelRight = wheelLeftDp + wheelSizeDp
+    val leftZoneLeft = edgePad
+    val leftZoneRight = wheelLeftDp - wheelGap
+    val leftFreeW = (leftZoneRight - leftZoneLeft).coerceAtLeast(0f)
+    val rightZoneLeft = wheelRight + wheelGap
+    val rightZoneRight = safeW - edgePad
+    val rightFreeW = (rightZoneRight - rightZoneLeft).coerceAtLeast(0f)
+
+    val useRightZone = rightFreeW >= leftFreeW
+    val zoneLeft = if (useRightZone) rightZoneLeft else leftZoneLeft
+    val zoneRight = if (useRightZone) rightZoneRight else leftZoneRight
+    val zoneW = (zoneRight - zoneLeft).coerceAtLeast(60f)
+
+    val fanSlack = if (isTwoCard) 8f else 4f
+    val usableW = (zoneW - fanSlack).coerceAtLeast(56f)
+    val idealSpacing = if (isTwoCard) -6f else 2f
+    val maxOverlapFrac = if (isTwoCard) 0.14f else 0.36f
+    val minCardW = if (isTwoCard) 44f else 34f
+    val effectiveFactor = 1f + (count - 1) * (1f - maxOverlapFrac)
+
+    val cardW = min(maxCardH * aspect, usableW / effectiveFactor).coerceAtLeast(minCardW)
     val cardH = min(maxCardH, cardW / aspect)
+
+    val spacing = when {
+        count == 1 -> 0f
+        count * cardW + (count - 1) * idealSpacing <= usableW -> idealSpacing
+        else -> ((usableW - count * cardW) / (count - 1).toFloat())
+            .coerceIn(-cardW * 0.65f, idealSpacing)
+    }
+
     val totalW = count * cardW + (count - 1) * spacing + fanSlack
+    val rawCenter = (zoneLeft + zoneRight) / 2f
+    val clampedCenter = if (zoneRight - zoneLeft >= totalW) {
+        rawCenter.coerceIn(zoneLeft + totalW / 2f, zoneRight - totalW / 2f)
+    } else {
+        rawCenter
+    }
+
     return NonOverlappingCardsLayout(
         cardWidthDp = cardW,
         cardHeightDp = cardH,
         cardSpacingDp = spacing,
-        centerOffsetXDp = 0f,
+        centerOffsetXDp = clampedCenter - safeW / 2f,
         totalWidthDp = totalW,
     )
 }
@@ -712,7 +772,14 @@ fun RealWorldSplitTableLayout(
         val tier1ReservedDp = max(minTier1Dp, measuredTier1Dp)
         val tier3HeightDp = 24f
         val middlePlayHeightDp = (matHeightDp.value - tier1ReservedDp - tier3HeightDp).coerceAtLeast(72f)
-        val wheelSizeDp = computeRadialWheelSizeDp(maxWidth.value, middlePlayHeightDp).dp
+        val cardCount = hero?.holeCards?.size ?: 2
+        val avoidWheelOverlap = !displayPrefs.hideHoleCardsByDefault
+        val wheelSizeDp = computeRadialWheelSizeDp(
+            matWidthDp = maxWidth.value,
+            playHeightDp = middlePlayHeightDp,
+            cardCount = cardCount,
+            avoidWheelOverlap = avoidWheelOverlap,
+        ).dp
         val wheelSizePx = with(density) { wheelSizeDp.toPx() }
 
         // Strict resting bounds for RadialBettingWheel INSIDE Tier 2 of the personal felt mat
@@ -732,8 +799,8 @@ fun RealWorldSplitTableLayout(
         val restingWheelY = minWheelY + clampedNormY * (maxWheelY - minWheelY)
         val wheelLeftDp = with(density) { restingWheelX.toDp().value }
 
-        // Responsive hole card dimensions: full-area when wheel is absent; strictly non-overlapping beside actual wheel position when Hero acts
-        val cardCount = hero?.holeCards?.size ?: 2
+        // Responsive hole card dimensions: unchanged centered big cards when hidden by default;
+        // side-by-side non-overlapping beside wheel only when cards are shown face up.
         val cardsLayout = computeNonOverlappingCardsLayout(
             matWidthDp = maxWidth.value,
             playHeightDp = middlePlayHeightDp,
@@ -742,6 +809,7 @@ fun RealWorldSplitTableLayout(
             wheelVisible = chipSpec != null,
             wheelLeftDp = wheelLeftDp,
             wheelSizeDp = wheelSizeDp.value,
+            avoidWheelOverlap = avoidWheelOverlap,
         )
         val animatedCardW by animateDpAsState(
             targetValue = cardsLayout.cardWidthDp.dp,
@@ -753,7 +821,16 @@ fun RealWorldSplitTableLayout(
             animationSpec = tween(180),
             label = "feltCardH",
         )
-        val cardsHorizontalBiasOffsetDp = cardsLayout.centerOffsetXDp.dp
+        val animatedCardSpacing by animateDpAsState(
+            targetValue = cardsLayout.cardSpacingDp.dp,
+            animationSpec = tween(180),
+            label = "feltCardSpacing",
+        )
+        val cardsHorizontalBiasOffsetDp by animateDpAsState(
+            targetValue = cardsLayout.centerOffsetXDp.dp,
+            animationSpec = tween(180),
+            label = "feltCardsBiasX",
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Top Poker Table Arena (~55% height)
@@ -1151,7 +1228,7 @@ fun RealWorldSplitTableLayout(
                                     forcedRevealedIndices = forcedRevealed,
                                     cardWidth = animatedCardW,
                                     cardHeight = animatedCardH,
-                                    cardSpacing = cardsLayout.cardSpacingDp.dp,
+                                    cardSpacing = animatedCardSpacing,
                                     fanAngleDeg = if (isTwoCard) 4f else 0f,
                                     showPeekHint = false,
                                     onCardInteractionChanged = { progress, isFolding ->

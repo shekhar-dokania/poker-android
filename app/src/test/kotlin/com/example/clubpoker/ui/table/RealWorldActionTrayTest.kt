@@ -380,14 +380,27 @@ class RealWorldActionTrayTest {
         val playHeights = listOf(92f, 140f, 200f)
         for (w in widths) {
             for (h in playHeights) {
-                val wheelSize = computeRadialWheelSizeDp(w, h)
-                assertTrue("Wheel overflows playHeight $h on ${w}x$h", wheelSize + 8f <= h + 0.01f)
-                val minWheelX = 8f
-                val maxWheelX = (w - wheelSize - 8f).coerceAtLeast(minWheelX)
-                for (step in 0..20) {
-                    val normX = step / 20f
-                    val wheelLeft = minWheelX + normX * (maxWheelX - minWheelX)
-                    for (cardCount in listOf(2, 4)) {
+                for (cardCount in listOf(2, 4)) {
+                    val hiddenWheelSize = computeRadialWheelSizeDp(w, h, cardCount, avoidWheelOverlap = false)
+                    val wheelSize = computeRadialWheelSizeDp(w, h, cardCount, avoidWheelOverlap = true)
+                    assertTrue("Hidden wheel overflows playHeight $h on ${w}x$h (count=$cardCount)", hiddenWheelSize + 8f <= h + 0.01f)
+                    assertTrue("Wheel overflows playHeight $h on ${w}x$h (count=$cardCount)", wheelSize + 8f <= h + 0.01f)
+                    val minWheelX = 8f
+                    val maxWheelX = (w - wheelSize - 8f).coerceAtLeast(minWheelX)
+                    for (step in 0..20) {
+                        val normX = step / 20f
+                        val wheelLeft = minWheelX + normX * (maxWheelX - minWheelX)
+                        val wheelRight = wheelLeft + wheelSize
+                        val activeHidden = computeNonOverlappingCardsLayout(
+                            matWidthDp = w,
+                            playHeightDp = h,
+                            cardCount = cardCount,
+                            hasContextualPrompt = h < 120f,
+                            wheelVisible = true,
+                            wheelLeftDp = wheelLeft,
+                            wheelSizeDp = hiddenWheelSize,
+                            avoidWheelOverlap = false,
+                        )
                         val activeLayout = computeNonOverlappingCardsLayout(
                             matWidthDp = w,
                             playHeightDp = h,
@@ -396,6 +409,7 @@ class RealWorldActionTrayTest {
                             wheelVisible = true,
                             wheelLeftDp = wheelLeft,
                             wheelSizeDp = wheelSize,
+                            avoidWheelOverlap = true,
                         )
                         val idleLayout = computeNonOverlappingCardsLayout(
                             matWidthDp = w,
@@ -404,10 +418,11 @@ class RealWorldActionTrayTest {
                             hasContextualPrompt = h < 120f,
                             wheelVisible = false,
                             wheelLeftDp = wheelLeft,
-                            wheelSizeDp = wheelSize,
+                            wheelSizeDp = hiddenWheelSize,
+                            avoidWheelOverlap = false,
                         )
-                        assertEquals(0f, activeLayout.centerOffsetXDp, 0.01f)
-                        assertEquals(idleLayout, activeLayout)
+                        assertEquals(idleLayout, activeHidden)
+                        assertEquals(0f, idleLayout.centerOffsetXDp, 0.01f)
 
                         val cardsCenter = w / 2f + activeLayout.centerOffsetXDp
                         val cardsLeft = cardsCenter - activeLayout.totalWidthDp / 2f
@@ -418,20 +433,37 @@ class RealWorldActionTrayTest {
                             activeLayout.cardHeightDp <= h,
                         )
                         assertTrue(
-                            "Cards left $cardsLeft clipped < 0 on ${w}x$h normX=$normX (count=$cardCount)",
-                            cardsLeft >= 0f,
+                            "Cards left $cardsLeft clipped < 7.9 on ${w}x$h normX=$normX (count=$cardCount)",
+                            cardsLeft >= 7.9f,
                         )
                         assertTrue(
-                            "Cards right $cardsRight clipped > $w on ${w}x$h normX=$normX (count=$cardCount)",
-                            cardsRight <= w + 0.5f,
+                            "Cards right $cardsRight clipped > ${w - 7.9f} on ${w}x$h normX=$normX (count=$cardCount)",
+                            cardsRight <= w - 7.9f,
+                        )
+                        val noOverlap = cardsRight <= wheelLeft + 0.5f || cardsLeft >= wheelRight - 0.5f
+                        assertTrue(
+                            "Cards [$cardsLeft, $cardsRight] overlap wheel [$wheelLeft, $wheelRight] on ${w}x$h normX=$normX (count=$cardCount)",
+                            noOverlap,
                         )
                     }
                 }
             }
         }
-        val phoneWheel = computeRadialWheelSizeDp(393f, 200f)
+        val phoneWheel = computeRadialWheelSizeDp(393f, 200f, 2, avoidWheelOverlap = true)
         assertTrue("Expected compact floating wheel >= 165dp on 393x200, got $phoneWheel", phoneWheel >= 165f)
         assertTrue("Expected floating wheel <= 176dp on 393x200, got $phoneWheel", phoneWheel <= 176f)
+        val hiddenRoomyLayout = computeNonOverlappingCardsLayout(
+            matWidthDp = 393f,
+            playHeightDp = 210f,
+            cardCount = 2,
+            hasContextualPrompt = false,
+            wheelVisible = true,
+            wheelLeftDp = 8f + 0.04f * (393f - phoneWheel - 16f),
+            wheelSizeDp = phoneWheel,
+            avoidWheelOverlap = false,
+        )
+        assertTrue("Expected full-size centered 2-card width >= 120dp when hidden, got ${hiddenRoomyLayout.cardWidthDp}", hiddenRoomyLayout.cardWidthDp >= 120f)
+
         val roomyLayout = computeNonOverlappingCardsLayout(
             matWidthDp = 393f,
             playHeightDp = 210f,
@@ -440,8 +472,27 @@ class RealWorldActionTrayTest {
             wheelVisible = true,
             wheelLeftDp = 8f + 0.04f * (393f - phoneWheel - 16f),
             wheelSizeDp = phoneWheel,
+            avoidWheelOverlap = true,
         )
-        assertTrue("Expected full-size centered 2-card width >= 120dp, got ${roomyLayout.cardWidthDp}", roomyLayout.cardWidthDp >= 120f)
+        assertTrue("Expected crisp 2-card NLH width >= 90dp beside wheel, got ${roomyLayout.cardWidthDp}", roomyLayout.cardWidthDp >= 90f)
+
+        val ploWheel = computeRadialWheelSizeDp(393f, 210f, 4, avoidWheelOverlap = true)
+        assertTrue("Expected PLO4 floating wheel >= 158dp on 393x210, got $ploWheel", ploWheel >= 158f)
+        val roomyPloLayout = computeNonOverlappingCardsLayout(
+            matWidthDp = 393f,
+            playHeightDp = 210f,
+            cardCount = 4,
+            hasContextualPrompt = false,
+            wheelVisible = true,
+            wheelLeftDp = 8f + 0.04f * (393f - ploWheel - 16f),
+            wheelSizeDp = ploWheel,
+            avoidWheelOverlap = true,
+        )
+        assertTrue("Expected readable 4-card PLO4 width >= 64dp beside wheel, got ${roomyPloLayout.cardWidthDp}", roomyPloLayout.cardWidthDp >= 64f)
+        assertTrue(
+            "Expected exposed PLO4 card index strip >= 40dp, got ${roomyPloLayout.cardWidthDp + roomyPloLayout.cardSpacingDp}",
+            roomyPloLayout.cardWidthDp + roomyPloLayout.cardSpacingDp >= 40f,
+        )
 
         val ploLayout = computeNonOverlappingCardsLayout(
             matWidthDp = 393f,
@@ -464,6 +515,47 @@ class RealWorldActionTrayTest {
         assertEquals(0f, computeWheelFadeAlpha(peekProgress = 0.55f, isFolding = false), 1e-4f)
         assertEquals(0f, computeWheelFadeAlpha(peekProgress = 0.88f, isFolding = false), 1e-4f)
         assertEquals(0f, computeWheelFadeAlpha(peekProgress = 0f, isFolding = true), 1e-4f)
+    }
+
+    @Test
+    fun activeCardPeekInteractionOnlyFadesWheelWhenHoldingFaceDownCards() {
+        // Face-up hole cards must never hide the betting wheel
+        val faceUpNotHolding = computeActiveCardPeekInteraction(
+            hideByDefault = false,
+            isHoldingPeek = false,
+            peekProgress = 1f,
+        )
+        assertEquals(0f, faceUpNotHolding, 1e-4f)
+        assertEquals(1f, computeWheelFadeAlpha(peekProgress = faceUpNotHolding, isFolding = false), 1e-4f)
+
+        val faceUpHolding = computeActiveCardPeekInteraction(
+            hideByDefault = false,
+            isHoldingPeek = true,
+            peekProgress = 1f,
+        )
+        assertEquals(0f, faceUpHolding, 1e-4f)
+        assertEquals(1f, computeWheelFadeAlpha(peekProgress = faceUpHolding, isFolding = false), 1e-4f)
+
+        // Released face-down cards must not keep the wheel faded
+        val releasedFaceDown = computeActiveCardPeekInteraction(
+            hideByDefault = true,
+            isHoldingPeek = false,
+            peekProgress = 0.88f,
+        )
+        assertEquals(0f, releasedFaceDown, 1e-4f)
+        assertEquals(1f, computeWheelFadeAlpha(peekProgress = releasedFaceDown, isFolding = false), 1e-4f)
+
+        // Actively holding face-down cards fades out the wheel
+        val activelyHolding = computeActiveCardPeekInteraction(
+            hideByDefault = true,
+            isHoldingPeek = true,
+            peekProgress = 0.88f,
+        )
+        assertEquals(0.88f, activelyHolding, 1e-4f)
+        assertEquals(0f, computeWheelFadeAlpha(peekProgress = activelyHolding, isFolding = false), 1e-4f)
+
+        // Dragging to fold still fades the wheel out even when cards are face up
+        assertEquals(0f, computeWheelFadeAlpha(peekProgress = faceUpNotHolding, isFolding = true), 1e-4f)
     }
 
     @Test
