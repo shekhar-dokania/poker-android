@@ -53,6 +53,9 @@ class TableViewModel(
     val storeProducts: StateFlow<Map<String, StoreProductInfo>> =
         storeBilling?.products ?: MutableStateFlow(emptyMap())
 
+    private val _blockedUserIds = MutableStateFlow<Set<Long>>(emptySet())
+    val blockedUserIds: StateFlow<Set<Long>> = _blockedUserIds.asStateFlow()
+
     private val wsTokenProvider: suspend (String?) -> String? = { failedJwt ->
         val mgr = api.sessionManagerOrNull()
         if (mgr != null) {
@@ -520,6 +523,49 @@ class TableViewModel(
         chatPreviewJob?.cancel()
         chatPreviewJob = null
         _uiState.update { it.copy(latestChatPreview = null) }
+    }
+
+    fun loadBlockedUsers() {
+        viewModelScope.launch {
+            api.listBlockedUsers(session.serverUrl, session.accessToken)
+                .onSuccess { ids -> _blockedUserIds.value = ids.toSet() }
+        }
+    }
+
+    fun blockUser(targetUserId: Long) {
+        if (targetUserId <= 0L || targetUserId == session.userId) return
+        viewModelScope.launch {
+            api.blockUser(session.serverUrl, session.accessToken, targetUserId)
+                .onSuccess {
+                    _blockedUserIds.update { it + targetUserId }
+                    if (_uiState.value.latestChatPreview?.senderUserId == targetUserId) {
+                        dismissChatPreview()
+                    }
+                }
+        }
+    }
+
+    fun unblockAllUsers() {
+        val targets = _blockedUserIds.value.toList()
+        viewModelScope.launch {
+            targets.forEach { uid ->
+                api.unblockUser(session.serverUrl, session.accessToken, uid)
+            }
+            _blockedUserIds.value = emptySet()
+        }
+    }
+
+    fun reportChatMessage(item: ChatFeedItem) {
+        viewModelScope.launch {
+            api.submitAbuseReport(
+                baseUrl = session.serverUrl,
+                authJwt = session.accessToken,
+                targetUserId = item.senderUserId,
+                tableId = _uiState.value.numericTableId,
+                category = "abusive_chat",
+                details = "Chat message from ${item.senderName}: ${item.text}",
+            )
+        }
     }
 
     fun pauseTable(paused: Boolean) {

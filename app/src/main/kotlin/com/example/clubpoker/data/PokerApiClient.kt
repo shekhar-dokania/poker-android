@@ -585,6 +585,84 @@ class PokerApiClient(
             parseResponse = { _, _ -> Unit },
         )
 
+    suspend fun listBlockedUsers(baseUrl: String, authJwt: String): Result<List<Long>> =
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
+                    .url("$root/v1/moderation/blocks")
+                    .header("Authorization", "Bearer $jwt")
+                    .get()
+                    .build()
+            },
+            parseResponse = { _, body ->
+                val obj = MiniJson.parseObject(body)
+                obj.optLongList("blocked_user_ids")
+            },
+        )
+
+    suspend fun blockUser(baseUrl: String, authJwt: String, targetUserId: Long): Result<Unit> =
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                val payload = MiniJson.stringify(MiniJson.objOf("target_user_id" to targetUserId))
+                Request.Builder()
+                    .url("$root/v1/moderation/blocks")
+                    .header("Authorization", "Bearer $jwt")
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+            },
+            parseResponse = { _, _ -> Unit },
+        )
+
+    suspend fun unblockUser(baseUrl: String, authJwt: String, targetUserId: Long): Result<Unit> =
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
+                    .url("$root/v1/moderation/blocks/$targetUserId")
+                    .header("Authorization", "Bearer $jwt")
+                    .delete()
+                    .build()
+            },
+            parseResponse = { _, _ -> Unit },
+        )
+
+    suspend fun submitAbuseReport(
+        baseUrl: String,
+        authJwt: String,
+        targetUserId: Long,
+        tableId: Long?,
+        category: String = "abusive_chat",
+        details: String,
+    ): Result<Long> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            val fields = linkedMapOf<String, Any?>(
+                "target_user_id" to targetUserId,
+                "category" to category,
+                "details" to details,
+            )
+            if (tableId != null) {
+                fields["table_id"] = tableId
+            }
+            val payload = MiniJson.stringify(fields)
+            Request.Builder()
+                .url("$root/v1/moderation/reports")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optLongOrNull("report_id") ?: 0L
+        },
+    )
+
     suspend fun confirmAge18Plus(baseUrl: String, authJwt: String): Result<Unit> =
         executeAuthenticated(
             baseUrl = baseUrl,

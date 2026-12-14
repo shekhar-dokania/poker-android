@@ -809,13 +809,23 @@ fun TableScreen(
     }
 
     // One-Handed Compact Chat & Quick Reactions Drawer
+    val blockedUserIds by viewModel.blockedUserIds.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(chatOpen) {
+        if (chatOpen) {
+            viewModel.loadBlockedUsers()
+        }
+    }
     if (chatOpen) {
+        val visibleChat = remember(state.chatMessages, blockedUserIds) {
+            state.chatMessages.filterNot { it.senderUserId in blockedUserIds }
+        }
         OneHandedChatSheet(
-            messages = state.chatMessages,
+            messages = visibleChat,
             heroUserId = state.heroUserId,
             isHeroTurn = state.isHeroTurn,
             chatMuted = displayPrefs.chatMuted,
             hapticsEnabled = displayPrefs.hapticsEnabled,
+            blockedCount = blockedUserIds.size,
             onToggleMute = { muted ->
                 effectivePrefs.setChatMuted(muted)
                 displayPrefs = displayPrefs.copy(chatMuted = muted)
@@ -824,6 +834,9 @@ fun TableScreen(
             onDismiss = { chatOpen = false },
             onSendText = { viewModel.sendChatText(it) },
             onSendReaction = { viewModel.sendChatReaction(it) },
+            onReportMessage = { item -> viewModel.reportChatMessage(item) },
+            onBlockUser = { targetId, _ -> viewModel.blockUser(targetId) },
+            onUnblockAll = { viewModel.unblockAllUsers() },
         )
     }
 

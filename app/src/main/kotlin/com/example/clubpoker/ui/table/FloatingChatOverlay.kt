@@ -54,8 +54,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -525,15 +528,20 @@ internal fun OneHandedChatSheet(
     isHeroTurn: Boolean,
     chatMuted: Boolean,
     hapticsEnabled: Boolean,
+    blockedCount: Int = 0,
     onToggleMute: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSendText: (String) -> Unit,
     onSendReaction: (PresetReaction) -> Unit,
+    onReportMessage: (ChatFeedItem) -> Unit = {},
+    onBlockUser: (Long, String) -> Unit = { _, _ -> },
+    onUnblockAll: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     var draft by remember { mutableStateOf("") }
+    var moderationFeedback by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
         if (messages.isNotEmpty()) {
@@ -625,6 +633,45 @@ internal fun OneHandedChatSheet(
                 }
             }
 
+            if (blockedCount > 0 || moderationFeedback != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    moderationFeedback?.let { fb ->
+                        Text(
+                            text = fb,
+                            color = PokerColors.SignalGood,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } ?: Spacer(modifier = Modifier.weight(1f))
+                    if (blockedCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.GoldSoft)
+                                .clickable {
+                                    onUnblockAll()
+                                    moderationFeedback = "Unblocked all players."
+                                }
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "$blockedCount blocked • Unblock",
+                                color = PokerColors.Gold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Middle: Bubble message feed
             LazyColumn(
                 state = listState,
@@ -652,7 +699,18 @@ internal fun OneHandedChatSheet(
                 } else {
                     items(messages, key = { it.id }) { m ->
                         val isHero = heroUserId != 0L && m.senderUserId == heroUserId
-                        ChatBubbleRow(item = m, isHero = isHero)
+                        ChatBubbleRow(
+                            item = m,
+                            isHero = isHero,
+                            onReport = {
+                                onReportMessage(m)
+                                moderationFeedback = "Reported ${m.senderName}. Thank you."
+                            },
+                            onBlock = {
+                                onBlockUser(m.senderUserId, m.senderName)
+                                moderationFeedback = "Blocked ${m.senderName}."
+                            },
+                        )
                     }
                 }
             }
@@ -786,8 +844,11 @@ private fun QuickChip(
 private fun ChatBubbleRow(
     item: ChatFeedItem,
     isHero: Boolean,
+    onReport: () -> Unit = {},
+    onBlock: () -> Unit = {},
 ) {
     val timeText = remember(item.timestampMs) { formatChatTimestamp(item.timestampMs) }
+    var menuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isHero) Arrangement.End else Arrangement.Start,
@@ -826,6 +887,38 @@ private fun ChatBubbleRow(
                             color = PokerColors.TextMuted,
                             fontSize = 10.sp,
                         )
+                    }
+                    if (!isHero && item.senderUserId > 0L) {
+                        Box {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Message options",
+                                tint = PokerColors.TextMuted,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { menuExpanded = true },
+                            )
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                                containerColor = PokerColors.SurfaceDark,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Report Message", color = PokerColors.TextPrimary) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onReport()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Block ${item.senderName}", color = Color(0xFFFFB4AB)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onBlock()
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
