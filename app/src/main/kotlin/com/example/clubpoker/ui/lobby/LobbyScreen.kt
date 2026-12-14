@@ -32,11 +32,14 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
@@ -154,6 +157,7 @@ fun LobbyScreen(
     onProfileUpdated: (String, String?) -> Unit = { _, _ -> },
     onOpenTable: (tableIdOrCode: String, roomCode: String?, tableName: String?, numericTableId: Long?) -> Unit,
     onOpenClubs: () -> Unit = {},
+    onSelectClub: (com.example.clubpoker.data.ClubSummary) -> Unit = {},
     onOpenBilling: () -> Unit = {},
     onOpenGrievance: () -> Unit = {},
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
@@ -164,6 +168,8 @@ fun LobbyScreen(
 ) {
     val scope = rememberCoroutineScope()
     var walletCenti by remember { mutableStateOf<Long?>(null) }
+    var myClubs by remember { mutableStateOf<List<com.example.clubpoker.data.ClubSummary>>(emptyList()) }
+    var showAccountMenu by remember { mutableStateOf(false) }
     var activeTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
     var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
     var showTerminatedTab by remember { mutableStateOf(false) }
@@ -179,8 +185,10 @@ fun LobbyScreen(
     val context = LocalContext.current
     val userPrefs = remember(context) { UserPreferencesStore(context) }
     val sessionStore = remember(context) { SessionStore(context) }
-    val clubNameById = remember(session.serverUrl, activeTables, terminatedTables) {
-        sessionStore.savedClubs(session.serverUrl).associate { it.clubId to it.name }
+    val clubNameById = remember(session.serverUrl, myClubs, activeTables, terminatedTables) {
+        val base = sessionStore.savedClubs(session.serverUrl).associate { it.clubId to it.name }.toMutableMap()
+        myClubs.forEach { base[it.clubId] = it.name }
+        base
     }
     var statusError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
@@ -209,6 +217,13 @@ fun LobbyScreen(
                 .onFailure { statusError = it.message }
             api.listTerminatedTables(session.serverUrl, session.accessToken)
                 .onSuccess { terminatedTables = it }
+            api.listClubs(session.serverUrl, session.accessToken)
+                .onSuccess { myClubs = it }
+                .onFailure {
+                    if (myClubs.isEmpty()) {
+                        myClubs = sessionStore.savedClubs(session.serverUrl)
+                    }
+                }
             refreshing = false
         }
     }
@@ -334,8 +349,8 @@ fun LobbyScreen(
                             unreadCount = unreadNotificationsCount,
                             onClick = onOpenNotifications,
                         )
-                        IconButton(onClick = onSignOut) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Sign Out", tint = PokerColors.TextMuted)
+                        IconButton(onClick = { showAccountMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Account Menu", tint = PokerColors.TextPrimary)
                         }
                     },
                 )
@@ -358,38 +373,215 @@ fun LobbyScreen(
         ) {
             item { Spacer(modifier = Modifier.height(4.dp)) }
 
-            // Quick Navigation Row: Clubs, Wallet & Runway, Support / Grievance
+            // 1-Tap My Clubs Strip
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenClubs,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Clubs", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = "My Clubs",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.TextPrimary,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { onOpenClubs() },
+                        ) {
+                            Text(
+                                text = if (myClubs.isEmpty()) "Create / Join" else "Manage / Join",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.Gold,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onOpenBilling,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Wallet", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onOpenGrievance,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Support", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                    if (myClubs.isEmpty()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenClubs() },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(PokerColors.Gold.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Default.Groups, contentDescription = null, tint = PokerColors.Gold)
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Create or Join a Club",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PokerColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = "Host private club games with persistent ledgers",
+                                        fontSize = 11.5.sp,
+                                        color = PokerColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PokerColors.TextMuted)
+                            }
+                        }
+                    } else {
+                        val sortedClubs = myClubs.sortedWith(
+                            compareByDescending<com.example.clubpoker.data.ClubSummary> { club ->
+                                activeTables.count { it.clubId == club.clubId }
+                            }.thenByDescending { it.isActive }
+                                .thenBy { it.name.lowercase() },
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            sortedClubs.take(6).forEach { club ->
+                                val liveCount = activeTables.count { it.clubId == club.clubId }
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (liveCount > 0) PokerColors.EmeraldAction.copy(alpha = 0.55f) else PokerColors.SurfaceElevated,
+                                    ),
+                                    modifier = Modifier
+                                        .width(172.dp)
+                                        .clickable {
+                                            if (club.isActive) onSelectClub(club) else onOpenClubs()
+                                        },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = club.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PokerColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.ChevronRight,
+                                                contentDescription = null,
+                                                tint = PokerColors.TextMuted,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(
+                                                        if (club.isPending) PokerColors.SignalFair.copy(alpha = 0.16f)
+                                                        else PokerColors.Gold.copy(alpha = 0.16f),
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (club.isPending) "Pending" else club.role.ifBlank { "Member" },
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (club.isPending) PokerColors.SignalFair else PokerColors.Gold,
+                                                )
+                                            }
+                                            if (liveCount > 0) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(PokerColors.SignalGood),
+                                                    )
+                                                    Text(
+                                                        text = "$liveCount live",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = PokerColors.SignalGood,
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = "Idle",
+                                                    fontSize = 10.5.sp,
+                                                    color = PokerColors.TextMuted,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (sortedClubs.size > 6) {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .width(112.dp)
+                                        .height(70.dp)
+                                        .clickable { onOpenClubs() },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = PokerColors.Gold,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = "See All (${sortedClubs.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PokerColors.Gold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -436,104 +628,6 @@ fun LobbyScreen(
                 }
             }
 
-            // Recent Tables Shortcut (only show Rejoin if table is live; ended tables keep Hands history only)
-            val visibleRecentTables = recentTables.filter { entry ->
-                val isLive = activeTables.any {
-                    (entry.tableId != null && it.tableId == entry.tableId) ||
-                        it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true) ||
-                        it.tableId.toString() == entry.tableIdOrCode
-                }
-                isLive || entry.tableId != null
-            }
-            if (visibleRecentTables.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Recent Tables",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                items(visibleRecentTables.take(5), key = { "recent_${it.tableIdOrCode}" }) { entry ->
-                    val liveTable = activeTables.firstOrNull {
-                        (entry.tableId != null && it.tableId == entry.tableId) ||
-                            it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true) ||
-                            it.tableId.toString() == entry.tableIdOrCode
-                    }
-                    val terminatedTable = if (liveTable == null) {
-                        terminatedTables.firstOrNull {
-                            (entry.tableId != null && it.tableId == entry.tableId) ||
-                                (!it.roomCode.isNullOrBlank() && it.roomCode.equals(entry.tableIdOrCode, ignoreCase = true)) ||
-                                it.tableId.toString() == entry.tableIdOrCode
-                        }
-                    } else {
-                        null
-                    }
-                    val isLive = liveTable != null
-                    val displayName = liveTable?.tableName ?: terminatedTable?.tableName ?: sanitizeDisplayTableName(entry.label)
-                    val resolvedClubName = liveTable?.clubName?.takeIf { it.isNotBlank() }
-                        ?: terminatedTable?.clubName?.takeIf { it.isNotBlank() }
-                        ?: (liveTable?.clubId ?: terminatedTable?.clubId)?.let { clubNameById[it] }
-                    val subtitleText = when {
-                        isLive && !resolvedClubName.isNullOrBlank() -> "Live • $resolvedClubName"
-                        isLive -> "Live"
-                        !resolvedClubName.isNullOrBlank() -> "Ended • $resolvedClubName"
-                        else -> "Ended • History only"
-                    }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = subtitleText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isLive) PokerColors.SignalGood else PokerColors.TextMuted,
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = {
-                                        val historyTarget = entry.tableId?.toString() ?: entry.tableIdOrCode
-                                        onOpenHandHistory(historyTarget, displayName)
-                                    },
-                                ) {
-                                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = PokerColors.Gold)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Hands", color = PokerColors.Gold, fontSize = 12.sp)
-                                }
-                                if (isLive) {
-                                    Button(
-                                        onClick = {
-                                            val code = entry.tableIdOrCode.takeIf { it.length == 6 && it.all { ch -> ch.isLetterOrDigit() } }
-                                            onOpenTable(entry.tableIdOrCode, code, displayName, entry.tableId)
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
-                                    ) {
-                                        Text("Rejoin", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             if (statusError != null) {
                 item {
                     Text(
@@ -555,12 +649,12 @@ fun LobbyScreen(
                         FilterChip(
                             selected = !showTerminatedTab,
                             onClick = { showTerminatedTab = false },
-                            label = { Text("Running (${activeTables.size})", fontWeight = FontWeight.SemiBold) },
+                            label = { Text("Live (${activeTables.size})", fontWeight = FontWeight.SemiBold) },
                         )
                         FilterChip(
                             selected = showTerminatedTab,
                             onClick = { showTerminatedTab = true },
-                            label = { Text("Terminated (${terminatedTables.size})", fontWeight = FontWeight.SemiBold) },
+                            label = { Text("History (${terminatedTables.size})", fontWeight = FontWeight.SemiBold) },
                         )
                     }
                     if (refreshing) {
@@ -874,6 +968,30 @@ fun LobbyScreen(
         )
     }
 
+    if (showAccountMenu) {
+        LobbyAccountMenuBottomSheet(
+            displayName = session.displayName,
+            walletLabel = formatLobbyWalletLabel(walletCenti),
+            onOpenWallet = {
+                showAccountMenu = false
+                onOpenBilling()
+            },
+            onOpenProfile = {
+                showAccountMenu = false
+                showAvatarPicker = true
+            },
+            onOpenSupport = {
+                showAccountMenu = false
+                onOpenGrievance()
+            },
+            onSignOut = {
+                showAccountMenu = false
+                onSignOut()
+            },
+            onDismiss = { showAccountMenu = false },
+        )
+    }
+
     if (showAvatarPicker) {
         AvatarPickerBottomSheet(
             displayName = session.displayName,
@@ -894,6 +1012,7 @@ fun LobbyScreen(
             api = api,
             session = session,
             userPrefs = userPrefs,
+            hostableClubs = myClubs.filter { it.isActive && it.isAdminOrManager },
             onDismiss = { showCreateSheet = false },
             onCreated = { created, name ->
                 showCreateSheet = false
@@ -1144,6 +1263,7 @@ private fun CreateTableBottomSheet(
     api: PokerApiClient,
     session: UserSession,
     userPrefs: UserPreferencesStore,
+    hostableClubs: List<com.example.clubpoker.data.ClubSummary> = emptyList(),
     onDismiss: () -> Unit,
     onCreated: (com.example.clubpoker.data.CreatedTable, String) -> Unit,
 ) {
@@ -1151,6 +1271,7 @@ private fun CreateTableBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
+    var selectedClubId by remember { mutableStateOf<Long?>(null) }
     var variant by remember { mutableStateOf(saved.variant) }
     var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
     var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
@@ -1182,6 +1303,35 @@ private fun CreateTableBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Create Private Table", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+            if (hostableClubs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Host In:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PokerColors.TextMuted,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = selectedClubId == null,
+                            onClick = { selectedClubId = null },
+                            label = { Text("Personal Table", maxLines = 1, softWrap = false) },
+                        )
+                        hostableClubs.forEach { club ->
+                            FilterChip(
+                                selected = selectedClubId == club.clubId,
+                                onClick = { selectedClubId = club.clubId },
+                                label = { Text(club.name, maxLines = 1, softWrap = false) },
+                            )
+                        }
+                    }
+                }
+            }
 
             // Variant selector
             Row(
@@ -1451,7 +1601,39 @@ private fun CreateTableBottomSheet(
                             timebankReplenishHands = 10,
                             requireBuyinApproval = requireBuyinApproval,
                         )
-                        api.createStandaloneTable(session.serverUrl, session.accessToken, params)
+                        val launchRes = if (selectedClubId != null) {
+                            api.createClubTable(
+                                serverUrl = session.serverUrl,
+                                token = session.accessToken,
+                                clubId = selectedClubId!!,
+                                tableName = autoName,
+                                variant = variant.wireValue,
+                                maxSeats = maxSeats,
+                                smallBlind = smallBlind,
+                                bigBlind = bigBlind,
+                                minBuyin = minBuyin,
+                                maxBuyin = maxBuyin,
+                                actionClockMs = actionClockMs,
+                                disconnectGraceMs = disconnectGraceMs,
+                                allowRunItTwice = allowRit,
+                                allowRabbitHunt = allowRabbit,
+                                allowUtgStraddle = allowUtgStraddle,
+                                allowMississippiStraddle = allowMissStraddle,
+                                proTier = false,
+                                timebankInitialMs = resolvedTbMs,
+                                timebankMaxChips = resolvedTbChips,
+                                timebankReplenishHands = 10,
+                                requireBuyinApproval = requireBuyinApproval,
+                            ).map { clubTable ->
+                                com.example.clubpoker.data.CreatedTable(
+                                    tableId = clubTable.tableId,
+                                    roomCode = "",
+                                )
+                            }
+                        } else {
+                            api.createStandaloneTable(session.serverUrl, session.accessToken, params)
+                        }
+                        launchRes
                             .onSuccess {
                                 userPrefs.saveTableCreationDefaults(
                                     TableCreationDefaults(
@@ -1495,5 +1677,132 @@ private fun CreateTableBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LobbyAccountMenuBottomSheet(
+    displayName: String,
+    walletLabel: String,
+    onOpenWallet: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onSignOut: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Account",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Done", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            LobbyMenuRow(
+                title = "Hosting Credits & Wallet",
+                subtitle = walletLabel,
+                icon = Icons.Default.AccountBalanceWallet,
+                tint = PokerColors.Gold,
+                onClick = onOpenWallet,
+            )
+            LobbyMenuRow(
+                title = "Edit Profile & Avatar",
+                subtitle = displayName,
+                icon = Icons.Default.Person,
+                tint = PokerColors.TextPrimary,
+                onClick = onOpenProfile,
+            )
+            LobbyMenuRow(
+                title = "Support & Help",
+                subtitle = "Report an issue or contact support",
+                icon = Icons.Default.SupportAgent,
+                tint = PokerColors.TextPrimary,
+                onClick = onOpenSupport,
+            )
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            LobbyMenuRow(
+                title = "Sign Out",
+                subtitle = null,
+                icon = Icons.AutoMirrored.Filled.ExitToApp,
+                tint = Color(0xFFFFB4AB),
+                destructive = true,
+                onClick = onSignOut,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LobbyMenuRow(
+    title: String,
+    subtitle: String?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (destructive) PokerColors.CrimsonFold.copy(alpha = 0.14f) else PokerColors.DeepBg)
+            .border(
+                1.dp,
+                if (destructive) PokerColors.CrimsonFold.copy(alpha = 0.45f) else PokerColors.SurfaceElevated,
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (destructive) Color(0xFFFFB4AB) else PokerColors.TextPrimary,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = PokerColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = PokerColors.TextMuted.copy(alpha = 0.6f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }

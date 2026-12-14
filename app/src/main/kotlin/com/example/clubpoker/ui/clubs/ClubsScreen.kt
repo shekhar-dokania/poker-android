@@ -120,6 +120,7 @@ fun ClubsScreen(
     var clubs by remember(session.serverUrl) { mutableStateOf(sessionStore.savedClubs(session.serverUrl)) }
     var liveTableCounts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var loading by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
 
@@ -360,7 +361,27 @@ fun ClubsScreen(
                     }
                 }
             } else {
-                items(clubs, key = { it.clubId }) { club ->
+                if (clubs.size > 5) {
+                    item {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search clubs…") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                val q = searchQuery.trim()
+                val sortedFilteredClubs = clubs
+                    .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+                    .sortedWith(
+                        compareByDescending<ClubSummary> { liveTableCounts[it.clubId] ?: 0 }
+                            .thenByDescending { it.isActive }
+                            .thenBy { it.name.lowercase() },
+                    )
+                items(sortedFilteredClubs, key = { it.clubId }) { club ->
                     ClubCard(
                         club = club,
                         liveTableCount = liveTableCounts[club.clubId] ?: 0,

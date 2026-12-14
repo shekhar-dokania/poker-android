@@ -38,6 +38,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -90,6 +91,8 @@ fun ClubDetailScreen(
     val scope = rememberCoroutineScope()
     var runningTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
     var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
+    var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members
+    var pendingMembersCount by remember { mutableStateOf(0) }
     var showTerminatedTab by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -97,7 +100,6 @@ fun ClubDetailScreen(
 
     var menuOpen by remember { mutableStateOf(false) }
     var showLaunchSheet by remember { mutableStateOf(false) }
-    var showMembersSheet by remember { mutableStateOf(false) }
     var showDeleteClubDialog by remember { mutableStateOf(false) }
     var inviteData by remember { mutableStateOf<ClubInviteResponse?>(null) }
     var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
@@ -122,7 +124,16 @@ fun ClubDetailScreen(
 
     LaunchedEffect(initialOpenMembers, club.clubId) {
         if (initialOpenMembers && club.isAdminOrManager) {
-            showMembersSheet = true
+            selectedClubTab = 1
+        }
+    }
+
+    fun requestClubInvite() {
+        scope.launch {
+            errorMessage = null
+            api.createClubInvite(session.serverUrl, session.accessToken, club.clubId)
+                .onSuccess { inv -> inviteData = inv }
+                .onFailure { err -> errorMessage = err.message ?: "Failed to create invite" }
         }
     }
 
@@ -157,6 +168,11 @@ fun ClubDetailScreen(
                     }
                 },
                 actions = {
+                    if (club.isAdminOrManager && club.isActive) {
+                        IconButton(onClick = { requestClubInvite() }) {
+                            Icon(Icons.Default.Share, contentDescription = "Invite Members", tint = PokerColors.Gold)
+                        }
+                    }
                     IconButton(onClick = { refreshClubTables() }, enabled = !refreshing) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
                     }
@@ -186,86 +202,116 @@ fun ClubDetailScreen(
             )
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { refreshClubTables() },
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { Spacer(modifier = Modifier.height(4.dp)) }
+            // 3-Tab Club Workspace Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PokerColors.SurfaceDark),
+            ) {
+                ClubWorkspaceTab(
+                    title = "Tables",
+                    badge = runningTables.size.takeIf { it > 0 }?.toString(),
+                    badgeColor = PokerColors.EmeraldAction,
+                    selected = selectedClubTab == 0,
+                    onClick = { selectedClubTab = 0 },
+                    modifier = Modifier.weight(1f),
+                )
+                if (club.isAdminOrManager && club.isActive) {
+                    ClubWorkspaceTab(
+                        title = "Members",
+                        badge = pendingMembersCount.takeIf { it > 0 }?.toString(),
+                        badgeColor = PokerColors.CrimsonFold,
+                        selected = selectedClubTab == 1,
+                        onClick = { selectedClubTab = 1 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                ClubWorkspaceTab(
+                    title = "Ledger",
+                    badge = null,
+                    badgeColor = PokerColors.Gold,
+                    selected = false,
+                    onClick = { onOpenClubLedger(club.clubId, club.name) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            // Admin / Manager club management controls
-            if (club.isAdminOrManager && club.isActive) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (selectedClubTab == 1 && club.isAdminOrManager && club.isActive) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Club Roster & Requests",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PokerColors.TextMuted,
+                        )
                         Button(
-                            onClick = { showLaunchSheet = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            onClick = { requestClubInvite() },
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = PokerColors.EmeraldAction,
-                                contentColor = Color.White,
+                                containerColor = PokerColors.Gold,
+                                contentColor = PokerColors.DeepBg,
                             ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Launch Club Table", fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Invite Members", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
+                    }
+                    ClubMembersSheet(
+                        api = api,
+                        session = session,
+                        club = club,
+                        embedded = true,
+                        onPendingCountChanged = { pendingMembersCount = it },
+                        onDismiss = {},
+                    )
+                }
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = { refreshClubTables() },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item { Spacer(modifier = Modifier.height(4.dp)) }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { showMembersSheet = true },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    if (club.isAdminOrManager && club.isActive) {
+                        item {
+                            Button(
+                                onClick = { showLaunchSheet = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.EmeraldAction,
+                                    contentColor = Color.White,
+                                ),
                             ) {
-                                Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(15.dp), tint = PokerColors.Gold)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Members", color = PokerColors.TextPrimary, fontSize = 12.sp, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        errorMessage = null
-                                        api.createClubInvite(session.serverUrl, session.accessToken, club.clubId)
-                                            .onSuccess { inv -> inviteData = inv }
-                                            .onFailure { err -> errorMessage = err.message ?: "Failed to create invite" }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp), tint = PokerColors.Gold)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Invite", color = PokerColors.TextPrimary, fontSize = 12.sp, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { onOpenClubLedger(club.clubId, club.name) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp), tint = PokerColors.Gold)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Ledger", color = PokerColors.TextPrimary, fontSize = 12.sp, maxLines = 1)
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Launch Club Table", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                }
-            }
 
             if (statusNotice != null) {
                 item {
@@ -537,6 +583,8 @@ fun ClubDetailScreen(
             item { Spacer(modifier = Modifier.height(24.dp)) }
         }
         }
+        }
+        }
     }
 
     if (showLaunchSheet) {
@@ -549,15 +597,6 @@ fun ClubDetailScreen(
                 showLaunchSheet = false
                 onOpenTable(tableId, tableName)
             },
-        )
-    }
-
-    if (showMembersSheet) {
-        ClubMembersSheet(
-            api = api,
-            session = session,
-            club = club,
-            onDismiss = { showMembersSheet = false },
         )
     }
 
@@ -657,6 +696,57 @@ fun ClubDetailScreen(
                     Text("Cancel", color = PokerColors.TextMuted)
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun ClubWorkspaceTab(
+    title: String,
+    badge: String?,
+    badgeColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .padding(top = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 13.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (selected) PokerColors.Gold else PokerColors.TextMuted,
+            )
+            if (badge != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(badgeColor)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(if (selected) PokerColors.Gold else Color.Transparent),
         )
     }
 }

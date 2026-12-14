@@ -65,6 +65,8 @@ fun ClubMembersSheet(
     api: PokerApiClient,
     session: UserSession,
     club: ClubSummary,
+    embedded: Boolean = false,
+    onPendingCountChanged: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -98,36 +100,38 @@ fun ClubMembersSheet(
         loadRoster()
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
-    ) {
+    LaunchedEffect(pendingRequests.size) {
+        onPendingCountChanged(pendingRequests.size)
+    }
+
+    val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = if (embedded) 16.dp else 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${club.name} — Members",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${members.size} active • ${pendingRequests.size} pending",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PokerColors.TextMuted,
-                    )
-                }
-                IconButton(onClick = { loadRoster() }, enabled = !loading) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
+            if (!embedded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${club.name} — Members",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${members.size} active • ${pendingRequests.size} pending",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                    IconButton(onClick = { loadRoster() }, enabled = !loading) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
+                    }
                 }
             }
 
@@ -150,9 +154,11 @@ fun ClubMembersSheet(
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 440.dp),
+                    modifier = if (embedded) {
+                        Modifier.fillMaxWidth().weight(1f)
+                    } else {
+                        Modifier.fillMaxWidth().heightIn(max = 440.dp)
+                    },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (pendingRequests.isNotEmpty()) {
@@ -348,6 +354,18 @@ fun ClubMembersSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (embedded) {
+        content()
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = PokerColors.SurfaceDark,
+        ) {
+            content()
         }
     }
 

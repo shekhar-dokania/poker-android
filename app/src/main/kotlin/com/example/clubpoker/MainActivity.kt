@@ -770,6 +770,17 @@ private fun ClubPokerRoot(
                 openTable(idOrCode, code, tableName, numericTableId)
             },
             onOpenClubs = { pushRoute(AppRoute.Clubs) },
+            onSelectClub = { club ->
+                pushRoute(
+                    AppRoute.ClubDetail(
+                        clubId = club.clubId,
+                        clubName = club.name,
+                        role = club.role,
+                        status = club.status,
+                        nickname = club.nickname,
+                    ),
+                )
+            },
             onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
             onOpenGrievance = { pushRoute(AppRoute.Grievance("Gameplay")) },
             onOpenHandHistory = { idOrCode, tableName ->
