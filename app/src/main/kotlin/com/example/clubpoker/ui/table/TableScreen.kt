@@ -60,10 +60,22 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PauseCircleOutline
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -227,6 +239,7 @@ fun TableScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var floorControlsOpen by remember { mutableStateOf(false) }
+    var gameSettingsOpen by remember { mutableStateOf(false) }
     var buyinRequestsOpen by remember { mutableStateOf(false) }
     var selectedManageSeat by remember { mutableStateOf<SeatView?>(null) }
     var kickConfirmTarget by remember { mutableStateOf<SeatView?>(null) }
@@ -446,6 +459,7 @@ fun TableScreen(
                     onOpenRefill = { viewModel.openRefillSheet() },
                     onOpenBuyinRequests = { buyinRequestsOpen = true },
                     onOpenFloorControls = { floorControlsOpen = true },
+                    onOpenGameSettings = { gameSettingsOpen = true },
                     onRequestTerminate = { showTerminateDialog = true },
                 )
 
@@ -769,8 +783,16 @@ fun TableScreen(
     // Buy-In Modal Sheet
     val targetSeat = buyInSeatTarget
     if (targetSeat != null) {
-        val safeMin = state.minBuyin.coerceAtLeast(1L)
-        val safeMax = state.maxBuyin.coerceAtLeast(safeMin)
+        val nowMs = System.currentTimeMillis()
+        val ratholeActive = state.viewerRatholeMinBuyin > 0L && state.viewerRatholeExpiresAtMs > nowMs
+        val ratholeMin = if (ratholeActive) state.viewerRatholeMinBuyin else 0L
+        val safeMin = maxOf(1L, state.minBuyin, ratholeMin)
+        val safeMax = maxOf(safeMin, state.maxBuyin, ratholeMin)
+        val ratholeRemMins = if (ratholeActive) {
+            ((state.viewerRatholeExpiresAtMs - nowMs + 59_999L) / 60_000L).coerceAtLeast(1L).toInt()
+        } else {
+            null
+        }
         BuyInBottomSheet(
             seatIndex = targetSeat,
             minBuyin = safeMin,
@@ -779,6 +801,7 @@ fun TableScreen(
             initialBuyIn = effectivePrefs.computeDefaultBuyIn(safeMin, safeMax),
             initialPref = effectivePrefs.loadBuyInPreference(),
             requireApproval = state.requireBuyinApproval && !state.canManageTable,
+            ratholeRemainingMinutes = ratholeRemMins,
             onDismiss = { buyInSeatTarget = null },
             onConfirm = { amount, chosenPref ->
                 chosenPref?.let { effectivePrefs.saveBuyInPreference(it) }
@@ -920,6 +943,27 @@ fun TableScreen(
             onRefresh = { viewModel.loadBuyinRequests() },
             onDecide = { requestId, approve -> viewModel.decideBuyinRequest(requestId, approve) },
             onDismiss = { buyinRequestsOpen = false },
+        )
+    }
+
+    if (gameSettingsOpen && canManage) {
+        TableGameSettingsBottomSheet(
+            state = state,
+            onSave = { variant, sb, bb, ante, minB, maxB, utg, miss, reqApproval, onDone ->
+                viewModel.updateTableRules(
+                    variant = variant,
+                    smallBlind = sb,
+                    bigBlind = bb,
+                    ante = ante,
+                    minBuyin = minB,
+                    maxBuyin = maxB,
+                    allowUtgStraddle = utg,
+                    allowMississippiStraddle = miss,
+                    requireBuyinApproval = reqApproval,
+                    onComplete = onDone,
+                )
+            },
+            onDismiss = { gameSettingsOpen = false },
         )
     }
 
@@ -1516,6 +1560,7 @@ private fun TableTopBar(
     onOpenRefill: () -> Unit,
     onOpenBuyinRequests: () -> Unit,
     onOpenFloorControls: () -> Unit,
+    onOpenGameSettings: () -> Unit,
     onRequestTerminate: () -> Unit,
 ) {
     val canManage = state.canManageTable
@@ -1560,9 +1605,18 @@ private fun TableTopBar(
                     WsConnectionState.RECONNECTING -> " • Reconnecting..."
                     else -> " • Offline"
                 }
+                val handSuffix = if (state.handId > 0L) " • #${state.handId}" else ""
+                val elapsedSuffix = if (state.tableCreatedAtMs > 0L) {
+                    val diffSec = ((System.currentTimeMillis() - state.tableCreatedAtMs) / 1000L).coerceAtLeast(0L)
+                    val hours = diffSec / 3600L
+                    val mins = (diffSec % 3600L) / 60L
+                    if (hours > 0L) " • ${hours}h ${mins}m" else " • ${mins.coerceAtLeast(1L)}m"
+                } else {
+                    ""
+                }
                 val variantText = formatTableHeaderVariant(state.isRoe, state.variant)
                 Text(
-                    text = "$variantText • ${state.smallBlind}/${state.bigBlind}$connSuffix",
+                    text = "$variantText • ${state.smallBlind}/${state.bigBlind}$handSuffix$elapsedSuffix$connSuffix",
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 11.sp,
                     color = PokerColors.TextMuted,
@@ -1635,77 +1689,228 @@ private fun TableTopBar(
             Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
         }
 
-        Box {
-            IconButton(onClick = { onMenuToggle(true) }, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = PokerColors.TextPrimary)
+        IconButton(onClick = { onMenuToggle(true) }, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = PokerColors.TextPrimary)
+        }
+    }
+
+    if (menuOpen) {
+        TableActionsBottomSheet(
+            displayCode = displayCode,
+            isSeated = state.heroSeat != null,
+            isSittingOut = state.heroSeat?.status == SeatStatus.SITTING_OUT,
+            isFundingOwner = state.isFundingOwner,
+            canManage = canManage,
+            isPaused = state.isPaused,
+            canTogglePause = !(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner),
+            onDismiss = { onMenuToggle(false) },
+            onShareCode = { onMenuToggle(false); onShareCode() },
+            onOpenSettings = { onMenuToggle(false); onOpenSettings() },
+            onOpenTableLedger = { onMenuToggle(false); onOpenTableLedger() },
+            onOpenTopUp = { onMenuToggle(false); onOpenTopUp() },
+            onToggleSitOut = { onMenuToggle(false); onToggleSitOut() },
+            onStandUp = { onMenuToggle(false); onStandUp() },
+            onOpenGrievance = { onMenuToggle(false); onOpenGrievance() },
+            onOpenRefill = { onMenuToggle(false); onOpenRefill() },
+            onOpenFloorControls = { onMenuToggle(false); onOpenFloorControls() },
+            onOpenGameSettings = { onMenuToggle(false); onOpenGameSettings() },
+            onTogglePause = { onMenuToggle(false); onTogglePause() },
+            onBombPot = { onMenuToggle(false); onBombPot() },
+            onRequestTerminate = { onMenuToggle(false); onRequestTerminate() },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TableActionsBottomSheet(
+    displayCode: String,
+    isSeated: Boolean,
+    isSittingOut: Boolean,
+    isFundingOwner: Boolean,
+    canManage: Boolean,
+    isPaused: Boolean,
+    canTogglePause: Boolean,
+    onDismiss: () -> Unit,
+    onShareCode: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenTableLedger: () -> Unit,
+    onOpenTopUp: () -> Unit,
+    onToggleSitOut: () -> Unit,
+    onStandUp: () -> Unit,
+    onOpenGrievance: () -> Unit,
+    onOpenRefill: () -> Unit,
+    onOpenFloorControls: () -> Unit,
+    onOpenGameSettings: () -> Unit,
+    onTogglePause: () -> Unit,
+    onBombPot: () -> Unit,
+    onRequestTerminate: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Table Menu",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Done", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)
+                }
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuToggle(false) }) {
-                DropdownMenuItem(
-                    text = { Text("Share Table Link ($displayCode)", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
-                    onClick = { onMenuToggle(false); onShareCode() },
+
+            TableMenuActionRow(
+                title = "Share Table Link ($displayCode)",
+                icon = Icons.Default.Share,
+                tint = PokerColors.Gold,
+                onClick = onShareCode,
+            )
+            TableMenuActionRow(
+                title = "Table Settings",
+                icon = Icons.Default.Settings,
+                onClick = onOpenSettings,
+            )
+            TableMenuActionRow(
+                title = "Table Ledger",
+                icon = Icons.Default.ReceiptLong,
+                onClick = onOpenTableLedger,
+            )
+
+            if (isSeated) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                TableMenuActionRow(
+                    title = "Add Chips / Top Up",
+                    icon = Icons.Default.AddCircleOutline,
+                    tint = PokerColors.Gold,
+                    onClick = onOpenTopUp,
                 )
-                DropdownMenuItem(
-                    text = { Text("Table Settings") },
-                    onClick = { onMenuToggle(false); onOpenSettings() },
+                TableMenuActionRow(
+                    title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
+                    icon = Icons.Default.PauseCircleOutline,
+                    onClick = onToggleSitOut,
                 )
-                DropdownMenuItem(
-                    text = { Text("Table Ledger") },
-                    onClick = { onMenuToggle(false); onOpenTableLedger() },
+                TableMenuActionRow(
+                    title = "Stand Up",
+                    icon = Icons.Default.DirectionsWalk,
+                    onClick = onStandUp,
                 )
-                if (state.heroSeat != null) {
-                    DropdownMenuItem(
-                        text = { Text("Add Chips / Top Up", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
-                        onClick = { onMenuToggle(false); onOpenTopUp() },
-                    )
-                    val isSittingOut = state.heroSeat?.status == SeatStatus.SITTING_OUT
-                    DropdownMenuItem(
-                        text = { Text(if (isSittingOut) "I'm Back" else "Sit Out Next Hand") },
-                        onClick = { onMenuToggle(false); onToggleSitOut() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Stand Up") },
-                        onClick = { onMenuToggle(false); onStandUp() },
+            }
+
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            TableMenuActionRow(
+                title = "Report Issue",
+                icon = Icons.Default.ReportProblem,
+                onClick = onOpenGrievance,
+            )
+
+            if (isFundingOwner) {
+                TableMenuActionRow(
+                    title = "Hosting Credits / Refill",
+                    icon = Icons.Default.AccountBalanceWallet,
+                    tint = PokerColors.Gold,
+                    onClick = onOpenRefill,
+                )
+            }
+
+            if (canManage) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                if (canTogglePause) {
+                    TableMenuActionRow(
+                        title = if (isPaused) "Resume Table (Floor)" else "Pause Table (Floor)",
+                        icon = if (isPaused) Icons.Default.PlayCircleOutline else Icons.Default.PauseCircleOutline,
+                        onClick = onTogglePause,
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text("Report Issue") },
-                    onClick = { onMenuToggle(false); onOpenGrievance() },
+                TableMenuActionRow(
+                    title = "Game Settings (Floor)",
+                    icon = Icons.Default.Tune,
+                    tint = PokerColors.Gold,
+                    onClick = onOpenGameSettings,
                 )
-                if (state.isFundingOwner) {
-                    DropdownMenuItem(
-                        text = { Text("Hosting Credits / Refill", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
-                        onClick = { onMenuToggle(false); onOpenRefill() },
-                    )
-                }
-                if (canManage) {
-                    HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.2f))
-                    DropdownMenuItem(
-                        text = { Text("Floor Controls", fontWeight = FontWeight.SemiBold, color = PokerColors.Gold) },
-                        onClick = { onMenuToggle(false); onOpenFloorControls() },
-                    )
-                    if (!(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner)) {
-                        DropdownMenuItem(
-                            text = { Text(if (state.isPaused) "Resume Table (Floor)" else "Pause Table (Floor)") },
-                            onClick = { onMenuToggle(false); onTogglePause() },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Queue Bomb Pot (Floor)") },
-                        onClick = { onMenuToggle(false); onBombPot() },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Terminate Table",
-                                color = PokerColors.CrimsonFold,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
-                        onClick = { onMenuToggle(false); onRequestTerminate() },
-                    )
-                }
+                TableMenuActionRow(
+                    title = "Queue Bomb Pot (Floor)",
+                    icon = Icons.Default.LocalFireDepartment,
+                    tint = PokerColors.Gold,
+                    onClick = onBombPot,
+                )
+                TableMenuActionRow(
+                    title = "Floor Player Controls",
+                    icon = Icons.Default.AdminPanelSettings,
+                    onClick = onOpenFloorControls,
+                )
+                TableMenuActionRow(
+                    title = "Terminate Table",
+                    icon = Icons.Default.Cancel,
+                    tint = Color(0xFFFFB4AB),
+                    destructive = true,
+                    onClick = onRequestTerminate,
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun TableMenuActionRow(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color = PokerColors.TextPrimary,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (destructive) PokerColors.CrimsonFold.copy(alpha = 0.14f) else PokerColors.DeepBg)
+            .border(
+                width = 1.dp,
+                color = if (destructive) PokerColors.CrimsonFold.copy(alpha = 0.45f) else PokerColors.SurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (destructive) Color(0xFFFFB4AB) else PokerColors.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = PokerColors.TextMuted.copy(alpha = 0.6f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -3956,6 +4161,7 @@ private fun BuyInBottomSheet(
     initialBuyIn: Long,
     initialPref: BuyInPreference,
     requireApproval: Boolean = false,
+    ratholeRemainingMinutes: Int? = null,
     onDismiss: () -> Unit,
     onConfirm: (Long, BuyInPreference?) -> Unit,
 ) {
@@ -4002,6 +4208,29 @@ private fun BuyInBottomSheet(
                     color = PokerColors.TextMuted,
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
+            }
+            if (ratholeRemainingMinutes != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PokerColors.GoldSoft)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = null,
+                        tint = PokerColors.Gold,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Cooldown active: returning within ${ratholeRemainingMinutes}m requires at least your previous stack ($safeMin chips).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.Gold,
+                    )
+                }
             }
             if (safeMax > safeMin) {
                 Row(
@@ -5136,6 +5365,190 @@ private fun FloorControlsSheet(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TableGameSettingsBottomSheet(
+    state: TableUiState,
+    onSave: (
+        variant: String,
+        smallBlind: Long,
+        bigBlind: Long,
+        ante: Long,
+        minBuyin: Long,
+        maxBuyin: Long,
+        allowUtgStraddle: Boolean,
+        allowMississippiStraddle: Boolean,
+        requireBuyinApproval: Boolean,
+        onDone: (Result<String>) -> Unit,
+    ) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var variant by remember {
+        mutableStateOf(
+            when {
+                state.isRoe -> "roe"
+                state.variant == com.example.clubpoker.proto.GameVariant.PLO4 -> "plo4"
+                else -> "nlh"
+            },
+        )
+    }
+    var sbText by remember { mutableStateOf(state.smallBlind.coerceAtLeast(1L).toString()) }
+    var bbText by remember { mutableStateOf(state.bigBlind.coerceAtLeast(2L).toString()) }
+    var anteText by remember { mutableStateOf(state.ante.coerceAtLeast(0L).toString()) }
+    var minBuyinText by remember { mutableStateOf(state.minBuyin.coerceAtLeast(1L).toString()) }
+    var maxBuyinText by remember { mutableStateOf(state.maxBuyin.coerceAtLeast(1L).toString()) }
+    var allowUtg by remember { mutableStateOf(state.allowUtgStraddle) }
+    var allowMississippi by remember { mutableStateOf(state.allowMississippiStraddle) }
+    var requireApproval by remember { mutableStateOf(state.requireBuyinApproval) }
+    var saving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Game Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("nlh" to "NLH", "plo4" to "PLO4", "roe" to "ROE").forEach { (key, label) ->
+                    FilterChip(
+                        selected = variant == key,
+                        onClick = { variant = key },
+                        label = { Text(label, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = sbText,
+                    onValueChange = { sbText = it.filter(Char::isDigit) },
+                    label = { Text("Small Blind") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = bbText,
+                    onValueChange = { bbText = it.filter(Char::isDigit) },
+                    label = { Text("Big Blind") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = anteText,
+                    onValueChange = { anteText = it.filter(Char::isDigit) },
+                    label = { Text("Ante") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = minBuyinText,
+                    onValueChange = { minBuyinText = it.filter(Char::isDigit) },
+                    label = { Text("Min Buy-In") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = maxBuyinText,
+                    onValueChange = { maxBuyinText = it.filter(Char::isDigit) },
+                    label = { Text("Max Buy-In") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("UTG Straddle", color = PokerColors.TextPrimary)
+                Switch(checked = allowUtg, onCheckedChange = { allowUtg = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Mississippi Straddle", color = PokerColors.TextPrimary)
+                Switch(checked = allowMississippi, onCheckedChange = { allowMississippi = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Require Buy-In Approval", color = PokerColors.TextPrimary)
+                Switch(checked = requireApproval, onCheckedChange = { requireApproval = it })
+            }
+
+            Text(
+                text = "Changes apply immediately between hands, or on the next hand if a hand is in progress.",
+                style = MaterialTheme.typography.bodySmall,
+                color = PokerColors.TextMuted,
+            )
+
+            errorMsg?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = PokerColors.SignalPoor)
+            }
+
+            Button(
+                onClick = {
+                    val sb = sbText.toLongOrNull()
+                    val bb = bbText.toLongOrNull()
+                    val ante = anteText.toLongOrNull() ?: 0L
+                    val minB = minBuyinText.toLongOrNull()
+                    val maxB = maxBuyinText.toLongOrNull()
+                    if (sb == null || sb <= 0L || bb == null || bb < sb || minB == null || minB <= 0L || maxB == null || maxB < minB) {
+                        errorMsg = "Please enter valid blinds and buy-in limits."
+                        return@Button
+                    }
+                    saving = true
+                    errorMsg = null
+                    onSave(variant, sb, bb, ante, minB, maxB, allowUtg, allowMississippi, requireApproval) { res ->
+                        saving = false
+                        res.onSuccess { onDismiss() }
+                            .onFailure { err -> errorMsg = err.message ?: "Failed to save settings" }
+                    }
+                },
+                enabled = !saving,
+                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = PokerColors.DeepBg),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (saving) "Saving..." else "Save Game Settings", fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

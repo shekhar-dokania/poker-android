@@ -353,12 +353,15 @@ data class TableLedgerResponse(
 
 data class HandSummaryItem(
     val handId: Long,
+    val handNumber: Long = 0L,
     val timestampMs: Long,
     val totalPot: Long,
     val viewerNetDelta: Long?,
     val wentToShowdown: Boolean,
     val hasRabbitHunt: Boolean,
     val bookmarked: Boolean,
+    val tableCreatedAtMs: Long? = null,
+    val tableTerminatedAtMs: Long? = null,
 )
 
 data class UserProfileResult(

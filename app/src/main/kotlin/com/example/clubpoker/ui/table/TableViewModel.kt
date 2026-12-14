@@ -952,6 +952,39 @@ class TableViewModel(
         }
     }
 
+    fun updateTableRules(
+        variant: String,
+        smallBlind: Long,
+        bigBlind: Long,
+        ante: Long,
+        minBuyin: Long,
+        maxBuyin: Long,
+        allowUtgStraddle: Boolean,
+        allowMississippiStraddle: Boolean,
+        requireBuyinApproval: Boolean,
+        onComplete: (Result<String>) -> Unit,
+    ) {
+        val target = _uiState.value.numericTableId?.toString() ?: _uiState.value.tableIdOrCode
+        viewModelScope.launch {
+            val res = api.updateTableRules(
+                serverUrl = session.serverUrl,
+                token = session.accessToken,
+                tableIdOrCode = target,
+                variant = variant,
+                smallBlind = smallBlind,
+                bigBlind = bigBlind,
+                ante = ante,
+                minBuyin = minBuyin,
+                maxBuyin = maxBuyin,
+                allowUtgStraddle = allowUtgStraddle,
+                allowMississippiStraddle = allowMississippiStraddle,
+                requireBuyinApproval = requireBuyinApproval,
+            )
+            res.onSuccess { msg -> showNotice(msg) }
+            onComplete(res)
+        }
+    }
+
     override fun onCleared() {
         timerJob?.cancel()
         noticeJob?.cancel()

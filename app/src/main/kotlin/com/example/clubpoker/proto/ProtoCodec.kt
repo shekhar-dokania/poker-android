@@ -609,6 +609,9 @@ object ProtoCodec {
         var viewerPreAction = PreActionKind.PRE_ACTION_NONE
         var viewerPreActionAmount = 0L
         var fairnessHash = ""
+        var viewerRatholeMinBuyin = 0L
+        var viewerRatholeExpiresAtMs = 0L
+        var tableCreatedAtMs = 0L
 
         r.forEachField { field, wire ->
             when (field) {
@@ -651,6 +654,9 @@ object ProtoCodec {
                 37 -> { viewerPreAction = PreActionKind.fromWire(r.readVarint().toInt()); true }
                 38 -> { viewerPreActionAmount = r.readVarint(); true }
                 39 -> { fairnessHash = r.readString(); true }
+                40 -> { viewerRatholeMinBuyin = r.readVarint(); true }
+                41 -> { viewerRatholeExpiresAtMs = r.readVarint(); true }
+                42 -> { tableCreatedAtMs = r.readVarint(); true }
                 else -> false
             }
         }
@@ -694,6 +700,9 @@ object ProtoCodec {
             viewerPreAction = viewerPreAction,
             viewerPreActionAmount = viewerPreActionAmount,
             fairnessHash = fairnessHash,
+            viewerRatholeMinBuyin = viewerRatholeMinBuyin,
+            viewerRatholeExpiresAtMs = viewerRatholeExpiresAtMs,
+            tableCreatedAtMs = tableCreatedAtMs,
         )
     }
 

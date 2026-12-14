@@ -243,8 +243,15 @@ fun HandHistoryScreen(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
+                        val durationSuffix = hands.firstOrNull()?.tableCreatedAtMs?.takeIf { it > 0L }?.let { created ->
+                            val endMs = hands.firstOrNull()?.tableTerminatedAtMs ?: System.currentTimeMillis()
+                            val diffSec = ((endMs - created) / 1000L).coerceAtLeast(0L)
+                            val hours = diffSec / 3600L
+                            val mins = (diffSec % 3600L) / 60L
+                            if (hours > 0L) " • ${hours}h ${mins}m" else " • ${mins.coerceAtLeast(1L)}m"
+                        } ?: ""
                         Text(
-                            text = tableName,
+                            text = "$tableName$durationSuffix",
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.TextMuted,
                             maxLines = 1,
@@ -579,8 +586,11 @@ private fun HandSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val displayNum = if (item.handNumber > 0L) item.handNumber else item.handId
+                    val handLabel = if (displayNum > 0L) "Hand #$displayNum" else "Hand"
+                    val titleText = if (formattedTime.isNotBlank()) "$handLabel • $formattedTime" else handLabel
                     Text(
-                        text = formattedTime.ifBlank { "Hand" },
+                        text = titleText,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) PokerColors.Gold else PokerColors.TextPrimary,

@@ -302,6 +302,9 @@ data class TableSnapshot(
     val viewerPreAction: PreActionKind = PreActionKind.PRE_ACTION_NONE,
     val viewerPreActionAmount: Long = 0L,
     val fairnessHash: String = "",
+    val viewerRatholeMinBuyin: Long = 0L,
+    val viewerRatholeExpiresAtMs: Long = 0L,
+    val tableCreatedAtMs: Long = 0L,
 )
 
 data class PotView(

@@ -1592,6 +1592,48 @@ class PokerApiClient(
         },
     )
 
+    suspend fun updateTableRules(
+        serverUrl: String,
+        token: String,
+        tableIdOrCode: String,
+        variant: String,
+        smallBlind: Long,
+        bigBlind: Long,
+        ante: Long,
+        minBuyin: Long,
+        maxBuyin: Long,
+        allowUtgStraddle: Boolean,
+        allowMississippiStraddle: Boolean,
+        requireBuyinApproval: Boolean,
+    ): Result<String> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf<String, Any?>(
+                    "variant" to variant,
+                    "small_blind" to smallBlind,
+                    "big_blind" to bigBlind,
+                    "ante" to ante,
+                    "min_buyin" to minBuyin,
+                    "max_buyin" to maxBuyin,
+                    "allow_utg_straddle" to allowUtgStraddle,
+                    "allow_mississippi_straddle" to allowMississippiStraddle,
+                    "require_buyin_approval" to requireBuyinApproval,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/rules")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optStringOrNull("message") ?: "Game settings updated."
+        },
+    )
+
     suspend fun listTerminatedTables(
         baseUrl: String,
         authJwt: String,
@@ -1871,15 +1913,20 @@ class PokerApiClient(
         },
         parseResponse = { _, body ->
             val obj = MiniJson.parseObject(body)
+            val tableCreatedAtMs = obj.optLongOrNull("table_created_at_ms")
+            val tableTerminatedAtMs = obj.optLongOrNull("table_terminated_at_ms")
             obj.optObjList("hands").map { h ->
                 HandSummaryItem(
                     handId = h.reqLong("hand_id"),
+                    handNumber = h.optLongOrNull("hand_number") ?: 0L,
                     timestampMs = h.optLongOrNull("timestamp_ms") ?: 0L,
                     totalPot = h.optLongOrNull("total_pot") ?: 0L,
                     viewerNetDelta = h.optLongOrNull("viewer_net_delta"),
                     wentToShowdown = h.optBool("went_to_showdown", false),
                     hasRabbitHunt = h.optBool("has_rabbit_hunt", false),
                     bookmarked = h.optBool("bookmarked", false),
+                    tableCreatedAtMs = tableCreatedAtMs,
+                    tableTerminatedAtMs = tableTerminatedAtMs,
                 )
             }
         },

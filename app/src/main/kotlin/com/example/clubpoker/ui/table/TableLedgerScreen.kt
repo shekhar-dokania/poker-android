@@ -212,18 +212,36 @@ fun TableLedgerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(statusColor.copy(alpha = 0.18f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = statusLabel,
-                                color = statusColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(statusColor.copy(alpha = 0.18f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    color = statusColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            if (data.createdAtMs > 0L) {
+                                val endMs = data.terminatedAtMs ?: System.currentTimeMillis()
+                                val diffSec = ((endMs - data.createdAtMs) / 1000L).coerceAtLeast(0L)
+                                val hours = diffSec / 3600L
+                                val mins = (diffSec % 3600L) / 60L
+                                val durLabel = if (hours > 0L) "${hours}h ${mins}m" else "${mins.coerceAtLeast(1L)}m"
+                                Text(
+                                    text = durLabel,
+                                    color = PokerColors.TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                         if (data.clubId != null) {
                             Text(
