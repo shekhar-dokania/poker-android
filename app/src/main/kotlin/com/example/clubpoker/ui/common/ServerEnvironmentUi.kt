@@ -42,6 +42,7 @@ fun ActiveServerPill(
         ServerPreset.LOCAL -> PokerColors.SignalGood
         ServerPreset.LAN -> Color(0xFF34D399)
         ServerPreset.FLY -> PokerColors.Gold
+        ServerPreset.FLY_SANDBOX -> PokerColors.SignalFair
         ServerPreset.CUSTOM -> Color(0xFF60A5FA)
     }
 
@@ -99,6 +100,7 @@ fun ActiveServerTag(
         ServerPreset.LOCAL -> PokerColors.SignalGood
         ServerPreset.LAN -> Color(0xFF34D399)
         ServerPreset.FLY -> PokerColors.Gold
+        ServerPreset.FLY_SANDBOX -> PokerColors.SignalFair
         ServerPreset.CUSTOM -> Color(0xFF60A5FA)
     }
 

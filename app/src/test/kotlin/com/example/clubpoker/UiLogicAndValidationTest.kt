@@ -142,10 +142,12 @@ class UiLogicAndValidationTest {
         assertEquals(ServerPreset.LOCAL, ServerEnvironment.presetFor("http://127.0.0.1:8443/"))
         assertEquals(ServerPreset.LOCAL, ServerEnvironment.presetFor("http://localhost:8443"))
         assertEquals(ServerPreset.FLY, ServerEnvironment.presetFor("https://club-poker-backend.fly.dev/"))
+        assertEquals(ServerPreset.FLY_SANDBOX, ServerEnvironment.presetFor("https://club-poker-sandbox.fly.dev/"))
         assertEquals(ServerPreset.CUSTOM, ServerEnvironment.presetFor("https://poker.example.com:9443"))
 
         assertEquals("Local :8443", ServerEnvironment.shortLabel("http://127.0.0.1:8443"))
-        assertEquals("Fly.io", ServerEnvironment.shortLabel("https://club-poker-backend.fly.dev"))
+        assertEquals("Fly Prod", ServerEnvironment.shortLabel("https://club-poker-backend.fly.dev"))
+        assertEquals("Fly Sandbox", ServerEnvironment.shortLabel("https://club-poker-sandbox.fly.dev"))
         assertEquals("poker.example.com:9443", ServerEnvironment.shortLabel("https://poker.example.com:9443"))
     }
 

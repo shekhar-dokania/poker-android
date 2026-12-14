@@ -5,7 +5,8 @@ import java.net.URI
 enum class ServerPreset(val label: String, val url: String?) {
     LOCAL("Local :8443", ServerEnvironment.LOCAL_URL),
     LAN("Mac Wi-Fi", ServerEnvironment.MAC_LAN_URL),
-    FLY("Fly.io", ServerEnvironment.FLY_URL),
+    FLY("Fly Prod", ServerEnvironment.FLY_URL),
+    FLY_SANDBOX("Fly Sandbox", ServerEnvironment.FLY_SANDBOX_URL),
     CUSTOM("Custom", null),
 }
 
@@ -13,6 +14,7 @@ object ServerEnvironment {
     const val LOCAL_URL = "http://127.0.0.1:8443"
     const val MAC_LAN_URL = "http://192.168.1.169:8443"
     const val FLY_URL = "https://club-poker-backend.fly.dev"
+    const val FLY_SANDBOX_URL = "https://club-poker-sandbox.fly.dev"
 
     fun normalizeKey(rawUrl: String): String =
         rawUrl.trim().trimEnd('/').lowercase()
@@ -43,6 +45,7 @@ object ServerEnvironment {
             LOCAL_URL, "http://localhost:8443", "http://10.0.2.2:8443" -> ServerPreset.LOCAL
             MAC_LAN_URL -> ServerPreset.LAN
             FLY_URL -> ServerPreset.FLY
+            FLY_SANDBOX_URL -> ServerPreset.FLY_SANDBOX
             else -> ServerPreset.CUSTOM
         }
     }
@@ -59,7 +62,8 @@ object ServerEnvironment {
                 }
             }
             ServerPreset.LAN -> "Mac Wi-Fi"
-            ServerPreset.FLY -> "Fly.io"
+            ServerPreset.FLY -> "Fly Prod"
+            ServerPreset.FLY_SANDBOX -> "Fly Sandbox"
             ServerPreset.CUSTOM -> {
                 val parsed = runCatching { URI(norm) }.getOrNull()
                 val host = parsed?.host?.takeIf { it.isNotBlank() }

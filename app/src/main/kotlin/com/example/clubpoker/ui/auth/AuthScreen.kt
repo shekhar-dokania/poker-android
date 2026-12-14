@@ -521,6 +521,22 @@ fun AuthScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ServerPresetButton(
+                                    label = ServerPreset.FLY_SANDBOX.label,
+                                    selected = activePreset == ServerPreset.FLY_SANDBOX,
+                                    enabled = !gateState.loading,
+                                    onClick = { selectPreset(ServerEnvironment.FLY_SANDBOX_URL) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ServerPresetButton(
+                                    label = ServerPreset.FLY.label,
+                                    selected = activePreset == ServerPreset.FLY,
+                                    enabled = !gateState.loading,
+                                    onClick = { selectPreset(ServerEnvironment.FLY_URL) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ServerPresetButton(
                                     label = ServerPreset.LOCAL.label,
                                     selected = activePreset == ServerPreset.LOCAL,
                                     enabled = !gateState.loading,
@@ -532,13 +548,6 @@ fun AuthScreen(
                                     selected = activePreset == ServerPreset.LAN,
                                     enabled = !gateState.loading,
                                     onClick = { selectPreset(ServerEnvironment.MAC_LAN_URL) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                ServerPresetButton(
-                                    label = ServerPreset.FLY.label,
-                                    selected = activePreset == ServerPreset.FLY,
-                                    enabled = !gateState.loading,
-                                    onClick = { selectPreset(ServerEnvironment.FLY_URL) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }

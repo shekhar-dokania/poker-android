@@ -976,34 +976,41 @@ private fun SwitchServerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    listOf(
+                        ServerPreset.FLY_SANDBOX to ServerEnvironment.FLY_SANDBOX_URL,
+                        ServerPreset.FLY to ServerEnvironment.FLY_URL,
+                    ),
                     listOf(
                         ServerPreset.LOCAL to ServerEnvironment.LOCAL_URL,
                         ServerPreset.LAN to ServerEnvironment.MAC_LAN_URL,
-                        ServerPreset.FLY to ServerEnvironment.FLY_URL,
-                    ).forEach { (preset, url) ->
-                        val isSelected = selectedPreset == preset
-                        OutlinedButton(
-                            onClick = {
-                                candidateUrl = url
-                                urlError = null
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) PokerColors.Gold else PokerColors.SurfaceElevated,
-                            ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (isSelected) PokerColors.GoldSoft else Color.Transparent,
-                                contentColor = if (isSelected) PokerColors.Gold else PokerColors.TextPrimary,
-                            ),
-                        ) {
-                            if (isSelected) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
-                                Spacer(modifier = Modifier.width(4.dp))
+                    ),
+                ).forEach { rowPresets ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowPresets.forEach { (preset, url) ->
+                            val isSelected = selectedPreset == preset
+                            OutlinedButton(
+                                onClick = {
+                                    candidateUrl = url
+                                    urlError = null
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) PokerColors.Gold else PokerColors.SurfaceElevated,
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isSelected) PokerColors.GoldSoft else Color.Transparent,
+                                    contentColor = if (isSelected) PokerColors.Gold else PokerColors.TextPrimary,
+                                ),
+                            ) {
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                Text(preset.label, maxLines = 1)
                             }
-                            Text(preset.label, maxLines = 1)
                         }
                     }
                 }

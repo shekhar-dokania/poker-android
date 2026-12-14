@@ -91,6 +91,11 @@ android {
       signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
+    create("sandbox") {
+      initWith(getByName("release"))
+      buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://club-poker-sandbox.fly.dev\"")
+      matchingFallbacks += listOf("release")
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
