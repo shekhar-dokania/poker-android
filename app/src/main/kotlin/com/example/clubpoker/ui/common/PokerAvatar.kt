@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,16 +16,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -32,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.clubpoker.data.UserProfileResult
 import androidx.compose.runtime.Composable
@@ -172,6 +178,7 @@ fun AvatarPickerBottomSheet(
     currentAvatarId: String?,
     onDismiss: () -> Unit,
     onSaveProfile: suspend (String, String?) -> Result<UserProfileResult>,
+    onDeleteAccount: (suspend () -> Result<Unit>)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -180,6 +187,8 @@ fun AvatarPickerBottomSheet(
         mutableStateOf(PokerAvatarCatalog.find(currentAvatarId)?.id)
     }
     var saving by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val trimmedName = editedName.trim()
@@ -187,7 +196,7 @@ fun AvatarPickerBottomSheet(
     val effectivePreviewName = trimmedName.ifEmpty { "Player" }
 
     ModalBottomSheet(
-        onDismissRequest = { if (!saving) onDismiss() },
+        onDismissRequest = { if (!saving && !deleting) onDismiss() },
         sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
     ) {
@@ -387,7 +396,82 @@ fun AvatarPickerBottomSheet(
                     }
                 }
             }
+
+            if (onDeleteAccount != null) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    enabled = !saving && !deleting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = PokerColors.CrimsonFold.copy(alpha = 0.14f),
+                        contentColor = Color(0xFFFFB4AB),
+                    ),
+                ) {
+                    if (deleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFFFFB4AB),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Delete Account", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
         }
+    }
+
+    if (showDeleteConfirm && onDeleteAccount != null) {
+        AlertDialog(
+            onDismissRequest = { if (!deleting) showDeleteConfirm = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Delete Account?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "This permanently deactivates your account, deletes your email, Google/Apple sign-in links, avatar, and push tokens, and signs you out immediately. Your display name may remain visible on past club ledgers and hand histories. This action cannot be undone.",
+                    color = PokerColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !deleting,
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            deleting = true
+                            errorMsg = null
+                            onDeleteAccount()
+                                .onSuccess { onDismiss() }
+                                .onFailure { err -> errorMsg = err.message ?: "Failed to delete account" }
+                            deleting = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.CrimsonFold,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("Delete Permanently", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !deleting, onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            },
+        )
     }
 }

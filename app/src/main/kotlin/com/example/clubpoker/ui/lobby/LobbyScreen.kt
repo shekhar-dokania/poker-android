@@ -160,6 +160,7 @@ fun LobbyScreen(
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onSwitchServer: (targetServerUrl: String) -> Unit = {},
     onSignOut: () -> Unit,
+    onDeleteAccount: suspend () -> Result<Unit> = { Result.failure(IllegalStateException("Not configured")) },
 ) {
     val scope = rememberCoroutineScope()
     var walletCenti by remember { mutableStateOf<Long?>(null) }
@@ -884,6 +885,7 @@ fun LobbyScreen(
                         onProfileUpdated(saved.displayName.ifEmpty { nextName }, saved.avatarId)
                     }
             },
+            onDeleteAccount = { onDeleteAccount() },
         )
     }
 

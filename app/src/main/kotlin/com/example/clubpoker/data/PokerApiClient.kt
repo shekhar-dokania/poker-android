@@ -571,6 +571,20 @@ class PokerApiClient(
         },
     )
 
+    suspend fun deleteMyAccount(baseUrl: String, authJwt: String): Result<Unit> =
+        executeAuthenticated(
+            baseUrl = baseUrl,
+            passedJwt = authJwt,
+            buildRequest = { root, jwt ->
+                Request.Builder()
+                    .url("$root/v1/users/me")
+                    .header("Authorization", "Bearer $jwt")
+                    .delete()
+                    .build()
+            },
+            parseResponse = { _, _ -> Unit },
+        )
+
     suspend fun confirmAge18Plus(baseUrl: String, authJwt: String): Result<Unit> =
         executeAuthenticated(
             baseUrl = baseUrl,

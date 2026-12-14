@@ -588,6 +588,25 @@ private fun ClubPokerRoot(
         }
     }
 
+    suspend fun performDeleteMyAccount(): Result<Unit> {
+        val current = authSessionManager.currentSession()
+        val result = api.deleteMyAccount(current.serverUrl, current.accessToken)
+        if (result.isSuccess) {
+            unavailableTableInstanceIds.clear()
+            lastPersistedTableInstanceId = null
+            sessionStore.clearActiveTable(current.serverUrl)
+            authSessionManager.clearSession()
+            val nextSession = authSessionManager.currentSession()
+            session = nextSession
+            recentCodes = sessionStore.recentRoomCodes(nextSession.serverUrl)
+            recentTables = sessionStore.recentTableIds(nextSession.serverUrl)
+            tableStores.values.forEach { it.clear() }
+            tableStores.clear()
+            setBackStack(listOf(AppRoute.Auth))
+        }
+        return result
+    }
+
     BackHandler(enabled = backStack.size > 1) {
         popRoute()
     }
@@ -764,6 +783,9 @@ private fun ClubPokerRoot(
             },
             onSignOut = {
                 performSignOutAndSwitchServer(null)
+            },
+            onDeleteAccount = {
+                performDeleteMyAccount()
             },
         )
 
