@@ -68,13 +68,12 @@ class SessionStore(private val prefs: SharedPreferences) {
 
     fun load(): UserSession = synchronized(lock) {
         cachedSession?.let { return it }
-        val resolvedServerUrl = if (BuildConfig.DEBUG) {
-            prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL)
-                ?.trim()?.trimEnd('/')
-                ?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER_URL
-        } else {
-            BuildConfig.DEFAULT_SERVER_URL
-        }
+        val resolvedServerUrl = ServerEnvironment.resolveAllowedServerUrl(
+            rawUrl = prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL),
+            isDebug = BuildConfig.DEBUG,
+            allowEnvSwitch = BuildConfig.ALLOW_ENV_SWITCH,
+            defaultUrl = BuildConfig.DEFAULT_SERVER_URL,
+        )
         val loaded = UserSession(
             serverUrl = resolvedServerUrl,
             accessToken = prefs.getString(KEY_TOKEN, "").orEmpty(),
@@ -97,11 +96,12 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     fun save(session: UserSession): Unit = synchronized(lock) {
-        val cleanUrl = if (BuildConfig.DEBUG) {
-            session.serverUrl.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_SERVER_URL }
-        } else {
-            BuildConfig.DEFAULT_SERVER_URL
-        }
+        val cleanUrl = ServerEnvironment.resolveAllowedServerUrl(
+            rawUrl = session.serverUrl,
+            isDebug = BuildConfig.DEBUG,
+            allowEnvSwitch = BuildConfig.ALLOW_ENV_SWITCH,
+            defaultUrl = BuildConfig.DEFAULT_SERVER_URL,
+        )
         val cleanAvatar = session.avatarId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanRefresh = session.refreshToken?.trim()?.takeIf { it.isNotEmpty() }
         val cleanSessionId = session.sessionId?.trim()?.takeIf { it.isNotEmpty() }

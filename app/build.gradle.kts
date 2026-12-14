@@ -24,6 +24,7 @@ android {
     versionName = "1.0.13"
     buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://127.0.0.1:8443\"")
+    buildConfigField("boolean", "ALLOW_ENV_SWITCH", "true")
 
     val gsFile = file("google-services.json")
     if (gsFile.exists()) {
@@ -88,12 +89,14 @@ android {
     release {
       isMinifyEnabled = false
       buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://club-poker-backend.fly.dev\"")
+      buildConfigField("boolean", "ALLOW_ENV_SWITCH", "false")
       signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     create("sandbox") {
       initWith(getByName("release"))
       buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://club-poker-sandbox.fly.dev\"")
+      buildConfigField("boolean", "ALLOW_ENV_SWITCH", "true")
       matchingFallbacks += listOf("release")
     }
   }

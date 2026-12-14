@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -78,6 +80,7 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.ui.common.ProdWarningPill
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -98,9 +101,17 @@ fun AuthScreen(
         socialAuthClient ?: DefaultSocialAuthClient(context = context, api = api)
     }
 
-    val resolvedInitialUrl = if (BuildConfig.DEBUG) initialServerUrl else BuildConfig.DEFAULT_SERVER_URL
+    val resolvedInitialUrl = ServerEnvironment.resolveAllowedServerUrl(
+        rawUrl = initialServerUrl,
+        isDebug = BuildConfig.DEBUG,
+        allowEnvSwitch = BuildConfig.ALLOW_ENV_SWITCH,
+        defaultUrl = BuildConfig.DEFAULT_SERVER_URL,
+    )
     var serverUrl by remember(resolvedInitialUrl) { mutableStateOf(resolvedInitialUrl) }
     var serverUrlError by remember(resolvedInitialUrl) { mutableStateOf<String?>(null) }
+    var showSandboxEnvDialog by remember { mutableStateOf(false) }
+    var logoTapCount by remember { mutableStateOf(0) }
+    var lastLogoTapMs by remember { mutableStateOf(0L) }
     var providers by remember {
         mutableStateOf(AuthProvidersResponse.fallback(BuildConfig.GOOGLE_WEB_CLIENT_ID))
     }
@@ -298,7 +309,20 @@ fun AuthScreen(
                                         ),
                                     ),
                                     shape = iconShape,
-                                ),
+                                )
+                                .clickable(
+                                    enabled = BuildConfig.ALLOW_ENV_SWITCH && !BuildConfig.DEBUG,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    val now = System.currentTimeMillis()
+                                    logoTapCount = if (now - lastLogoTapMs > 2000L) 1 else logoTapCount + 1
+                                    lastLogoTapMs = now
+                                    if (logoTapCount >= 5) {
+                                        logoTapCount = 0
+                                        showSandboxEnvDialog = true
+                                    }
+                                },
                         )
                     }
 
@@ -317,6 +341,10 @@ fun AuthScreen(
                             color = PokerColors.TextMuted,
                             textAlign = TextAlign.Center,
                         )
+                        if (!BuildConfig.DEBUG && BuildConfig.ALLOW_ENV_SWITCH && activePreset == ServerPreset.FLY) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ProdWarningPill(onClick = { showSandboxEnvDialog = true })
+                        }
                     }
                 }
 
@@ -673,6 +701,94 @@ fun AuthScreen(
                 )
             }
         }
+    }
+
+    // Sandbox <-> Prod environment switcher dialog (hidden 5-tap trigger in sandbox builds)
+    if (!BuildConfig.DEBUG && BuildConfig.ALLOW_ENV_SWITCH && showSandboxEnvDialog) {
+        var selectedUrl by remember(serverUrl) { mutableStateOf(serverUrl) }
+        AlertDialog(
+            onDismissRequest = { showSandboxEnvDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Switch Environment", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Sandbox builds default to Fly Sandbox. Switch to Production only to debug live issues.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.TextMuted,
+                    )
+                    listOf(
+                        Triple(ServerEnvironment.FLY_SANDBOX_URL, "Fly Sandbox (Default)", "QA & sandbox environment"),
+                        Triple(ServerEnvironment.FLY_URL, "Fly Production", "Live production servers — use with care"),
+                    ).forEach { (url, title, desc) ->
+                        val isSelected = ServerEnvironment.normalizeKey(selectedUrl) == ServerEnvironment.normalizeKey(url)
+                        val isProd = url == ServerEnvironment.FLY_URL
+                        Card(
+                            onClick = { selectedUrl = url },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) PokerColors.GoldSoft else PokerColors.DeepBg,
+                            ),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) PokerColors.Gold else PokerColors.SurfaceElevated,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isProd) PokerColors.CrimsonFold else PokerColors.SignalFair),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) PokerColors.Gold else PokerColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = desc,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PokerColors.TextMuted,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        selectPreset(selectedUrl)
+                        showSandboxEnvDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    Text("Use Server", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSandboxEnvDialog = false }) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            },
+        )
     }
 
     // Mandatory 18+ Age Gate Dialog

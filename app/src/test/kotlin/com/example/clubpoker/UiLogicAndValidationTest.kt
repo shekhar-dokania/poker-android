@@ -149,6 +149,46 @@ class UiLogicAndValidationTest {
         assertEquals("Fly Prod", ServerEnvironment.shortLabel("https://club-poker-backend.fly.dev"))
         assertEquals("Fly Sandbox", ServerEnvironment.shortLabel("https://club-poker-sandbox.fly.dev"))
         assertEquals("poker.example.com:9443", ServerEnvironment.shortLabel("https://poker.example.com:9443"))
+
+        // Debug allows any URL
+        assertEquals(
+            "https://custom.example.com",
+            ServerEnvironment.resolveAllowedServerUrl(
+                rawUrl = "https://custom.example.com/",
+                isDebug = true,
+                allowEnvSwitch = true,
+                defaultUrl = ServerEnvironment.LOCAL_URL,
+            ),
+        )
+        // Sandbox build allows only Fly Sandbox or Fly Prod (rejects localhost/custom -> Sandbox)
+        assertEquals(
+            ServerEnvironment.FLY_URL,
+            ServerEnvironment.resolveAllowedServerUrl(
+                rawUrl = "https://club-poker-backend.fly.dev/",
+                isDebug = false,
+                allowEnvSwitch = true,
+                defaultUrl = ServerEnvironment.FLY_SANDBOX_URL,
+            ),
+        )
+        assertEquals(
+            ServerEnvironment.FLY_SANDBOX_URL,
+            ServerEnvironment.resolveAllowedServerUrl(
+                rawUrl = "http://127.0.0.1:8443",
+                isDebug = false,
+                allowEnvSwitch = true,
+                defaultUrl = ServerEnvironment.FLY_SANDBOX_URL,
+            ),
+        )
+        // Play Store release build stays strictly locked to Fly Prod
+        assertEquals(
+            ServerEnvironment.FLY_URL,
+            ServerEnvironment.resolveAllowedServerUrl(
+                rawUrl = ServerEnvironment.FLY_SANDBOX_URL,
+                isDebug = false,
+                allowEnvSwitch = false,
+                defaultUrl = ServerEnvironment.FLY_URL,
+            ),
+        )
     }
 
     @Test

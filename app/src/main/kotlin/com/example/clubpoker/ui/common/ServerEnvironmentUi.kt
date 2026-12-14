@@ -132,3 +132,34 @@ fun ActiveServerTag(
         )
     }
 }
+
+@Composable
+fun ProdWarningPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(PokerColors.CrimsonFold.copy(alpha = 0.24f))
+            .border(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.75f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(PokerColors.CrimsonFold),
+        )
+        Text(
+            text = "PROD",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            color = Color(0xFFFFB4AB),
+            maxLines = 1,
+        )
+    }
+}

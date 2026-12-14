@@ -19,6 +19,26 @@ object ServerEnvironment {
     fun normalizeKey(rawUrl: String): String =
         rawUrl.trim().trimEnd('/').lowercase()
 
+    fun resolveAllowedServerUrl(
+        rawUrl: String?,
+        isDebug: Boolean,
+        allowEnvSwitch: Boolean,
+        defaultUrl: String,
+    ): String {
+        val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
+        if (isDebug) {
+            return clean.ifBlank { defaultUrl }
+        }
+        if (allowEnvSwitch) {
+            return if (normalizeKey(clean) == normalizeKey(FLY_URL)) {
+                FLY_URL
+            } else {
+                FLY_SANDBOX_URL
+            }
+        }
+        return defaultUrl
+    }
+
     fun isPrivateLanHost(host: String): Boolean {
         val h = host.trim().lowercase()
         if (h == "127.0.0.1" || h == "localhost" || h == "10.0.2.2" || h.endsWith(".local")) {

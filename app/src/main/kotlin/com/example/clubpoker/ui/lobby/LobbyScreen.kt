@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,6 +97,7 @@ import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.ui.billing.formatCredits
 import com.example.clubpoker.ui.common.ActiveServerPill
+import com.example.clubpoker.ui.common.ProdWarningPill
 import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
 import com.example.clubpoker.ui.common.PokerAvatarBadge
 import com.example.clubpoker.ui.notifications.NotificationBellButton
@@ -170,6 +172,8 @@ fun LobbyScreen(
     var showCreateSheet by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showSwitchServerDialog by remember { mutableStateOf(false) }
+    var nameTapCount by remember { mutableStateOf(0) }
+    var lastNameTapMs by remember { mutableStateOf(0L) }
     var showAvatarPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val userPrefs = remember(context) { UserPreferencesStore(context) }
@@ -287,6 +291,19 @@ fun LobbyScreen(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable(
+                                        enabled = !com.example.clubpoker.BuildConfig.DEBUG && com.example.clubpoker.BuildConfig.ALLOW_ENV_SWITCH,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        val now = System.currentTimeMillis()
+                                        nameTapCount = if (now - lastNameTapMs > 2000L) 1 else nameTapCount + 1
+                                        lastNameTapMs = now
+                                        if (nameTapCount >= 5) {
+                                            nameTapCount = 0
+                                            showSwitchServerDialog = true
+                                        }
+                                    },
                                 )
                                 Text(
                                     text = formatLobbyWalletLabel(walletCenti),
@@ -302,6 +319,14 @@ fun LobbyScreen(
                             ActiveServerPill(
                                 serverUrl = session.serverUrl,
                                 onClick = { showSwitchServerDialog = true },
+                            )
+                        } else if (
+                            com.example.clubpoker.BuildConfig.ALLOW_ENV_SWITCH &&
+                            ServerEnvironment.presetFor(session.serverUrl) == ServerPreset.FLY
+                        ) {
+                            ProdWarningPill(
+                                onClick = { showSwitchServerDialog = true },
+                                modifier = Modifier.padding(end = 4.dp),
                             )
                         }
                         NotificationBellButton(
@@ -935,10 +960,11 @@ fun LobbyScreen(
         )
     }
 
-    if (com.example.clubpoker.BuildConfig.DEBUG && showSwitchServerDialog) {
+    if ((com.example.clubpoker.BuildConfig.DEBUG || com.example.clubpoker.BuildConfig.ALLOW_ENV_SWITCH) && showSwitchServerDialog) {
         SwitchServerDialog(
             api = api,
             currentServerUrl = session.serverUrl,
+            restrictedToSandboxAndProd = !com.example.clubpoker.BuildConfig.DEBUG,
             onDismiss = { showSwitchServerDialog = false },
             onConfirmSwitch = { targetUrl ->
                 showSwitchServerDialog = false
@@ -952,6 +978,7 @@ fun LobbyScreen(
 private fun SwitchServerDialog(
     api: PokerApiClient,
     currentServerUrl: String,
+    restrictedToSandboxAndProd: Boolean = false,
     onDismiss: () -> Unit,
     onConfirmSwitch: (String) -> Unit,
 ) {
@@ -962,7 +989,7 @@ private fun SwitchServerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PokerColors.SurfaceDark,
-        title = { Text("Switch Server", fontWeight = FontWeight.Bold) },
+        title = { Text(if (restrictedToSandboxAndProd) "Switch Environment" else "Switch Server", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -976,6 +1003,61 @@ private fun SwitchServerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
                 )
+                if (restrictedToSandboxAndProd) {
+                    listOf(
+                        Triple(ServerEnvironment.FLY_SANDBOX_URL, "Fly Sandbox (Default)", "QA & sandbox environment"),
+                        Triple(ServerEnvironment.FLY_URL, "Fly Production", "Live production servers — use with care"),
+                    ).forEach { (url, title, desc) ->
+                        val isSelected = ServerEnvironment.normalizeKey(candidateUrl) == ServerEnvironment.normalizeKey(url)
+                        val isProd = url == ServerEnvironment.FLY_URL
+                        Card(
+                            onClick = {
+                                candidateUrl = url
+                                urlError = null
+                            },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) PokerColors.GoldSoft else PokerColors.DeepBg,
+                            ),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) PokerColors.Gold else PokerColors.SurfaceElevated,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isProd) PokerColors.CrimsonFold else PokerColors.SignalFair),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) PokerColors.Gold else PokerColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = desc,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PokerColors.TextMuted,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                } else {
                 listOf(
                     listOf(
                         ServerPreset.FLY_SANDBOX to ServerEnvironment.FLY_SANDBOX_URL,
@@ -1028,6 +1110,7 @@ private fun SwitchServerDialog(
                     supportingText = urlError?.let { msg -> { Text(msg) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                }
             }
         },
         confirmButton = {
