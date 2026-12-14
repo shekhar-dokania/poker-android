@@ -739,7 +739,11 @@ object ProtoCodec {
             when (field) {
                 1 -> { seat = r.readVarint().toInt(); true }
                 2 -> { userId = r.readVarint(); true }
-                3 -> { displayName = r.readString(); true }
+                3 -> {
+                    val raw = r.readString()
+                    displayName = if (raw.isBlank()) "" else com.example.clubpoker.data.formatPlayerDisplayName(raw)
+                    true
+                }
                 4 -> { stack = r.readVarint(); true }
                 5 -> { streetBet = r.readVarint(); true }
                 6 -> { status = SeatStatus.fromWire(r.readVarint().toInt()); true }

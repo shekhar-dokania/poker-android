@@ -473,7 +473,7 @@ class PokerApiClient(
     private fun parseAuthResponse(obj: Map<String, Any?>): AuthResponse = AuthResponse(
         accessToken = obj.reqString("access_token"),
         userId = obj.reqLong("user_id"),
-        displayName = obj.optStringOrNull("display_name") ?: "Player",
+        displayName = formatPlayerDisplayName(obj.optStringOrNull("display_name") ?: "Player"),
         ageVerified = obj.optBool("age_verified_18_plus", false),
         isNewUser = obj.optBool("is_new_user", false),
         avatarId = obj.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
@@ -498,7 +498,7 @@ class PokerApiClient(
             parseResponse = { _, body ->
                 val obj = MiniJson.parseObject(body)
                 UserProfileResult(
-                    displayName = obj.optStringOrNull("display_name")?.trim().orEmpty(),
+                    displayName = obj.optStringOrNull("display_name")?.trim()?.takeIf { it.isNotEmpty() }?.let { formatPlayerDisplayName(it) }.orEmpty(),
                     avatarId = obj.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
                 )
             },
@@ -565,7 +565,7 @@ class PokerApiClient(
         parseResponse = { _, body ->
             val obj = MiniJson.parseObject(body)
             UserProfileResult(
-                displayName = obj.optStringOrNull("display_name")?.trim().orEmpty(),
+                displayName = obj.optStringOrNull("display_name")?.trim()?.takeIf { it.isNotEmpty() }?.let { formatPlayerDisplayName(it) }.orEmpty(),
                 avatarId = obj.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
             )
         },
@@ -1133,7 +1133,7 @@ class PokerApiClient(
             val obj = MiniJson.parseObject(body)
             fun parseMember(m: Map<String, Any?>) = ClubMemberItem(
                 userId = m.reqLong("user_id"),
-                nickname = m.optStringOrNull("nickname") ?: "Player",
+                nickname = formatPlayerDisplayName(m.optStringOrNull("nickname") ?: "Player"),
                 role = m.optStringOrNull("role") ?: "Member",
                 status = m.optStringOrNull("status") ?: "Active",
                 joinedAtSecs = m.optLongOrNull("joined_at_secs") ?: 0L,
@@ -1400,7 +1400,7 @@ class PokerApiClient(
         name = obj.optStringOrNull("name") ?: "Club",
         ownerId = obj.optLongOrNull("owner_id") ?: 0L,
         role = obj.optStringOrNull("role") ?: "Member",
-        nickname = obj.optStringOrNull("nickname") ?: "",
+        nickname = obj.optStringOrNull("nickname")?.takeIf { it.isNotBlank() }?.let { formatPlayerDisplayName(it) } ?: "",
         status = obj.optStringOrNull("status") ?: "Active",
         allowMembersToHost = obj.optBool("allow_members_to_host", false),
         showLedgerToAll = obj.optBool("show_ledger_to_all", false),
@@ -1776,7 +1776,7 @@ class PokerApiClient(
             val rows = obj.optObjList("rows").map { r ->
                 TableLedgerPlayerRow(
                     userId = r.reqLong("user_id"),
-                    displayName = r.optStringOrNull("display_name") ?: "Player",
+                    displayName = formatPlayerDisplayName(r.optStringOrNull("display_name") ?: "Player"),
                     chipsIn = r.optLongOrNull("chips_in") ?: 0L,
                     chipsOut = r.optLongOrNull("chips_out") ?: 0L,
                     netDelta = r.optLongOrNull("net_delta") ?: 0L,
@@ -1820,7 +1820,7 @@ class PokerApiClient(
                 MiniJson.objOf(
                     "seat" to seat,
                     "buyin" to buyin,
-                    "display_name" to displayName,
+                    "display_name" to formatPlayerDisplayName(displayName),
                 ),
             )
             Request.Builder()
@@ -1914,7 +1914,7 @@ class PokerApiClient(
                     requestId = r.reqLong("request_id"),
                     kind = r.optStringOrNull("kind") ?: "buy_in",
                     userId = userId,
-                    displayName = r.optStringOrNull("display_name") ?: "Player",
+                    displayName = formatPlayerDisplayName(r.optStringOrNull("display_name") ?: "Player"),
                     seat = r.optIntOrNull("seat") ?: 0,
                     amount = r.optLongOrNull("amount") ?: 0L,
                     createdAtMs = r.optLongOrNull("created_at_ms") ?: 0L,
@@ -2028,7 +2028,7 @@ class PokerApiClient(
             ReplayParticipant(
                 seat = p.optIntOrNull("seat") ?: 0,
                 userId = p.optLongOrNull("user_id"),
-                displayName = p.optStringOrNull("display_name") ?: "Player",
+                displayName = formatPlayerDisplayName(p.optStringOrNull("display_name") ?: "Player"),
                 avatarId = p.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
                 startingStack = p.optLongOrNull("starting_stack") ?: 0L,
                 endingStack = p.optLongOrNull("ending_stack") ?: 0L,
@@ -2057,9 +2057,9 @@ class PokerApiClient(
             bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
             dealerSeat = obj.optIntOrNull("dealer_seat") ?: 0,
             totalPot = obj.optLongOrNull("total_pot") ?: 0L,
-            winnerNames = obj.optStringList("winner_names"),
-            boardAWinnerNames = obj.optStringList("board_a_winner_names"),
-            boardBWinnerNames = obj.optStringList("board_b_winner_names"),
+            winnerNames = obj.optStringList("winner_names").map { formatPlayerDisplayName(it) },
+            boardAWinnerNames = obj.optStringList("board_a_winner_names").map { formatPlayerDisplayName(it) },
+            boardBWinnerNames = obj.optStringList("board_b_winner_names").map { formatPlayerDisplayName(it) },
             winningHand = obj.optStringOrNull("winning_hand") ?: "",
             winningCards = obj.optIntList("winning_cards"),
             winningHandB = obj.optStringOrNull("winning_hand_b")?.takeIf { it.isNotBlank() },

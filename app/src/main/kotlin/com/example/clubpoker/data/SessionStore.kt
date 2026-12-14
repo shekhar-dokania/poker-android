@@ -74,11 +74,12 @@ class SessionStore(private val prefs: SharedPreferences) {
             allowEnvSwitch = BuildConfig.ALLOW_ENV_SWITCH,
             defaultUrl = BuildConfig.DEFAULT_SERVER_URL,
         )
+        val rawDisplayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty()
         val loaded = UserSession(
             serverUrl = resolvedServerUrl,
             accessToken = prefs.getString(KEY_TOKEN, "").orEmpty(),
             userId = prefs.getLong(KEY_USER_ID, 0L),
-            displayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty(),
+            displayName = if (rawDisplayName.isBlank()) "" else com.example.clubpoker.data.formatPlayerDisplayName(rawDisplayName),
             ageVerified = prefs.getBoolean(KEY_AGE_VERIFIED, false),
             avatarId = prefs.getString(KEY_AVATAR_ID, null)?.takeIf { it.isNotBlank() },
             refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() },
@@ -106,8 +107,10 @@ class SessionStore(private val prefs: SharedPreferences) {
         val cleanRefresh = session.refreshToken?.trim()?.takeIf { it.isNotEmpty() }
         val cleanSessionId = session.sessionId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanProvider = session.provider?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanDisplayName = session.displayName.trim().let { if (it.isEmpty()) "" else com.example.clubpoker.data.formatPlayerDisplayName(it) }
         val normalized = session.copy(
             serverUrl = cleanUrl,
+            displayName = cleanDisplayName,
             avatarId = cleanAvatar,
             refreshToken = cleanRefresh,
             sessionId = cleanSessionId,
@@ -164,7 +167,7 @@ class SessionStore(private val prefs: SharedPreferences) {
 
     fun saveProfile(displayName: String, avatarId: String?): Unit = synchronized(lock) {
         val current = load()
-        val cleanName = displayName.trim().takeIf { it.isNotEmpty() } ?: current.displayName
+        val cleanName = displayName.trim().takeIf { it.isNotEmpty() }?.let { com.example.clubpoker.data.formatPlayerDisplayName(it) } ?: current.displayName
         val cleanAvatar = avatarId?.trim()?.takeIf { it.isNotEmpty() }
         cachedSession = current.copy(displayName = cleanName, avatarId = cleanAvatar)
         prefs.edit().apply {
@@ -250,7 +253,7 @@ class SessionStore(private val prefs: SharedPreferences) {
                         name = obj.optStringOrNull("name") ?: "Club",
                         ownerId = obj.optLongOrNull("owner_id") ?: 0L,
                         role = obj.optStringOrNull("role") ?: "Member",
-                        nickname = obj.optStringOrNull("nickname") ?: "",
+                        nickname = obj.optStringOrNull("nickname")?.takeIf { it.isNotBlank() }?.let { com.example.clubpoker.data.formatPlayerDisplayName(it) } ?: "",
                     )
                 }
             }.getOrDefault(emptyList())
