@@ -42,13 +42,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,7 +103,10 @@ fun ClubDetailScreen(
 
     var menuOpen by remember { mutableStateOf(false) }
     var showLaunchSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var showDeleteClubDialog by remember { mutableStateOf(false) }
+    var showLeaveClubDialog by remember { mutableStateOf(false) }
+    var clubSettings by remember { mutableStateOf(com.example.clubpoker.data.ClubSettings(clubId = club.clubId)) }
     var inviteData by remember { mutableStateOf<ClubInviteResponse?>(null) }
     var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
     var terminating by remember { mutableStateOf(false) }
@@ -114,6 +120,8 @@ fun ClubDetailScreen(
                 .onFailure { errorMessage = it.message ?: "Failed to load club tables" }
             api.listTerminatedTables(session.serverUrl, session.accessToken)
                 .onSuccess { all -> terminatedTables = all.filter { it.clubId == club.clubId } }
+            api.getClubSettings(session.serverUrl, session.accessToken, club.clubId)
+                .onSuccess { loaded -> clubSettings = loaded }
             refreshing = false
         }
     }
@@ -168,7 +176,7 @@ fun ClubDetailScreen(
                     }
                 },
                 actions = {
-                    if (club.isAdminOrManager && club.isActive) {
+                    if (club.isActive && (club.isAdminOrManager || clubSettings.allowMembersToHost)) {
                         IconButton(onClick = { requestClubInvite() }) {
                             Icon(Icons.Default.Share, contentDescription = "Invite Members", tint = PokerColors.Gold)
                         }
@@ -183,6 +191,13 @@ fun ClubDetailScreen(
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("Club Settings", fontWeight = FontWeight.SemiBold) },
+                                    onClick = {
+                                        menuOpen = false
+                                        showSettingsSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = {
                                         Text(
                                             text = "Delete Club",
@@ -193,6 +208,27 @@ fun ClubDetailScreen(
                                     onClick = {
                                         menuOpen = false
                                         showDeleteClubDialog = true
+                                    },
+                                )
+                            }
+                        }
+                    } else if (!club.isOwner) {
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = PokerColors.TextPrimary)
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Leave Club",
+                                            color = PokerColors.CrimsonFold,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        showLeaveClubDialog = true
                                     },
                                 )
                             }
@@ -231,14 +267,16 @@ fun ClubDetailScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                ClubWorkspaceTab(
-                    title = "Ledger",
-                    badge = null,
-                    badgeColor = PokerColors.Gold,
-                    selected = false,
-                    onClick = { onOpenClubLedger(club.clubId, club.name) },
-                    modifier = Modifier.weight(1f),
-                )
+                if (club.isAdminOrManager || clubSettings.showLedgerToAll) {
+                    ClubWorkspaceTab(
+                        title = "Ledger",
+                        badge = null,
+                        badgeColor = PokerColors.Gold,
+                        selected = false,
+                        onClick = { onOpenClubLedger(club.clubId, club.name) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
@@ -293,7 +331,7 @@ fun ClubDetailScreen(
                 ) {
                     item { Spacer(modifier = Modifier.height(4.dp)) }
 
-                    if (club.isAdminOrManager && club.isActive) {
+                    if (club.isActive && (club.isAdminOrManager || clubSettings.allowMembersToHost)) {
                         item {
                             Button(
                                 onClick = { showLaunchSheet = true },
@@ -614,6 +652,54 @@ fun ClubDetailScreen(
         )
     }
 
+    if (showSettingsSheet) {
+        ClubSettingsBottomSheet(
+            api = api,
+            session = session,
+            club = club,
+            initialSettings = clubSettings,
+            onSaved = { updated ->
+                clubSettings = updated
+                statusNotice = "Club settings updated."
+            },
+            onDismiss = { showSettingsSheet = false },
+        )
+    }
+
+    if (showLeaveClubDialog) {
+        AlertDialog(
+            onDismissRequest = { showLeaveClubDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Leave ${club.name}?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Leaving will remove you from ${club.name} and stand you up from any active club tables. You can rejoin later via invite.",
+                    color = PokerColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLeaveClubDialog = false
+                        scope.launch {
+                            api.leaveClub(session.serverUrl, session.accessToken, club.clubId)
+                                .onSuccess { onClubDeleted() }
+                                .onFailure { err -> errorMessage = err.message ?: "Failed to leave club" }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CrimsonFold),
+                ) {
+                    Text("Leave Club", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveClubDialog = false }) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            },
+        )
+    }
+
     if (showDeleteClubDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteClubDialog = false },
@@ -748,5 +834,116 @@ private fun ClubWorkspaceTab(
                 .height(2.5.dp)
                 .background(if (selected) PokerColors.Gold else Color.Transparent),
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClubSettingsBottomSheet(
+    api: PokerApiClient,
+    session: UserSession,
+    club: ClubSummary,
+    initialSettings: com.example.clubpoker.data.ClubSettings,
+    onSaved: (com.example.clubpoker.data.ClubSettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var settings by remember { mutableStateOf(initialSettings) }
+    var saving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Club Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = PokerColors.TextMuted)
+                }
+            }
+
+            ClubSettingToggleRow("Allow Members to Host Tables", settings.allowMembersToHost) {
+                settings = settings.copy(allowMembersToHost = it)
+            }
+            ClubSettingToggleRow("Show Club Ledger to All Members", settings.showLedgerToAll) {
+                settings = settings.copy(showLedgerToAll = it)
+            }
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            ClubSettingToggleRow("Allow Straddles", settings.allowStraddles) {
+                settings = settings.copy(allowStraddles = it)
+            }
+            ClubSettingToggleRow("Allow Run It Twice", settings.allowRunItTwice) {
+                settings = settings.copy(allowRunItTwice = it)
+            }
+            ClubSettingToggleRow("Allow Rabbit Hunt", settings.allowRabbitHunt) {
+                settings = settings.copy(allowRabbitHunt = it)
+            }
+            ClubSettingToggleRow("Allow Bomb Pots", settings.allowBombPots) {
+                settings = settings.copy(allowBombPots = it)
+            }
+
+            errorMsg?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = PokerColors.SignalPoor)
+            }
+
+            Button(
+                onClick = {
+                    saving = true
+                    errorMsg = null
+                    scope.launch {
+                        api.updateClubSettings(session.serverUrl, session.accessToken, club.clubId, settings)
+                            .onSuccess { updated ->
+                                saving = false
+                                onSaved(updated)
+                                onDismiss()
+                            }
+                            .onFailure { err ->
+                                saving = false
+                                errorMsg = err.message ?: "Failed to save club settings"
+                            }
+                    }
+                },
+                enabled = !saving,
+                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = PokerColors.DeepBg),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (saving) "Saving..." else "Save Club Settings", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClubSettingToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = PokerColors.TextPrimary, fontSize = 14.sp)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

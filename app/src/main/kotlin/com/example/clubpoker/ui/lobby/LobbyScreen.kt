@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -382,12 +383,24 @@ fun LobbyScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "My Clubs",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PokerColors.TextPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "CLUBS",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clickable { onOpenClubs() },
@@ -587,12 +600,34 @@ fun LobbyScreen(
                 }
             }
 
-            // Compact Primary Action Bar: + Host Table & Join Code (keeps Live Tables above the fold)
+            // TABLES Section Header + Primary Action Bar (+ Host Table & Join Code)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Style,
+                            contentDescription = null,
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "TABLES",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                     Button(
                         onClick = { showCreateSheet = true },
                         modifier = Modifier
@@ -625,6 +660,7 @@ fun LobbyScreen(
                         border = BorderStroke(1.dp, PokerColors.EmeraldAction),
                     ) {
                         Text("Join Code", color = PokerColors.SignalGood, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                     }
                 }
             }
@@ -1013,7 +1049,7 @@ fun LobbyScreen(
             api = api,
             session = session,
             userPrefs = userPrefs,
-            hostableClubs = myClubs.filter { it.isActive && it.isAdminOrManager },
+            hostableClubs = myClubs.filter { it.isActive && (it.isAdminOrManager || it.allowMembersToHost) },
             onDismiss = { showCreateSheet = false },
             onCreated = { created, name ->
                 showCreateSheet = false

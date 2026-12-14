@@ -66,6 +66,8 @@ data class ClubSummary(
     val role: String = "Member",
     val nickname: String = "",
     val status: String = "Active",
+    val allowMembersToHost: Boolean = false,
+    val showLedgerToAll: Boolean = false,
 ) {
     val isPending: Boolean get() = status.equals("Pending", ignoreCase = true)
     val isActive: Boolean get() = !isPending
@@ -73,6 +75,16 @@ data class ClubSummary(
     val isManager: Boolean get() = role.equals("Manager", ignoreCase = true)
     val isAdminOrManager: Boolean get() = isActive && (isOwner || isManager)
 }
+
+data class ClubSettings(
+    val clubId: Long = 0L,
+    val allowMembersToHost: Boolean = false,
+    val showLedgerToAll: Boolean = false,
+    val allowStraddles: Boolean = true,
+    val allowRunItTwice: Boolean = true,
+    val allowRabbitHunt: Boolean = true,
+    val allowBombPots: Boolean = true,
+)
 
 data class ClubInviteResponse(
     val inviteId: Long,

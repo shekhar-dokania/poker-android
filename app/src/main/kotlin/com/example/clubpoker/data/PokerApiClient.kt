@@ -1012,6 +1012,72 @@ class PokerApiClient(
         parseResponse = { _, _ -> Unit },
     )
 
+    suspend fun leaveClub(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+    ): Result<Unit> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/leave")
+                .header("Authorization", "Bearer $jwt")
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, _ -> Unit },
+    )
+
+    suspend fun getClubSettings(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+    ): Result<ClubSettings> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/settings")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            parseClubSettings(MiniJson.parseObject(body), clubId)
+        },
+    )
+
+    suspend fun updateClubSettings(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        settings: ClubSettings,
+    ): Result<ClubSettings> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf<String, Any?>(
+                    "allow_members_to_host" to settings.allowMembersToHost,
+                    "show_ledger_to_all" to settings.showLedgerToAll,
+                    "allow_straddles" to settings.allowStraddles,
+                    "allow_run_it_twice" to settings.allowRunItTwice,
+                    "allow_rabbit_hunt" to settings.allowRabbitHunt,
+                    "allow_bomb_pots" to settings.allowBombPots,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/settings")
+                .header("Authorization", "Bearer $jwt")
+                .put(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            parseClubSettings(MiniJson.parseObject(body), clubId)
+        },
+    )
+
     suspend fun createClubInvite(
         serverUrl: String,
         token: String,
@@ -1326,6 +1392,18 @@ class PokerApiClient(
         role = obj.optStringOrNull("role") ?: "Member",
         nickname = obj.optStringOrNull("nickname") ?: "",
         status = obj.optStringOrNull("status") ?: "Active",
+        allowMembersToHost = obj.optBool("allow_members_to_host", false),
+        showLedgerToAll = obj.optBool("show_ledger_to_all", false),
+    )
+
+    private fun parseClubSettings(obj: Map<String, Any?>, clubId: Long): ClubSettings = ClubSettings(
+        clubId = obj.optLongOrNull("club_id") ?: clubId,
+        allowMembersToHost = obj.optBool("allow_members_to_host", false),
+        showLedgerToAll = obj.optBool("show_ledger_to_all", false),
+        allowStraddles = obj.optBool("allow_straddles", true),
+        allowRunItTwice = obj.optBool("allow_run_it_twice", true),
+        allowRabbitHunt = obj.optBool("allow_rabbit_hunt", true),
+        allowBombPots = obj.optBool("allow_bomb_pots", true),
     )
 
     private fun normalizeLaunchVariant(raw: String): String = when (raw.trim().uppercase()) {
