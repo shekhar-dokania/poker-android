@@ -49,6 +49,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -650,11 +651,23 @@ fun LobbyScreen(
                             selected = !showTerminatedTab,
                             onClick = { showTerminatedTab = false },
                             label = { Text("Live (${activeTables.size})", fontWeight = FontWeight.SemiBold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.Gold,
+                                selectedLabelColor = Color(0xFF1A1304),
+                                containerColor = PokerColors.SurfaceDark,
+                                labelColor = PokerColors.TextPrimary,
+                            ),
                         )
                         FilterChip(
                             selected = showTerminatedTab,
                             onClick = { showTerminatedTab = true },
                             label = { Text("History (${terminatedTables.size})", fontWeight = FontWeight.SemiBold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.Gold,
+                                selectedLabelColor = Color(0xFF1A1304),
+                                containerColor = PokerColors.SurfaceDark,
+                                labelColor = PokerColors.TextPrimary,
+                            ),
                         )
                     }
                     if (refreshing) {
@@ -699,40 +712,29 @@ fun LobbyScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
+                                    if (table.clubId != null) {
                                         Text(
-                                            text = table.tableName,
-                                            style = MaterialTheme.typography.titleMedium,
+                                            text = table.clubName?.takeIf { it.isNotBlank() }
+                                                ?: clubNameById[table.clubId]
+                                                ?: "Club",
+                                            color = PokerColors.Gold,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
                                         )
-                                        if (table.clubId != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(PokerColors.GoldSoft)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    text = table.clubName?.takeIf { it.isNotBlank() }
-                                                        ?: clubNameById[table.clubId]
-                                                        ?: "Club",
-                                                    color = PokerColors.Gold,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
-                                        }
                                     }
                                     Text(
-                                        text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Terminated",
+                                        text = table.tableName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Ended",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = PokerColors.TextMuted,
                                     )
@@ -805,9 +807,23 @@ fun LobbyScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
+                                if (table.clubId != null) {
+                                    Text(
+                                        text = table.clubName?.takeIf { it.isNotBlank() }
+                                            ?: clubNameById[table.clubId]
+                                            ?: "Club",
+                                        color = PokerColors.Gold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -820,23 +836,6 @@ fun LobbyScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
-                                    if (table.clubId != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(PokerColors.GoldSoft)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = table.clubName?.takeIf { it.isNotBlank() }
-                                                    ?: clubNameById[table.clubId]
-                                                    ?: "Club",
-                                                color = PokerColors.Gold,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
-                                    }
                                     if (table.terminating) {
                                         Box(
                                             modifier = Modifier
@@ -854,9 +853,11 @@ fun LobbyScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Buy-in ${table.minBuyin}-${table.maxBuyin}",
+                                    text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • ${table.minBuyin}-${table.maxBuyin}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = PokerColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
