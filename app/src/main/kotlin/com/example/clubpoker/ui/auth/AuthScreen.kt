@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -96,6 +97,7 @@ fun AuthScreen(
     socialAuthClient: SocialAuthClient? = null,
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val resolvedSocialClient = remember(context, api, socialAuthClient) {
         socialAuthClient ?: DefaultSocialAuthClient(context = context, api = api)
@@ -693,12 +695,43 @@ fun AuthScreen(
             }
             }
 
-                Text(
-                    text = "Play-money home games • 18+",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PokerColors.TextMuted.copy(alpha = 0.7f),
-                    textAlign = TextAlign.Center,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Play-money home games • 18+",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Terms of Service",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.Gold.copy(alpha = 0.85f),
+                            modifier = Modifier.clickable {
+                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/terms")
+                            },
+                        )
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted.copy(alpha = 0.7f),
+                        )
+                        Text(
+                            text = "Privacy Policy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.Gold.copy(alpha = 0.85f),
+                            modifier = Modifier.clickable {
+                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/privacy")
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -797,12 +830,36 @@ fun AuthScreen(
         AlertDialog(
             onDismissRequest = {},
             icon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = PokerColors.Gold) },
-            title = { Text("18+ Age Confirmation") },
+            title = { Text("18+ Age & Terms Confirmation") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Club Poker hosts private play-chip poker games. Please confirm that you are at least 18 years old to continue.",
+                        "Club Poker hosts private play-chip poker games with zero real-world cash value. By continuing, you confirm you are at least 18 years old and agree to our Terms of Service and Privacy Policy, including zero tolerance for objectionable content or abusive behavior.",
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Terms of Service",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PokerColors.Gold,
+                            modifier = Modifier.clickable {
+                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/terms")
+                            },
+                        )
+                        Text("•", color = PokerColors.TextMuted)
+                        Text(
+                            text = "Privacy Policy",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PokerColors.Gold,
+                            modifier = Modifier.clickable {
+                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/privacy")
+                            },
+                        )
+                    }
                     if (gateState.ageDialogError != null) {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
