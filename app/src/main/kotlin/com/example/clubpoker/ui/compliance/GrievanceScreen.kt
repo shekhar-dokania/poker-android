@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.ActiveServerTag
@@ -108,7 +109,11 @@ fun GrievanceScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Compliance & reporting • ${ServerEnvironment.shortLabel(session.serverUrl)}",
+                            text = if (BuildConfig.DEBUG) {
+                                "Compliance & reporting • ${ServerEnvironment.shortLabel(session.serverUrl)}"
+                            } else {
+                                "Compliance & reporting"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.TextMuted,
                         )

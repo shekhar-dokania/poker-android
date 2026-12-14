@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.ui.theme.PokerColors
@@ -94,6 +95,7 @@ fun ActiveServerTag(
     serverUrl: String,
     modifier: Modifier = Modifier,
 ) {
+    if (!BuildConfig.DEBUG) return
     val preset = ServerEnvironment.presetFor(serverUrl)
     val label = ServerEnvironment.shortLabel(serverUrl)
     val dotColor = when (preset) {

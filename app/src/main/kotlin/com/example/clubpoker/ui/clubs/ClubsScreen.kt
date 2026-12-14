@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.ClubInviteResponse
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.TableCreationDefaults
@@ -182,7 +183,11 @@ fun ClubsScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Create, join & manage • ${ServerEnvironment.shortLabel(session.serverUrl)}",
+                            text = if (BuildConfig.DEBUG) {
+                                "Create, join & manage • ${ServerEnvironment.shortLabel(session.serverUrl)}"
+                            } else {
+                                "Create, join & manage"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.TextMuted,
                         )

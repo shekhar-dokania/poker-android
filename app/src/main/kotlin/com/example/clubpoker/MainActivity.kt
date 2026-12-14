@@ -15,12 +15,30 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -32,7 +50,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -226,18 +260,24 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             ClubPokerTheme {
-                ClubPokerRoot(
-                    pendingInviteCode = pendingInviteCodeState.value,
-                    onConsumeInviteCode = { pendingInviteCodeState.value = null },
-                    pendingTableCode = pendingTableCodeState.value,
-                    onConsumeTableCode = { pendingTableCodeState.value = null },
-                    pendingHandReplayId = pendingHandReplayIdState.value,
-                    onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
-                    pendingHandShareSlug = pendingHandShareSlugState.value,
-                    onConsumeHandShareSlug = { pendingHandShareSlugState.value = null },
-                    pendingNotifLink = pendingNotifLinkState.value,
-                    onConsumeNotifLink = { pendingNotifLinkState.value = null },
-                )
+                var showSplash by rememberSaveable { mutableStateOf(true) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ClubPokerRoot(
+                        pendingInviteCode = pendingInviteCodeState.value,
+                        onConsumeInviteCode = { pendingInviteCodeState.value = null },
+                        pendingTableCode = pendingTableCodeState.value,
+                        onConsumeTableCode = { pendingTableCodeState.value = null },
+                        pendingHandReplayId = pendingHandReplayIdState.value,
+                        onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
+                        pendingHandShareSlug = pendingHandShareSlugState.value,
+                        onConsumeHandShareSlug = { pendingHandShareSlugState.value = null },
+                        pendingNotifLink = pendingNotifLinkState.value,
+                        onConsumeNotifLink = { pendingNotifLinkState.value = null },
+                    )
+                    if (showSplash) {
+                        AnimatedSplashOverlay(onFinished = { showSplash = false })
+                    }
+                }
             }
         }
     }
@@ -963,4 +1003,167 @@ internal fun resolveInitialBackStack(
         )
     }
     return listOf(AppRoute.Lobby)
+}
+
+@Composable
+private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
+    val glowAlpha = remember { Animatable(0f) }
+    val glowScale = remember { Animatable(0.82f) }
+    val logoScale = remember { Animatable(0.92f) }
+    val logoBorderAlpha = remember { Animatable(0f) }
+    val ring1Scale = remember { Animatable(0.92f) }
+    val ring1Alpha = remember { Animatable(0f) }
+    val ring2Scale = remember { Animatable(0.92f) }
+    val ring2Alpha = remember { Animatable(0f) }
+    val textAlpha = remember { Animatable(0f) }
+    val textOffsetY = remember { Animatable(14f) }
+    val dismissAlpha = remember { Animatable(1f) }
+    val dismissScale = remember { Animatable(1f) }
+
+    LaunchedEffect(Unit) {
+        // Phase 1: Ambient glow + logo spring pulse + first expanding gold chip ring
+        launch {
+            glowAlpha.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+        }
+        launch {
+            glowScale.animateTo(1.15f, tween(550, easing = FastOutSlowInEasing))
+        }
+        launch {
+            logoBorderAlpha.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+        }
+        launch {
+            logoScale.animateTo(
+                1.07f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+            )
+            logoScale.animateTo(
+                1f,
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+            )
+        }
+        launch {
+            ring1Alpha.snapTo(0.85f)
+            launch { ring1Scale.animateTo(1.85f, tween(750, easing = FastOutSlowInEasing)) }
+            ring1Alpha.animateTo(0f, tween(750, easing = FastOutSlowInEasing))
+        }
+
+        // Phase 2: Second gold ripple + title reveal
+        delay(150L)
+        launch {
+            ring2Alpha.snapTo(0.65f)
+            launch { ring2Scale.animateTo(2.25f, tween(820, easing = FastOutSlowInEasing)) }
+            ring2Alpha.animateTo(0f, tween(820, easing = FastOutSlowInEasing))
+        }
+        launch {
+            textAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+        }
+        launch {
+            textOffsetY.animateTo(0f, tween(420, easing = FastOutSlowInEasing))
+        }
+
+        // Phase 3: Hold briefly so brand reads cleanly, then dissolve into the live app
+        delay(780L)
+        launch {
+            dismissScale.animateTo(1.04f, tween(300, easing = FastOutSlowInEasing))
+        }
+        dismissAlpha.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .scale(dismissScale.value)
+            .alpha(dismissAlpha.value)
+            .background(Color(0xFF071610)),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Radial felt + gold ambient bloom
+        Box(
+            modifier = Modifier
+                .size(460.dp)
+                .scale(glowScale.value)
+                .alpha(glowAlpha.value)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            PokerColors.Gold.copy(alpha = 0.20f),
+                            PokerColors.FeltCenter.copy(alpha = 0.45f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
+        )
+
+        // Expanding gold chip-ring ripples
+        Box(
+            modifier = Modifier
+                .size(132.dp)
+                .scale(ring1Scale.value)
+                .alpha(ring1Alpha.value)
+                .border(2.dp, PokerColors.Gold.copy(alpha = 0.55f), CircleShape),
+        )
+        Box(
+            modifier = Modifier
+                .size(132.dp)
+                .scale(ring2Scale.value)
+                .alpha(ring2Alpha.value)
+                .border(1.5.dp, PokerColors.Gold.copy(alpha = 0.32f), CircleShape),
+        )
+
+        // Centered app icon artwork
+        val iconShape = RoundedCornerShape(28.dp)
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_artwork),
+            contentDescription = "Club Poker",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(120.dp)
+                .scale(logoScale.value)
+                .shadow(elevation = 16.dp, shape = iconShape, clip = false)
+                .clip(iconShape)
+                .border(
+                    width = 1.75.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            PokerColors.Gold.copy(alpha = 0.9f * logoBorderAlpha.value),
+                            PokerColors.Gold.copy(alpha = 0.25f * logoBorderAlpha.value),
+                        ),
+                    ),
+                    shape = iconShape,
+                ),
+        )
+
+        // Title & suit pips positioned below the centered logo
+        Column(
+            modifier = Modifier
+                .offset(y = (118f + textOffsetY.value).dp)
+                .alpha(textAlpha.value),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "Club Poker",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.4.sp,
+                color = PokerColors.TextPrimary,
+            )
+            Text(
+                text = "Private Home Games",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.6.sp,
+                color = PokerColors.TextMuted,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "♠   ♥   ♦   ♣",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PokerColors.Gold.copy(alpha = 0.85f),
+            )
+        }
+    }
 }

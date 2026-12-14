@@ -77,6 +77,7 @@ import com.example.clubpoker.data.CreditLedgerEntryItem
 import com.example.clubpoker.data.CreditPackItem
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.RunwayEstimate
+import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.WalletSnapshot
@@ -577,7 +578,11 @@ fun BillingRunwayScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Table hosting meter • ${ServerEnvironment.shortLabel(session.serverUrl)}",
+                            text = if (BuildConfig.DEBUG) {
+                                "Table hosting meter • ${ServerEnvironment.shortLabel(session.serverUrl)}"
+                            } else {
+                                "Table hosting meter"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.TextMuted,
                         )

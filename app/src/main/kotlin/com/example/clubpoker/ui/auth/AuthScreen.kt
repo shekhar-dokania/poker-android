@@ -2,19 +2,26 @@ package com.example.clubpoker.ui.auth
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,9 +57,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -196,7 +207,7 @@ fun AuthScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -205,137 +216,219 @@ fun AuthScreen(
                 ),
             ),
     ) {
+        val viewportHeight = maxHeight
+        val glowCenterX = (constraints.maxWidth / 2f).coerceAtLeast(1f)
+        val glowCenterY = (constraints.maxHeight * 0.28f).coerceAtLeast(1f)
+        val glowRadius = (constraints.maxWidth * 0.85f).coerceAtLeast(1f)
+
+        // Subtle ambient felt & gold radial glow behind the brand emblem
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            PokerColors.Gold.copy(alpha = 0.10f),
+                            PokerColors.FeltCenter.copy(alpha = 0.24f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(x = glowCenterX, y = glowCenterY),
+                        radius = glowRadius,
+                    ),
+                ),
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 40.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .heightIn(min = viewportHeight)
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Brand emblem
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(78.dp)
-                    .clip(CircleShape)
-                    .background(PokerColors.FeltCenter)
-                    .border(2.dp, PokerColors.Gold, CircleShape),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Text(
-                    text = "♠♥",
-                    fontSize = 28.sp,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Club Poker",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = PokerColors.TextPrimary,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Private home games • Low-latency NLH & PLO4",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PokerColors.TextMuted,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
-            // Google Sign-In CTA (prominent, above the fold)
-            if (providers.google.enabled || BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
-                Button(
-                    onClick = {
-                        launchSocialSignIn("Google Sign-In failed") { normalizedUrl ->
-                            resolvedSocialClient.signInWithGoogle(normalizedUrl, providers)
-                        }
-                    },
-                    enabled = !gateState.loading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF1F1F1F),
-                    ),
+                // Brand emblem using the actual app icon artwork
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (gateState.loading) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.AccountCircle, contentDescription = null)
-                        Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier.size(144.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            PokerColors.Gold.copy(alpha = 0.26f),
+                                            PokerColors.Gold.copy(alpha = 0.06f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                    shape = CircleShape,
+                                ),
+                        )
+                        val iconShape = RoundedCornerShape(24.dp)
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_artwork),
+                            contentDescription = "Club Poker",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(104.dp)
+                                .shadow(elevation = 16.dp, shape = iconShape, clip = false)
+                                .clip(iconShape)
+                                .border(
+                                    width = 1.5.dp,
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            PokerColors.Gold.copy(alpha = 0.85f),
+                                            PokerColors.Gold.copy(alpha = 0.35f),
+                                        ),
+                                    ),
+                                    shape = iconShape,
+                                ),
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = stringResource(R.string.continue_with_google),
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
+                            text = "Club Poker",
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.3.sp,
+                            color = PokerColors.TextPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Private home games • Low-latency NLH & PLO4",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PokerColors.TextMuted,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
-            }
 
-            // Sign in with Apple CTA (shown when enabled by /v1/auth/providers)
-            if (providers.apple.enabled) {
-                Button(
-                    onClick = {
-                        launchSocialSignIn("Sign in with Apple failed") { normalizedUrl ->
-                            resolvedSocialClient.signInWithApple(normalizedUrl, providers)
-                        }
-                    },
-                    enabled = !gateState.loading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF0A0A0A),
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Icon(Icons.Default.PhoneIphone, contentDescription = null)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.continue_with_apple),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                    )
-                }
-            }
+                // Sign In card grouping social CTAs
+                val showGoogle = providers.google.enabled || BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()
+                val showApple = providers.apple.enabled
+                val showFacebook = BuildConfig.DEBUG && providers.facebook.enabled && providers.facebook.oauthSupported
 
-            // Facebook Login CTA (Debug-only while Meta Business Verification is pending)
-            if (BuildConfig.DEBUG && providers.facebook.enabled && providers.facebook.oauthSupported) {
-                Button(
-                    onClick = {
-                        launchSocialSignIn("Facebook Login failed") { normalizedUrl ->
-                            resolvedSocialClient.signInWithFacebook(normalizedUrl, providers)
+                if (showGoogle || showApple || showFacebook) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, PokerColors.SurfaceElevated.copy(alpha = 0.85f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            // Google Sign-In CTA
+                            if (showGoogle) {
+                                Button(
+                                    onClick = {
+                                        launchSocialSignIn("Google Sign-In failed") { normalizedUrl ->
+                                            resolvedSocialClient.signInWithGoogle(normalizedUrl, providers)
+                                        }
+                                    },
+                                    enabled = !gateState.loading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color(0xFF1F1F1F),
+                                    ),
+                                ) {
+                                    if (gateState.loading) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Default.AccountCircle, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = stringResource(R.string.continue_with_google),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Sign in with Apple CTA (shown when enabled by /v1/auth/providers)
+                            if (showApple) {
+                                Button(
+                                    onClick = {
+                                        launchSocialSignIn("Sign in with Apple failed") { normalizedUrl ->
+                                            resolvedSocialClient.signInWithApple(normalizedUrl, providers)
+                                        }
+                                    },
+                                    enabled = !gateState.loading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF0A0A0A),
+                                        contentColor = Color.White,
+                                    ),
+                                ) {
+                                    Icon(Icons.Default.PhoneIphone, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = stringResource(R.string.continue_with_apple),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                            }
+
+                            // Facebook Login CTA (Debug-only while Meta Business Verification is pending)
+                            if (showFacebook) {
+                                Button(
+                                    onClick = {
+                                        launchSocialSignIn("Facebook Login failed") { normalizedUrl ->
+                                            resolvedSocialClient.signInWithFacebook(normalizedUrl, providers)
+                                        }
+                                    },
+                                    enabled = !gateState.loading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF1877F2),
+                                        contentColor = Color.White,
+                                    ),
+                                ) {
+                                    Icon(Icons.Default.Public, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = stringResource(R.string.continue_with_facebook),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                            }
                         }
-                    },
-                    enabled = !gateState.loading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF1877F2),
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Icon(Icons.Default.Public, contentDescription = null)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.continue_with_facebook),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                    )
+                    }
                 }
-            }
 
             if (gateState.loading && activeAuthJob != null) {
                 TextButton(
@@ -570,6 +663,14 @@ fun AuthScreen(
                     }
                 }
             }
+            }
+
+                Text(
+                    text = "Play-money home games • 18+",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
