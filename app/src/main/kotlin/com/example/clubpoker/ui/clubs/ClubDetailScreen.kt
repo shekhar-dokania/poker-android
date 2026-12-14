@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -63,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +74,9 @@ import java.text.NumberFormat
 import java.util.Locale
 import com.example.clubpoker.data.ActiveTableSummary
 import com.example.clubpoker.data.ClubInviteResponse
+import com.example.clubpoker.data.ClubLeaderboardEntry
+import com.example.clubpoker.data.ClubLeaderboardResponse
+import com.example.clubpoker.data.ClubLeaderboardWindow
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.TerminatedTableSummary
@@ -241,6 +248,16 @@ fun ClubDetailScreen(
                     onClick = { selectedClubTab = 0 },
                     modifier = Modifier.weight(1f),
                 )
+                if (club.isActive) {
+                    ClubWorkspaceTab(
+                        title = "Ranks",
+                        badge = null,
+                        badgeColor = PokerColors.Gold,
+                        selected = selectedClubTab == 2,
+                        onClick = { selectedClubTab = 2 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 if (club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
                     ClubWorkspaceTab(
                         title = "Members",
@@ -264,7 +281,13 @@ fun ClubDetailScreen(
             }
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            if (selectedClubTab == 1 && club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
+            if (selectedClubTab == 2 && club.isActive) {
+                ClubLeaderboardContent(
+                    api = api,
+                    session = session,
+                    clubId = club.clubId,
+                )
+            } else if (selectedClubTab == 1 && club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
@@ -1000,5 +1023,413 @@ private fun ClubSettingToggleRow(
     ) {
         Text(title, color = PokerColors.TextPrimary, fontSize = 14.sp)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private enum class LeaderboardSortMetric(val label: String) {
+    NET_PROFIT("Net Profit"),
+    HANDS_PLAYED("Hands"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClubLeaderboardContent(
+    api: PokerApiClient,
+    session: UserSession,
+    clubId: Long,
+) {
+    val scope = rememberCoroutineScope()
+    var selectedWindow by remember { mutableStateOf(ClubLeaderboardWindow.WEEK) }
+    var sortMetric by remember { mutableStateOf(LeaderboardSortMetric.NET_PROFIT) }
+    var response by remember { mutableStateOf<ClubLeaderboardResponse?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun loadLeaderboard(window: ClubLeaderboardWindow = selectedWindow) {
+        scope.launch {
+            loading = true
+            errorMessage = null
+            api.getClubLeaderboard(session.serverUrl, session.accessToken, clubId, window)
+                .onSuccess { response = it }
+                .onFailure { errorMessage = it.message ?: "Failed to load leaderboard" }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(clubId, session.serverUrl, session.accessToken) {
+        loadLeaderboard(selectedWindow)
+    }
+
+    val sortedEntries = remember(response, sortMetric) {
+        val raw = response?.entries.orEmpty()
+        when (sortMetric) {
+            LeaderboardSortMetric.NET_PROFIT -> raw
+            LeaderboardSortMetric.HANDS_PLAYED -> raw
+                .sortedWith(compareByDescending<ClubLeaderboardEntry> { it.handsPlayed }.thenByDescending { it.netDelta })
+                .mapIndexed { idx, item -> item.copy(rank = idx + 1) }
+        }
+    }
+
+    fun formatMetric(entry: ClubLeaderboardEntry): String = when (sortMetric) {
+        LeaderboardSortMetric.NET_PROFIT -> if (entry.netDelta > 0L) "+${entry.netDelta}" else entry.netDelta.toString()
+        LeaderboardSortMetric.HANDS_PLAYED -> "${entry.handsPlayed} h"
+    }
+
+    fun metricColor(entry: ClubLeaderboardEntry): Color = when (sortMetric) {
+        LeaderboardSortMetric.NET_PROFIT -> when {
+            entry.netDelta > 0L -> PokerColors.SignalGood
+            entry.netDelta < 0L -> PokerColors.CrimsonFold
+            else -> PokerColors.TextPrimary
+        }
+        LeaderboardSortMetric.HANDS_PLAYED -> PokerColors.Gold
+    }
+
+    PullToRefreshBox(
+        isRefreshing = loading,
+        onRefresh = { loadLeaderboard(selectedWindow) },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Spacer(modifier = Modifier.height(4.dp)) }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ClubLeaderboardWindow.entries.forEach { win ->
+                        val selected = selectedWindow == win
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                if (selectedWindow != win) {
+                                    selectedWindow = win
+                                    loadLeaderboard(win)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = win.shortLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.Gold,
+                                selectedLabelColor = PokerColors.DeepBg,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LeaderboardSortMetric.entries.forEach { metric ->
+                            val active = sortMetric == metric
+                            Text(
+                                text = metric.label,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) PokerColors.Gold else PokerColors.TextMuted,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (active) PokerColors.Gold.copy(alpha = 0.14f) else PokerColors.SurfaceDark,
+                                    )
+                                    .clickable { sortMetric = metric }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    response?.let { resp ->
+                        Text(
+                            text = "${resp.totalPlayers} players • ${resp.totalHands} hands",
+                            fontSize = 11.sp,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                }
+            }
+
+            if (loading && response == null) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = PokerColors.Gold)
+                    }
+                }
+            } else if (errorMessage != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(errorMessage.orEmpty(), color = PokerColors.CrimsonFold, fontSize = 13.sp)
+                            TextButton(onClick = { loadLeaderboard(selectedWindow) }) {
+                                Text("Retry", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            } else if (sortedEntries.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "No settled sessions in ${selectedWindow.shortLabel}",
+                                color = PokerColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
+                            Text(
+                                text = "Rankings update when players stand up or a club table closes.",
+                                color = PokerColors.TextMuted,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (sortedEntries.size >= 2) {
+                    item {
+                        val top3 = sortedEntries.take(3)
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                if (top3.size > 1) {
+                                    LeaderboardPodiumSlot(
+                                        entry = top3[1],
+                                        medalColor = Color(0xFFC7D1DB),
+                                        metricText = formatMetric(top3[1]),
+                                        metricColor = metricColor(top3[1]),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                LeaderboardPodiumSlot(
+                                    entry = top3[0],
+                                    medalColor = PokerColors.Gold,
+                                    metricText = formatMetric(top3[0]),
+                                    metricColor = metricColor(top3[0]),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (top3.size > 2) {
+                                    LeaderboardPodiumSlot(
+                                        entry = top3[2],
+                                        medalColor = Color(0xFFCC8040),
+                                        metricText = formatMetric(top3[2]),
+                                        metricColor = metricColor(top3[2]),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                sortedEntries.firstOrNull { it.userId == session.userId }?.let { hero ->
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PokerColors.Gold.copy(alpha = 0.1f))
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Your Rank: #${hero.rank}", color = PokerColors.Gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(formatMetric(hero), color = metricColor(hero), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column {
+                            sortedEntries.forEachIndexed { idx, entry ->
+                                val isHero = entry.userId == session.userId
+                                val initial = entry.displayName.trim().firstOrNull()?.uppercase() ?: "P"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isHero) PokerColors.Gold.copy(alpha = 0.06f) else Color.Transparent)
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = "#${entry.rank}",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (entry.rank <= 3) PokerColors.Gold else PokerColors.TextMuted,
+                                        modifier = Modifier.width(28.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(PokerColors.FeltCenter),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(initial, color = PokerColors.Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Text(
+                                                text = entry.displayName,
+                                                color = PokerColors.TextPrimary,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isHero) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (isHero) {
+                                                Text(
+                                                    text = "YOU",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = PokerColors.DeepBg,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(PokerColors.Gold)
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "${entry.handsPlayed} hands • ${entry.sessionsCount} sessions",
+                                            color = PokerColors.TextMuted,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = formatMetric(entry),
+                                            color = metricColor(entry),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        if (sortMetric == LeaderboardSortMetric.NET_PROFIT && entry.bestSessionDelta > 0L) {
+                                            Text(
+                                                text = "Best +${entry.bestSessionDelta}",
+                                                color = PokerColors.TextMuted,
+                                                fontSize = 10.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (idx < sortedEntries.lastIndex) {
+                                    HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.6f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Text(
+                        text = "Based on settled table sessions (excludes manual adjustments).",
+                        color = PokerColors.TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaderboardPodiumSlot(
+    entry: ClubLeaderboardEntry,
+    medalColor: Color,
+    metricText: String,
+    metricColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val initial = entry.displayName.trim().firstOrNull()?.uppercase() ?: "P"
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(PokerColors.SurfaceElevated.copy(alpha = 0.55f))
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text("#${entry.rank}", color = medalColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(PokerColors.FeltCenter)
+                .border(1.5.dp, medalColor.copy(alpha = 0.75f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(initial, color = medalColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+        Text(
+            text = entry.displayName,
+            color = PokerColors.TextPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(metricText, color = metricColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
     }
 }

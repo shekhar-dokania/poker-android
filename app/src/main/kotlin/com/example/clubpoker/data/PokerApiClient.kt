@@ -62,6 +62,8 @@ data class ActiveTableSummary(
     val clubName: String? = null,
     val canTerminate: Boolean = false,
     val terminating: Boolean = false,
+    val isHeroSeated: Boolean = false,
+    val isHeroTurn: Boolean = false,
 )
 
 data class CreateTableParams(
@@ -1614,6 +1616,8 @@ class PokerApiClient(
                         clubName = t.optStringOrNull("club_name"),
                         canTerminate = t.optBool("can_terminate", false),
                         terminating = t.optBool("terminating", false),
+                        isHeroSeated = t.optBool("is_hero_seated", false),
+                        isHeroTurn = t.optBool("is_hero_turn", false),
                     )
                 }
             },
@@ -2277,6 +2281,50 @@ class PokerApiClient(
                 clubId = obj.optLongOrNull("club_id") ?: clubId,
                 archivedPeriodId = obj.optLongOrNull("archived_period_id") ?: 0L,
                 newPeriodId = obj.optLongOrNull("new_period_id") ?: 0L,
+            )
+        },
+    )
+
+    suspend fun getClubLeaderboard(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        window: ClubLeaderboardWindow,
+    ): Result<ClubLeaderboardResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/leaderboard?window=${window.wire}")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            fun parseEntry(raw: Map<String, Any?>): ClubLeaderboardEntry = ClubLeaderboardEntry(
+                rank = raw.optIntOrNull("rank") ?: 0,
+                userId = raw.optLongOrNull("user_id") ?: 0L,
+                displayName = raw.optStringOrNull("display_name") ?: "Player",
+                avatarId = raw.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+                role = raw.optStringOrNull("role") ?: "Member",
+                netDelta = raw.optLongOrNull("net_delta") ?: 0L,
+                chipsIn = raw.optLongOrNull("chips_in") ?: 0L,
+                chipsOut = raw.optLongOrNull("chips_out") ?: 0L,
+                handsPlayed = raw.optLongOrNull("hands_played") ?: 0L,
+                sessionsCount = raw.optLongOrNull("sessions_count") ?: 0L,
+                bestSessionDelta = raw.optLongOrNull("best_session_delta") ?: 0L,
+            )
+            val entries = obj.optObjList("entries").map(::parseEntry)
+            @Suppress("UNCHECKED_CAST")
+            val heroEntry = (obj["hero_entry"] as? Map<String, Any?>)?.let(::parseEntry)
+            ClubLeaderboardResponse(
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                window = ClubLeaderboardWindow.fromWire(obj.optStringOrNull("window")),
+                totalPlayers = obj.optIntOrNull("total_players") ?: entries.size,
+                totalHands = obj.optLongOrNull("total_hands") ?: 0L,
+                heroEntry = heroEntry,
+                entries = entries,
             )
         },
     )

@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -23,26 +24,47 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -384,6 +406,11 @@ private fun ClubPokerRoot(
         )
     }
     val tableStores = remember { mutableMapOf<String, ViewModelStore>() }
+    val tableViewModels = remember { mutableMapOf<String, TableViewModel>() }
+    val retainedTableRoutes = remember { mutableMapOf<String, AppRoute.Table>() }
+    var serverSeatedFallback by remember { mutableStateOf<com.example.clubpoker.data.ActiveTableSummary?>(null) }
+    var activeSeatedBanner by remember { mutableStateOf<SeatedTableBannerState?>(null) }
+    var tableStateVersion by remember { mutableStateOf(0) }
     val unavailableTableInstanceIds = remember { mutableSetOf<String>() }
     var lastPersistedTableInstanceId by remember {
         mutableStateOf(backStack.filterIsInstance<AppRoute.Table>().lastOrNull()?.instanceId)
@@ -404,6 +431,10 @@ private fun ClubPokerRoot(
                     notifClubs = list
                     list.forEach { sessionStore.addSavedClub(it, session.serverUrl) }
                 }
+            api.listActiveTables(session.serverUrl, session.accessToken)
+                .onSuccess { list ->
+                    serverSeatedFallback = list.firstOrNull { it.isHeroTurn } ?: list.firstOrNull { it.isHeroSeated }
+                }
         }
     }
 
@@ -417,6 +448,10 @@ private fun ClubPokerRoot(
         authSessionManager.sessionInvalidatedEvents.collect {
             tableStores.values.forEach { it.clear() }
             tableStores.clear()
+            tableViewModels.clear()
+            retainedTableRoutes.clear()
+            serverSeatedFallback = null
+            activeSeatedBanner = null
             unavailableTableInstanceIds.clear()
             lastPersistedTableInstanceId = null
             sessionStore.clearActiveTable(session.serverUrl)
@@ -497,11 +532,20 @@ private fun ClubPokerRoot(
 
     fun setBackStack(next: List<AppRoute>) {
         val activeTableIds = next.filterIsInstance<AppRoute.Table>().map { it.instanceId }.toSet()
-        val staleKeys = tableStores.keys.filter { it !in activeTableIds }
-        staleKeys.forEach { key -> tableStores.remove(key)?.clear() }
+        val staleKeys = tableStores.keys.filter { key ->
+            if (key in activeTableIds) return@filter false
+            val st = tableViewModels[key]?.uiState?.value
+            !(st != null && !st.tableTerminated && st.heroSeat != null)
+        }
+        staleKeys.forEach { key ->
+            tableStores.remove(key)?.clear()
+            tableViewModels.remove(key)
+            retainedTableRoutes.remove(key)
+        }
         unavailableTableInstanceIds.retainAll(activeTableIds)
         backStack = next
         syncActiveTablePersistence(next)
+        tableStateVersion++
     }
 
     fun pushRoute(next: AppRoute) {
@@ -528,6 +572,25 @@ private fun ClubPokerRoot(
         val cleanId = idOrCode.trim()
         if (cleanId.isEmpty()) return
         val resolvedNumericId = numericTableId ?: cleanId.toLongOrNull()
+        val existingEntry = tableViewModels.entries.firstOrNull { (_, vm) ->
+            val st = vm.uiState.value
+            !st.tableTerminated && (
+                (resolvedNumericId != null && st.numericTableId == resolvedNumericId) ||
+                    st.roomCode?.equals(cleanId, ignoreCase = true) == true
+                )
+        }
+        if (existingEntry != null) {
+            val existingId = existingEntry.key
+            val existingIdx = backStack.indexOfLast { it is AppRoute.Table && it.instanceId == existingId }
+            if (existingIdx >= 0) {
+                setBackStack(backStack.subList(0, existingIdx + 1))
+                return
+            }
+            retainedTableRoutes[existingId]?.let { retained ->
+                pushRoute(retained)
+                return
+            }
+        }
         if (!roomCode.isNullOrBlank()) {
             sessionStore.addRecentRoomCode(roomCode, serverUrl = session.serverUrl)
             recentCodes = sessionStore.recentRoomCodes(session.serverUrl)
@@ -573,6 +636,10 @@ private fun ClubPokerRoot(
         recentTables = sessionStore.recentTableIds(nextSession.serverUrl)
         tableStores.values.forEach { it.clear() }
         tableStores.clear()
+        tableViewModels.clear()
+        retainedTableRoutes.clear()
+        serverSeatedFallback = null
+        activeSeatedBanner = null
         setBackStack(listOf(AppRoute.Auth))
 
         val hasCredentials = previous.accessToken.isNotBlank() || !previous.refreshToken.isNullOrBlank()
@@ -602,6 +669,10 @@ private fun ClubPokerRoot(
             recentTables = sessionStore.recentTableIds(nextSession.serverUrl)
             tableStores.values.forEach { it.clear() }
             tableStores.clear()
+            tableViewModels.clear()
+            retainedTableRoutes.clear()
+            serverSeatedFallback = null
+            activeSeatedBanner = null
             setBackStack(listOf(AppRoute.Auth))
         }
         return result
@@ -725,6 +796,100 @@ private fun ClubPokerRoot(
         }
     }
 
+    val vmKeysSnapshot = tableViewModels.keys.toList()
+    LaunchedEffect(vmKeysSnapshot, currentRoute, serverSeatedFallback, tableStateVersion) {
+        val flows = vmKeysSnapshot.mapNotNull { key ->
+            tableViewModels[key]?.uiState?.let { flow -> key to flow }
+        }
+        if (flows.isEmpty()) {
+            val fb = serverSeatedFallback
+            activeSeatedBanner = if (currentRoute !is AppRoute.Table && currentRoute != AppRoute.Auth && fb != null && fb.isHeroSeated && !fb.terminating) {
+                SeatedTableBannerState(
+                    instanceId = null,
+                    tableIdOrCode = fb.roomCode ?: fb.tableId.toString(),
+                    roomCode = fb.roomCode,
+                    tableName = fb.tableName,
+                    numericTableId = fb.tableId,
+                    isHeroTurn = fb.isHeroTurn,
+                    turnRemainingSecs = null,
+                )
+            } else {
+                null
+            }
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.flow.combine(flows.map { it.second }) { states ->
+            flows.indices.map { idx -> flows[idx].first to states[idx] }
+        }.collect { pairs ->
+            val activeIds = backStack.filterIsInstance<AppRoute.Table>().map { it.instanceId }.toSet()
+            pairs.forEach { (key, st) ->
+                if (key !in activeIds && (st.tableTerminated || st.heroSeat == null)) {
+                    tableStores.remove(key)?.clear()
+                    tableViewModels.remove(key)
+                    retainedTableRoutes.remove(key)
+                }
+            }
+            if (currentRoute is AppRoute.Table || currentRoute == AppRoute.Auth) {
+                activeSeatedBanner = null
+                return@collect
+            }
+            val seated = pairs.filter { (_, st) -> !st.tableTerminated && st.heroSeat != null }
+            val chosen = seated.firstOrNull { it.second.isHeroTurn } ?: seated.firstOrNull()
+            if (chosen != null) {
+                val (instId, st) = chosen
+                val route = retainedTableRoutes[instId]
+                val cleanName = st.tableName.trim().ifEmpty { route?.tableName ?: "Poker Table" }
+                activeSeatedBanner = SeatedTableBannerState(
+                    instanceId = instId,
+                    tableIdOrCode = route?.tableIdOrCode ?: st.roomCode ?: st.numericTableId?.toString() ?: st.tableIdOrCode,
+                    roomCode = route?.roomCode ?: st.roomCode,
+                    tableName = cleanName,
+                    numericTableId = st.numericTableId ?: route?.numericTableId,
+                    isHeroTurn = st.isHeroTurn,
+                    turnRemainingSecs = if (st.isHeroTurn && st.turnRemainingMs > 0) (st.turnRemainingMs + 999) / 1000 else null,
+                )
+            } else {
+                val fb = serverSeatedFallback
+                activeSeatedBanner = if (fb != null && fb.isHeroSeated && !fb.terminating) {
+                    SeatedTableBannerState(
+                        instanceId = null,
+                        tableIdOrCode = fb.roomCode ?: fb.tableId.toString(),
+                        roomCode = fb.roomCode,
+                        tableName = fb.tableName,
+                        numericTableId = fb.tableId,
+                        isHeroTurn = fb.isHeroTurn,
+                        turnRemainingSecs = null,
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    fun returnToSeatedTable() {
+        val banner = activeSeatedBanner ?: return
+        val id = banner.instanceId
+        if (id != null) {
+            val idx = backStack.indexOfLast { it is AppRoute.Table && it.instanceId == id }
+            if (idx >= 0) {
+                setBackStack(backStack.subList(0, idx + 1))
+                return
+            }
+            retainedTableRoutes[id]?.let { route ->
+                pushRoute(route)
+                return
+            }
+        }
+        openTable(
+            idOrCode = banner.tableIdOrCode,
+            roomCode = banner.roomCode,
+            tableName = banner.tableName,
+            numericTableId = banner.numericTableId,
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = currentRoute,
         transitionSpec = {
@@ -927,6 +1092,13 @@ private fun ClubPokerRoot(
                             ) as T
                     },
                 )
+                SideEffect {
+                    if (tableViewModels[r.instanceId] !== vm) {
+                        tableViewModels[r.instanceId] = vm
+                        retainedTableRoutes[r.instanceId] = r
+                        tableStateVersion++
+                    }
+                }
                 TableScreen(
                     viewModel = vm,
                     heroDisplayName = session.displayName,
@@ -998,6 +1170,24 @@ private fun ClubPokerRoot(
             initialCategory = r.initialCategory,
             onBack = { popRoute() },
         )
+    }
+    }
+
+    AnimatedVisibility(
+        visible = activeSeatedBanner != null,
+        enter = slideInVertically { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut(),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        activeSeatedBanner?.let { banner ->
+            ReturnToTableBanner(
+                banner = banner,
+                onReturn = { returnToSeatedTable() },
+            )
+        }
     }
     }
 
@@ -1197,6 +1387,134 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 color = PokerColors.Gold.copy(alpha = 0.85f),
             )
+        }
+    }
+}
+
+private data class SeatedTableBannerState(
+    val instanceId: String?,
+    val tableIdOrCode: String,
+    val roomCode: String?,
+    val tableName: String,
+    val numericTableId: Long?,
+    val isHeroTurn: Boolean,
+    val turnRemainingSecs: Int?,
+)
+
+@Composable
+private fun ReturnToTableBanner(
+    banner: SeatedTableBannerState,
+    onReturn: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(banner.isHeroTurn) {
+        if (banner.isHeroTurn) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = PokerColors.SurfaceElevated,
+        shadowElevation = 10.dp,
+        border = BorderStroke(
+            width = if (banner.isHeroTurn) 1.5.dp else 1.dp,
+            color = if (banner.isHeroTurn) PokerColors.Gold else PokerColors.EmeraldAction.copy(alpha = 0.55f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onReturn),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (banner.isHeroTurn) PokerColors.Gold.copy(alpha = 0.24f) else PokerColors.FeltCenter)
+                    .border(
+                        1.dp,
+                        if (banner.isHeroTurn) PokerColors.Gold else PokerColors.EmeraldAction.copy(alpha = 0.6f),
+                        RoundedCornerShape(8.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (banner.isHeroTurn) Icons.Default.Bolt else Icons.Default.Casino,
+                    contentDescription = null,
+                    tint = if (banner.isHeroTurn) PokerColors.Gold else PokerColors.SignalGood,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (banner.isHeroTurn) "Your Turn to Act" else "Seated at Table",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (banner.isHeroTurn) PokerColors.Gold else PokerColors.TextPrimary,
+                    )
+                    if (banner.isHeroTurn && banner.turnRemainingSecs != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(PokerColors.Gold)
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = "${banner.turnRemainingSecs}s",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF1A1304),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = banner.tableName,
+                    fontSize = 12.sp,
+                    color = PokerColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (banner.isHeroTurn) PokerColors.Gold else PokerColors.Gold.copy(alpha = 0.14f))
+                    .then(
+                        if (banner.isHeroTurn) Modifier
+                        else Modifier.border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), CircleShape),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = if (banner.isHeroTurn) "Act Now" else "Return",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (banner.isHeroTurn) Color(0xFF1A1304) else PokerColors.Gold,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = if (banner.isHeroTurn) Color(0xFF1A1304) else PokerColors.Gold,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
         }
     }
 }

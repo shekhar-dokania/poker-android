@@ -4,9 +4,11 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,8 +64,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,6 +82,7 @@ import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -119,8 +120,6 @@ fun ClubLedgerScreen(
     var runningClubTables by remember { mutableStateOf(0) }
     var showEndCycleDialog by remember { mutableStateOf(false) }
     var closingCycle by remember { mutableStateOf(false) }
-    var ledgerBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var ledgerPngBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     fun resolvePlayerName(userId: Long): String =
         memberNames[userId]?.takeIf { it.isNotBlank() } ?: "Club Member"
@@ -149,36 +148,13 @@ fun ClubLedgerScreen(
             api.listClubCycleTables(session.serverUrl, session.accessToken, clubId, targetPeriodId)
                 .onSuccess { cycleTables = it }
 
-            when (targetMode) {
-                LedgerViewMode.SUMMARY -> {
-                    api.getClubLedgerCsv(session.serverUrl, session.accessToken, clubId, targetPeriodId)
-                        .onSuccess { rawCsv ->
-                            ledgerData = parseClubLedgerCsv(rawCsv)
-                        }
-                        .onFailure { err ->
-                            errorMessage = err.message ?: "Failed to load club ledger"
-                        }
+            api.getClubLedgerCsv(session.serverUrl, session.accessToken, clubId, targetPeriodId)
+                .onSuccess { rawCsv ->
+                    ledgerData = parseClubLedgerCsv(rawCsv)
                 }
-                LedgerViewMode.CARD -> {
-                    api.getClubLedgerPng(session.serverUrl, session.accessToken, clubId, targetPeriodId)
-                        .onSuccess { bytes ->
-                            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            if (decoded == null) {
-                                ledgerBitmap = null
-                                ledgerPngBytes = null
-                                errorMessage = "Unable to decode summary card image"
-                            } else {
-                                ledgerPngBytes = bytes
-                                ledgerBitmap = decoded
-                            }
-                        }
-                        .onFailure { err ->
-                            ledgerBitmap = null
-                            ledgerPngBytes = null
-                            errorMessage = err.message ?: "Failed to load summary card"
-                        }
+                .onFailure { err ->
+                    errorMessage = err.message ?: "Failed to load club ledger"
                 }
-            }
             loading = false
         }
     }
@@ -279,7 +255,9 @@ fun ClubLedgerScreen(
                                 .clickable {
                                     if (mode != item) {
                                         mode = item
-                                        loadLedger(item)
+                                        if (ledgerData == null) {
+                                            loadLedger(item)
+                                        }
                                     }
                                 }
                                 .padding(vertical = 9.dp),
@@ -382,7 +360,7 @@ fun ClubLedgerScreen(
                     }
                 }
 
-                if (loading && ledgerData == null && ledgerBitmap == null) {
+                if (loading && ledgerData == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -631,9 +609,28 @@ fun ClubLedgerScreen(
                         }
 
                         LedgerViewMode.CARD -> {
-                            val bmp = ledgerBitmap
-                            val pngBytes = ledgerPngBytes
-                            if (bmp != null && pngBytes != null) {
+                            val data = ledgerData
+                            if (data != null && data.rows.isNotEmpty()) {
+                                val selectedCycle = cycles.firstOrNull {
+                                    if (selectedPeriodId == null) it.isActive else it.periodId == selectedPeriodId
+                                }
+                                val cycleLabel = selectedCycle?.let { formatCycleChipLabel(it) } ?: "Settlement Cycle"
+                                val sortedRows = remember(data.rows, memberNames) {
+                                    data.rows
+                                        .sortedByDescending { it.netDelta }
+                                        .map { r ->
+                                            ScorecardRowItem(
+                                                name = resolvePlayerName(r.userId),
+                                                chipsIn = r.chipsIn,
+                                                chipsOut = r.chipsOut,
+                                                netDelta = r.netDelta,
+                                                handsPlayed = r.handsPlayed,
+                                            )
+                                        }
+                                }
+                                val totalIn = sortedRows.sumOf { it.chipsIn }
+                                val totalOut = sortedRows.sumOf { it.chipsOut }
+
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                                     shape = RoundedCornerShape(14.dp),
@@ -658,6 +655,13 @@ fun ClubLedgerScreen(
                                                     scope.launch {
                                                         runCatching {
                                                             val file = withContext(Dispatchers.IO) {
+                                                                val pngBytes = renderClubScorecardPng(
+                                                                    clubName = clubName,
+                                                                    cycleLabel = cycleLabel,
+                                                                    totalIn = totalIn,
+                                                                    totalOut = totalOut,
+                                                                    rows = sortedRows,
+                                                                )
                                                                 val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
                                                                 File(exportDir, "club_${clubId}_ledger.png").apply {
                                                                     writeBytes(pngBytes)
@@ -692,13 +696,12 @@ fun ClubLedgerScreen(
                                                 Text("Share Image", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "Club ledger summary card",
-                                            contentScale = ContentScale.FillWidth,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp)),
+                                        ClubScorecardCard(
+                                            clubName = clubName,
+                                            cycleLabel = cycleLabel,
+                                            totalIn = totalIn,
+                                            totalOut = totalOut,
+                                            rows = sortedRows,
                                         )
                                     }
                                 }
@@ -709,7 +712,7 @@ fun ClubLedgerScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        text = "No summary card image available yet.",
+                                        text = "No settled sessions yet in this cycle.",
                                         color = PokerColors.TextMuted,
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.padding(16.dp),
@@ -908,4 +911,298 @@ private fun formatClubLedgerShareText(
         val net = if (r.netDelta > 0L) "+${r.netDelta}" else r.netDelta.toString()
         appendLine("${nameFor(r.userId)} | ${r.chipsIn} | ${r.chipsOut} | $net")
     }
+}
+
+private data class ScorecardRowItem(
+    val name: String,
+    val chipsIn: Long,
+    val chipsOut: Long,
+    val netDelta: Long,
+    val handsPlayed: Long,
+)
+
+@Composable
+private fun ClubScorecardCard(
+    clubName: String,
+    cycleLabel: String,
+    totalIn: Long,
+    totalOut: Long,
+    rows: List<ScorecardRowItem>,
+) {
+    val initial = clubName.trim().firstOrNull()?.uppercase() ?: "C"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF0A1F17))
+            .border(1.dp, PokerColors.Gold.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(PokerColors.FeltCenter)
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(initial, color = PokerColors.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = clubName,
+                    color = PokerColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Settlement Scorecard • $cycleLabel",
+                    color = PokerColors.Gold,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(PokerColors.SurfaceElevated.copy(alpha = 0.6f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
+            ScorecardKpi("Total Buy-In", totalIn.toString(), PokerColors.TextPrimary)
+            ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Player", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.9f))
+                Text("In", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                Text("Out", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                Text("Net", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+            }
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            rows.forEachIndexed { idx, row ->
+                val netText = if (row.netDelta > 0L) "+${row.netDelta}" else row.netDelta.toString()
+                val netColor = when {
+                    row.netDelta > 0L -> PokerColors.SignalGood
+                    row.netDelta < 0L -> PokerColors.CrimsonFold
+                    else -> PokerColors.TextPrimary
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1.9f)) {
+                        Text(
+                            text = row.name,
+                            color = PokerColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (row.handsPlayed > 0L) {
+                            Text("${row.handsPlayed} hands", color = PokerColors.TextMuted, fontSize = 10.sp)
+                        }
+                    }
+                    Text(row.chipsIn.toString(), color = PokerColors.TextMuted, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                    Text(row.chipsOut.toString(), color = PokerColors.TextPrimary, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                    Text(netText, color = netColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+                }
+                if (idx < rows.lastIndex) {
+                    HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.5f))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Club Poker", color = PokerColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text("Virtual Chips • No Cash Value", color = PokerColors.TextMuted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun ScorecardKpi(label: String, value: String, valueColor: Color) {
+    Column {
+        Text(label, color = PokerColors.TextMuted, fontSize = 10.sp)
+        Text(value, color = valueColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun renderClubScorecardPng(
+    clubName: String,
+    cycleLabel: String,
+    totalIn: Long,
+    totalOut: Long,
+    rows: List<ScorecardRowItem>,
+): ByteArray {
+    val width = 1080
+    val pad = 54f
+    val rowHeight = 86f
+    val headerHeight = 290f
+    val tableHeaderHeight = 64f
+    val footerHeight = 76f
+    val totalHeight = (headerHeight + tableHeaderHeight + rows.size * rowHeight + footerHeight + pad).toInt().coerceAtLeast(460)
+
+    val bitmap = Bitmap.createBitmap(width, totalHeight, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A1F17.toInt() }
+    canvas.drawRect(0f, 0f, width.toFloat(), totalHeight.toFloat(), bgPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66D4AF37
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    canvas.drawRoundRect(RectF(18f, 18f, width - 18f, totalHeight - 18f), 32f, 32f, borderPaint)
+
+    // Monogram circle
+    val circleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF143C2E.toInt() }
+    val circleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x99D4AF37.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    canvas.drawCircle(pad + 40f, pad + 42f, 40f, circleFill)
+    canvas.drawCircle(pad + 40f, pad + 42f, 40f, circleStroke)
+
+    val goldBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFD4AF37.toInt()
+        textSize = 36f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val initial = clubName.trim().firstOrNull()?.uppercase() ?: "C"
+    val initWidth = goldBold.measureText(initial)
+    canvas.drawText(initial, pad + 40f - initWidth / 2f, pad + 54f, goldBold)
+
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF3F6F4.toInt()
+        textSize = 42f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    canvas.drawText(clubName.take(28), pad + 104f, pad + 42f, titlePaint)
+
+    val subGoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFD4AF37.toInt()
+        textSize = 26f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    }
+    canvas.drawText("Settlement Scorecard • $cycleLabel", pad + 104f, pad + 78f, subGoldPaint)
+
+    // KPI box
+    val kpiRect = RectF(pad, 152f, width - pad, 260f)
+    val kpiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x9917372B.toInt() }
+    canvas.drawRoundRect(kpiRect, 20f, 20f, kpiPaint)
+
+    val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF9EB3A9.toInt()
+        textSize = 24f
+    }
+    val kpiValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF3F6F4.toInt()
+        textSize = 34f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
+    canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
+
+    canvas.drawText("Total Buy-In", pad + 340f, 194f, mutedPaint)
+    canvas.drawText(totalIn.toString(), pad + 340f, 236f, kpiValPaint)
+
+    canvas.drawText("Total Out", pad + 700f, 194f, mutedPaint)
+    canvas.drawText(totalOut.toString(), pad + 700f, 236f, kpiValPaint)
+
+    // Table headers
+    val headerY = 324f
+    val colHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFD4AF37.toInt()
+        textSize = 26f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val colHdrRight = Paint(colHdrPaint).apply { textAlign = Paint.Align.RIGHT }
+    canvas.drawText("Player", pad, headerY, colHdrPaint)
+    canvas.drawText("In", width - pad - 340f, headerY, colHdrRight)
+    canvas.drawText("Out", width - pad - 170f, headerY, colHdrRight)
+    canvas.drawText("Net", width - pad, headerY, colHdrRight)
+
+    val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF214A3B.toInt()
+        strokeWidth = 2f
+    }
+    canvas.drawLine(pad, headerY + 18f, width - pad, headerY + 18f, dividerPaint)
+
+    val rowNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF3F6F4.toInt()
+        textSize = 30f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val rowSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF9EB3A9.toInt()
+        textSize = 22f
+    }
+    val rowNumMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF9EB3A9.toInt()
+        textSize = 28f
+        textAlign = Paint.Align.RIGHT
+    }
+    val rowNumPrimary = Paint(rowNumMuted).apply { color = 0xFFF3F6F4.toInt() }
+
+    var y = headerY + 68f
+    rows.forEachIndexed { idx, row ->
+        canvas.drawText(row.name.take(24), pad, y, rowNamePaint)
+        if (row.handsPlayed > 0L) {
+            canvas.drawText("${row.handsPlayed} hands", pad, y + 28f, rowSubPaint)
+        }
+        canvas.drawText(row.chipsIn.toString(), width - pad - 340f, y + 6f, rowNumMuted)
+        canvas.drawText(row.chipsOut.toString(), width - pad - 170f, y + 6f, rowNumPrimary)
+        val netText = if (row.netDelta > 0L) "+${row.netDelta}" else row.netDelta.toString()
+        val netPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 30f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+            color = when {
+                row.netDelta > 0L -> 0xFF39D98A.toInt()
+                row.netDelta < 0L -> 0xFFFF5C5C.toInt()
+                else -> 0xFFF3F6F4.toInt()
+            }
+        }
+        canvas.drawText(netText, width - pad, y + 6f, netPaint)
+        if (idx < rows.lastIndex) {
+            canvas.drawLine(pad, y + 44f, width - pad, y + 44f, dividerPaint)
+        }
+        y += rowHeight
+    }
+
+    val footerY = totalHeight - 38f
+    canvas.drawText("Club Poker", pad, footerY, rowSubPaint)
+    val footerRight = Paint(rowSubPaint).apply { textAlign = Paint.Align.RIGHT }
+    canvas.drawText("Virtual Chips • No Cash Value", width - pad, footerY, footerRight)
+
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    bitmap.recycle()
+    return out.toByteArray()
 }

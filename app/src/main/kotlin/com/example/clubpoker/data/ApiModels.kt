@@ -805,6 +805,42 @@ data class CloseClubCycleResponse(
     val newPeriodId: Long,
 )
 
+enum class ClubLeaderboardWindow(val wire: String, val shortLabel: String) {
+    DAY("24h", "24H"),
+    WEEK("7d", "7D"),
+    MONTH("30d", "30D"),
+    CYCLE("cycle", "Cycle"),
+    ALL_TIME("all_time", "All Time");
+
+    companion object {
+        fun fromWire(raw: String?): ClubLeaderboardWindow =
+            entries.firstOrNull { it.wire == raw } ?: WEEK
+    }
+}
+
+data class ClubLeaderboardEntry(
+    val rank: Int,
+    val userId: Long,
+    val displayName: String,
+    val avatarId: String?,
+    val role: String,
+    val netDelta: Long,
+    val chipsIn: Long,
+    val chipsOut: Long,
+    val handsPlayed: Long,
+    val sessionsCount: Long,
+    val bestSessionDelta: Long,
+)
+
+data class ClubLeaderboardResponse(
+    val clubId: Long,
+    val window: ClubLeaderboardWindow,
+    val totalPlayers: Int,
+    val totalHands: Long,
+    val heroEntry: ClubLeaderboardEntry?,
+    val entries: List<ClubLeaderboardEntry>,
+)
+
 data class ClubCycleTableItem(
     val tableId: Long,
     val tableName: String,
