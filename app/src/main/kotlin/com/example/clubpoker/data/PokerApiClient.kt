@@ -913,6 +913,10 @@ class PokerApiClient(
         clubId: Long,
         name: String,
         ownerNickname: String,
+        allowMembersToHost: Boolean = false,
+        showLedgerToAll: Boolean = false,
+        showMembersToAll: Boolean = false,
+        autoApproveJoinRequests: Boolean = false,
     ): Result<CreatedClub> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
@@ -922,6 +926,10 @@ class PokerApiClient(
                     "club_id" to clubId,
                     "name" to name.trim(),
                     "owner_nickname" to ownerNickname.trim(),
+                    "allow_members_to_host" to allowMembersToHost,
+                    "show_ledger_to_all" to showLedgerToAll,
+                    "show_members_to_all" to showMembersToAll,
+                    "auto_approve_join_requests" to autoApproveJoinRequests,
                 ),
             )
             Request.Builder()
@@ -1061,6 +1069,8 @@ class PokerApiClient(
                 linkedMapOf<String, Any?>(
                     "allow_members_to_host" to settings.allowMembersToHost,
                     "show_ledger_to_all" to settings.showLedgerToAll,
+                    "show_members_to_all" to settings.showMembersToAll,
+                    "auto_approve_join_requests" to settings.autoApproveJoinRequests,
                     "allow_straddles" to settings.allowStraddles,
                     "allow_run_it_twice" to settings.allowRunItTwice,
                     "allow_rabbit_hunt" to settings.allowRabbitHunt,
@@ -1400,6 +1410,8 @@ class PokerApiClient(
         clubId = obj.optLongOrNull("club_id") ?: clubId,
         allowMembersToHost = obj.optBool("allow_members_to_host", false),
         showLedgerToAll = obj.optBool("show_ledger_to_all", false),
+        showMembersToAll = obj.optBool("show_members_to_all", false),
+        autoApproveJoinRequests = obj.optBool("auto_approve_join_requests", false),
         allowStraddles = obj.optBool("allow_straddles", true),
         allowRunItTwice = obj.optBool("allow_run_it_twice", true),
         allowRabbitHunt = obj.optBool("allow_rabbit_hunt", true),

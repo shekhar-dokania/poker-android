@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -185,32 +186,11 @@ fun ClubDetailScreen(
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
                     }
                     if (club.isOwner && club.isActive) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = PokerColors.TextPrimary)
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Club Settings", fontWeight = FontWeight.SemiBold) },
-                                    onClick = {
-                                        menuOpen = false
-                                        showSettingsSheet = true
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Delete Club",
-                                            color = PokerColors.CrimsonFold,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuOpen = false
-                                        showDeleteClubDialog = true
-                                    },
-                                )
-                            }
+                        IconButton(onClick = { showSettingsSheet = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Club Settings", tint = PokerColors.Gold)
+                        }
+                        IconButton(onClick = { showDeleteClubDialog = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete Club", tint = PokerColors.CrimsonFold)
                         }
                     } else if (!club.isOwner) {
                         Box {
@@ -257,10 +237,10 @@ fun ClubDetailScreen(
                     onClick = { selectedClubTab = 0 },
                     modifier = Modifier.weight(1f),
                 )
-                if (club.isAdminOrManager && club.isActive) {
+                if (club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
                     ClubWorkspaceTab(
                         title = "Members",
-                        badge = pendingMembersCount.takeIf { it > 0 }?.toString(),
+                        badge = pendingMembersCount.takeIf { club.isAdminOrManager && it > 0 }?.toString(),
                         badgeColor = PokerColors.CrimsonFold,
                         selected = selectedClubTab == 1,
                         onClick = { selectedClubTab = 1 },
@@ -280,7 +260,7 @@ fun ClubDetailScreen(
             }
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            if (selectedClubTab == 1 && club.isAdminOrManager && club.isActive) {
+            if (selectedClubTab == 1 && club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
@@ -290,22 +270,24 @@ fun ClubDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Club Roster & Requests",
+                            text = if (club.isAdminOrManager) "Club Roster & Requests" else "Club Members",
                             style = MaterialTheme.typography.labelLarge,
                             color = PokerColors.TextMuted,
                         )
-                        Button(
-                            onClick = { requestClubInvite() },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PokerColors.Gold,
-                                contentColor = PokerColors.DeepBg,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Invite Members", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (club.isAdminOrManager) {
+                            Button(
+                                onClick = { requestClubInvite() },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = PokerColors.DeepBg,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Invite Members", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                     ClubMembersSheet(
@@ -886,6 +868,12 @@ private fun ClubSettingsBottomSheet(
             }
             ClubSettingToggleRow("Show Club Ledger to All Members", settings.showLedgerToAll) {
                 settings = settings.copy(showLedgerToAll = it)
+            }
+            ClubSettingToggleRow("Show Members to All", settings.showMembersToAll) {
+                settings = settings.copy(showMembersToAll = it)
+            }
+            ClubSettingToggleRow("Auto Approve Join Requests", settings.autoApproveJoinRequests) {
+                settings = settings.copy(autoApproveJoinRequests = it)
             }
             HorizontalDivider(color = PokerColors.SurfaceElevated)
             ClubSettingToggleRow("Allow Straddles", settings.allowStraddles) {

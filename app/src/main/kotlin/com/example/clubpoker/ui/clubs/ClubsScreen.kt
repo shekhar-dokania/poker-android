@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -680,6 +681,10 @@ private fun CreateClubDialog(
     val generatedClubId = remember { Random.nextLong(100_000L, 999_999L) }
     var clubName by remember { mutableStateOf("") }
     var ownerNickname by remember { mutableStateOf(session.displayName.take(32)) }
+    var allowMembersToHost by remember { mutableStateOf(false) }
+    var showLedgerToAll by remember { mutableStateOf(false) }
+    var showMembersToAll by remember { mutableStateOf(false) }
+    var autoApproveJoinRequests by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -688,7 +693,10 @@ private fun CreateClubDialog(
         containerColor = PokerColors.SurfaceDark,
         title = { Text("Create Private Club", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 OutlinedTextField(
                     value = clubName,
                     onValueChange = { clubName = it.take(64) },
@@ -703,6 +711,15 @@ private fun CreateClubDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text(
+                    text = "Club Settings",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PokerColors.TextMuted,
+                )
+                CreateClubToggleRow("Allow Members to Host Tables", allowMembersToHost) { allowMembersToHost = it }
+                CreateClubToggleRow("Show Club Ledger to All Members", showLedgerToAll) { showLedgerToAll = it }
+                CreateClubToggleRow("Show Members to All", showMembersToAll) { showMembersToAll = it }
+                CreateClubToggleRow("Auto Approve Join Requests", autoApproveJoinRequests) { autoApproveJoinRequests = it }
                 if (error != null) {
                     Text(
                         text = error.orEmpty(),
@@ -732,6 +749,10 @@ private fun CreateClubDialog(
                                     clubId = generatedClubId,
                                     name = cleanName,
                                     ownerNickname = cleanNick,
+                                    allowMembersToHost = allowMembersToHost,
+                                    showLedgerToAll = showLedgerToAll,
+                                    showMembersToAll = showMembersToAll,
+                                    autoApproveJoinRequests = autoApproveJoinRequests,
                                 ).onSuccess { created ->
                                     submitting = false
                                     onCreated(
@@ -741,6 +762,8 @@ private fun CreateClubDialog(
                                             ownerId = session.userId,
                                             role = "Owner",
                                             nickname = cleanNick,
+                                            allowMembersToHost = allowMembersToHost,
+                                            showLedgerToAll = showLedgerToAll,
                                         ),
                                     )
                                 }.onFailure { err ->
@@ -766,6 +789,34 @@ private fun CreateClubDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CreateClubToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = PokerColors.TextPrimary,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = PokerColors.DeepBg,
+                checkedTrackColor = PokerColors.Gold,
+            ),
+        )
+    }
 }
 
 @Composable

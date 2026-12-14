@@ -80,11 +80,38 @@ data class ClubSettings(
     val clubId: Long = 0L,
     val allowMembersToHost: Boolean = false,
     val showLedgerToAll: Boolean = false,
+    val showMembersToAll: Boolean = false,
+    val autoApproveJoinRequests: Boolean = false,
     val allowStraddles: Boolean = true,
     val allowRunItTwice: Boolean = true,
     val allowRabbitHunt: Boolean = true,
     val allowBombPots: Boolean = true,
 )
+
+fun formatPlayerDisplayName(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "Player"
+    if (trimmed == "Deleted User" || trimmed.startsWith("Player #")) return trimmed
+    val replaced = buildString(trimmed.length) {
+        for (ch in trimmed) {
+            when {
+                ch == '.' || ch == ',' || ch == '_' || ch == '-' || ch == '+' || ch == '/' || ch == '\\' -> append(' ')
+                ch.isLetterOrDigit() || ch.isWhitespace() -> append(ch)
+                else -> append(' ')
+            }
+        }
+    }
+    val words = replaced.split(Regex("\\s+")).filter { it.isNotEmpty() }.map { word ->
+        val first = word.first().uppercaseChar()
+        val rest = word.substring(1)
+        val hasLower = rest.any { it.isLowerCase() }
+        val hasUpper = rest.any { it.isUpperCase() }
+        val tail = if (hasLower && hasUpper) rest else rest.lowercase()
+        first + tail
+    }
+    if (words.isEmpty()) return trimmed
+    return words.joinToString(" ").take(32).trim()
+}
 
 data class ClubInviteResponse(
     val inviteId: Long,
