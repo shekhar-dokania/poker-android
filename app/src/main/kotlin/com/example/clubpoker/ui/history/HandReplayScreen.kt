@@ -1047,7 +1047,7 @@ private fun ShareHandBottomSheet(
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Club Poker Hand Replay")
+                                putExtra(Intent.EXTRA_SUBJECT, "Ace Kicker Hand Replay")
                                 putExtra(Intent.EXTRA_TEXT, url)
                             }
                             try {

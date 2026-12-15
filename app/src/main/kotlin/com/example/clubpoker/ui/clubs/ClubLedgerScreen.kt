@@ -1037,7 +1037,7 @@ private fun ClubScorecardCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Club Poker", color = PokerColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text("Ace Kicker", color = PokerColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             Text("Virtual Chips • No Cash Value", color = PokerColors.TextMuted, fontSize = 10.sp)
         }
     }
@@ -1197,7 +1197,7 @@ private fun renderClubScorecardPng(
     }
 
     val footerY = totalHeight - 38f
-    canvas.drawText("Club Poker", pad, footerY, rowSubPaint)
+    canvas.drawText("Ace Kicker", pad, footerY, rowSubPaint)
     val footerRight = Paint(rowSubPaint).apply { textAlign = Paint.Align.RIGHT }
     canvas.drawText("Virtual Chips • No Cash Value", width - pad, footerY, footerRight)
 

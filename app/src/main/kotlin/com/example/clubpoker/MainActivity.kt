@@ -1343,7 +1343,7 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
         val iconShape = RoundedCornerShape(28.dp)
         Image(
             painter = painterResource(id = R.drawable.ic_launcher_artwork),
-            contentDescription = "Club Poker",
+            contentDescription = "Ace Kicker",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(120.dp)
@@ -1371,7 +1371,7 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "Club Poker",
+                text = "Ace Kicker",
                 fontSize = 30.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.4.sp,

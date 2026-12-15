@@ -25,7 +25,7 @@ class ClubPokerFirebaseMessagingService : FirebaseMessagingService() {
         val kind = message.data["kind"]
         val clubId = message.data["club_id"]?.toLongOrNull()
         val tableId = message.data["table_id"]?.toLongOrNull()
-        val title = message.notification?.title ?: message.data["title"] ?: "Club Poker"
+        val title = message.notification?.title ?: message.data["title"] ?: "Ace Kicker"
         val body = message.notification?.body ?: message.data["body"] ?: "You have a new update."
 
         val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {

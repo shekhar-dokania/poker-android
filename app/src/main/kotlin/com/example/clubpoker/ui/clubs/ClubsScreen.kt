@@ -507,7 +507,7 @@ internal fun ClubInviteDialog(
                 onClick = {
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Join $clubName on Club Poker")
+                        putExtra(Intent.EXTRA_SUBJECT, "Join $clubName on Ace Kicker")
                         putExtra(Intent.EXTRA_TEXT, shareBody)
                     }
                     try {

@@ -1536,7 +1536,7 @@ internal fun formatCompactTableCode(roomCode: String?, tableIdOrCode: String): S
 
 internal fun formatShareTableMessage(serverUrl: String, code: String): String {
     val baseUrl = serverUrl.trim().trimEnd('/').ifEmpty { "https://club-poker-backend.fly.dev" }
-    return "Join my Club Poker table: $baseUrl/t/$code"
+    return "Join my Ace Kicker table: $baseUrl/t/$code"
 }
 
 @Composable

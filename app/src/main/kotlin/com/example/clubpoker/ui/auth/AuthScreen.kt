@@ -296,7 +296,7 @@ fun AuthScreen(
                         val iconShape = RoundedCornerShape(24.dp)
                         Image(
                             painter = painterResource(id = R.drawable.ic_launcher_artwork),
-                            contentDescription = "Club Poker",
+                            contentDescription = "Ace Kicker",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(104.dp)
@@ -330,7 +330,7 @@ fun AuthScreen(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "Club Poker",
+                            text = "Ace Kicker",
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.3.sp,
@@ -834,7 +834,7 @@ fun AuthScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Club Poker hosts private play-chip poker games with zero real-world cash value. By continuing, you confirm you are at least 18 years old and agree to our Terms of Service and Privacy Policy, including zero tolerance for objectionable content or abusive behavior.",
+                        "Ace Kicker hosts private play-chip poker games with zero real-world cash value. By continuing, you confirm you are at least 18 years old and agree to our Terms of Service and Privacy Policy, including zero tolerance for objectionable content or abusive behavior.",
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
