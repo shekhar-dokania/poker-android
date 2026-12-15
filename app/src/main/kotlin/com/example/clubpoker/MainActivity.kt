@@ -824,6 +824,10 @@ private fun ClubPokerRoot(
             val activeIds = backStack.filterIsInstance<AppRoute.Table>().map { it.instanceId }.toSet()
             pairs.forEach { (key, st) ->
                 if (key !in activeIds && (st.tableTerminated || st.heroSeat == null)) {
+                    val fb = serverSeatedFallback
+                    if (fb != null && (fb.tableId == st.numericTableId || (fb.roomCode != null && fb.roomCode == st.roomCode))) {
+                        serverSeatedFallback = null
+                    }
                     tableStores.remove(key)?.clear()
                     tableViewModels.remove(key)
                     retainedTableRoutes.remove(key)
