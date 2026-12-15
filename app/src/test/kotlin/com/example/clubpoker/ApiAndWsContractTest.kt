@@ -73,25 +73,25 @@ class ApiAndWsContractTest {
             api.normalizeAndValidateServerUrl("http://Shekhars-MacBook-Air.local:8443").getOrThrow(),
         )
         assertEquals(
-            "https://club-poker-backend.fly.dev",
-            api.normalizeAndValidateServerUrl("https://club-poker-backend.fly.dev/").getOrThrow(),
+            "https://api.acekicker.app",
+            api.normalizeAndValidateServerUrl("https://api.acekicker.app/").getOrThrow(),
         )
         assertEquals(
-            "https://club-poker-backend.fly.dev",
-            api.normalizeAndValidateServerUrl("http://club-poker-backend.fly.dev").getOrThrow(),
+            "https://api.acekicker.app",
+            api.normalizeAndValidateServerUrl("http://api.acekicker.app").getOrThrow(),
         )
         assertEquals(
-            "https://club-poker-backend.fly.dev",
-            api.normalizeAndValidateServerUrl("http://club-poker-backend.fly.dev:80/").getOrThrow(),
+            "https://api.acekicker.app",
+            api.normalizeAndValidateServerUrl("http://api.acekicker.app:80/").getOrThrow(),
         )
         assertEquals(
-            "https://club-poker-backend.fly.dev",
-            api.normalizeAndValidateServerUrl("club-poker-backend.fly.dev").getOrThrow(),
+            "https://api.acekicker.app",
+            api.normalizeAndValidateServerUrl("api.acekicker.app").getOrThrow(),
         )
 
         assertTrue(api.normalizeAndValidateServerUrl("").isFailure)
         assertTrue(api.normalizeAndValidateServerUrl("   ").isFailure)
-        assertTrue(api.normalizeAndValidateServerUrl("ftp://club-poker-backend.fly.dev").isFailure)
+        assertTrue(api.normalizeAndValidateServerUrl("ftp://api.acekicker.app").isFailure)
         assertTrue(api.normalizeAndValidateServerUrl("ws://127.0.0.1:8443").isFailure)
         assertTrue(api.normalizeAndValidateServerUrl("https://").isFailure)
         assertTrue(api.normalizeAndValidateServerUrl("https://example.com?a=1").isFailure)
@@ -149,10 +149,10 @@ class ApiAndWsContractTest {
         )
         store.save(initialSession)
         store.markAgeVerified()
-        store.saveServerUrl("https://club-poker-backend.fly.dev/")
+        store.saveServerUrl("https://api.acekicker.app/")
 
         val loaded = store.load()
-        assertEquals("https://club-poker-backend.fly.dev", loaded.serverUrl)
+        assertEquals("https://api.acekicker.app", loaded.serverUrl)
         assertEquals("jwt-1", loaded.accessToken)
         assertEquals(77L, loaded.userId)
         assertTrue(loaded.ageVerified)
@@ -185,7 +185,7 @@ class ApiAndWsContractTest {
 
         store.clearAuth()
         assertFalse(store.load().isSignedIn)
-        assertEquals("https://club-poker-backend.fly.dev", store.load().serverUrl)
+        assertEquals("https://api.acekicker.app", store.load().serverUrl)
         assertTrue(store.savedClubs().isEmpty())
     }
 
@@ -585,8 +585,8 @@ class ApiAndWsContractTest {
             PokerWebSocketClient.toWebSocketUrl("HTTP://127.0.0.1:8443/", "ROOM01"),
         )
         assertEquals(
-            "wss://club-poker-backend.fly.dev/ws?table_id=42",
-            PokerWebSocketClient.toWebSocketUrl("HTTPS://club-poker-backend.fly.dev/", "42"),
+            "wss://api.acekicker.app/ws?table_id=42",
+            PokerWebSocketClient.toWebSocketUrl("HTTPS://api.acekicker.app/", "42"),
         )
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -837,7 +837,7 @@ class ApiAndWsContractTest {
         val store = SessionStore(prefs)
 
         val localUrl = "http://127.0.0.1:8443"
-        val flyUrl = "https://club-poker-backend.fly.dev"
+        val flyUrl = "https://api.acekicker.app"
 
         store.save(
             UserSession(
@@ -916,7 +916,7 @@ class ApiAndWsContractTest {
         val prefs = InMemorySharedPreferences()
         val store = SessionStore(prefs)
         val localUrl = "http://127.0.0.1:8443"
-        val flyUrl = "https://club-poker-backend.fly.dev"
+        val flyUrl = "https://api.acekicker.app"
         val baseNowMs = 1_797_200_000_000L
 
         // Signed-out user (userId == 0) must not save or load active table

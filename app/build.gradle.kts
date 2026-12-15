@@ -88,14 +88,14 @@ android {
   buildTypes {
     release {
       isMinifyEnabled = false
-      buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://club-poker-backend.fly.dev\"")
+      buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://api.acekicker.app\"")
       buildConfigField("boolean", "ALLOW_ENV_SWITCH", "false")
       signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     create("sandbox") {
       initWith(getByName("release"))
-      buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://club-poker-sandbox.fly.dev\"")
+      buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://staging-api.acekicker.app\"")
       buildConfigField("boolean", "ALLOW_ENV_SWITCH", "true")
       matchingFallbacks += listOf("release")
     }

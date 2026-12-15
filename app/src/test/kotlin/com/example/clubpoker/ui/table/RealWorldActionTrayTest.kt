@@ -664,8 +664,8 @@ class RealWorldActionTrayTest {
         assertEquals("PLO4", formatTableHeaderVariant(isRoe = false, variant = GameVariant.PLO4))
 
         assertEquals(
-            "Join my Ace Kicker table: https://club-poker-backend.fly.dev/t/XYZ789",
-            formatShareTableMessage("https://club-poker-backend.fly.dev/", "XYZ789"),
+            "Join my Ace Kicker table: https://api.acekicker.app/t/XYZ789",
+            formatShareTableMessage("https://api.acekicker.app/", "XYZ789"),
         )
     }
 

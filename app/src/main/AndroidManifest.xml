@@ -49,12 +49,18 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="club-poker-backend.fly.dev" android:pathPrefix="/join/" />
-                <data android:scheme="https" android:host="club-poker-backend.fly.dev" android:pathPrefix="/h/" />
-                <data android:scheme="https" android:host="club-poker-backend.fly.dev" android:pathPrefix="/t/" />
-                <data android:scheme="https" android:host="club-poker-sandbox.fly.dev" android:pathPrefix="/join/" />
-                <data android:scheme="https" android:host="club-poker-sandbox.fly.dev" android:pathPrefix="/h/" />
-                <data android:scheme="https" android:host="club-poker-sandbox.fly.dev" android:pathPrefix="/t/" />
+                <data android:scheme="https" android:host="acekicker.app" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="acekicker.app" android:pathPrefix="/h/" />
+                <data android:scheme="https" android:host="acekicker.app" android:pathPrefix="/t/" />
+                <data android:scheme="https" android:host="api.acekicker.app" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="api.acekicker.app" android:pathPrefix="/h/" />
+                <data android:scheme="https" android:host="api.acekicker.app" android:pathPrefix="/t/" />
+                <data android:scheme="https" android:host="staging.acekicker.app" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="staging.acekicker.app" android:pathPrefix="/h/" />
+                <data android:scheme="https" android:host="staging.acekicker.app" android:pathPrefix="/t/" />
+                <data android:scheme="https" android:host="staging-api.acekicker.app" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="staging-api.acekicker.app" android:pathPrefix="/h/" />
+                <data android:scheme="https" android:host="staging-api.acekicker.app" android:pathPrefix="/t/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
