@@ -145,7 +145,7 @@ fun ClubsScreen(
             api.listClubs(session.serverUrl, session.accessToken)
                 .onSuccess { remote ->
                     clubs = remote
-                    remote.forEach { sessionStore.addSavedClub(it, session.serverUrl) }
+                    sessionStore.replaceSavedClubs(remote, session.serverUrl)
                 }
                 .onFailure { err ->
                     clubs = sessionStore.savedClubs(session.serverUrl)

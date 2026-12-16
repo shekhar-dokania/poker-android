@@ -223,7 +223,10 @@ fun LobbyScreen(
             api.listTerminatedTables(session.serverUrl, session.accessToken)
                 .onSuccess { terminatedTables = it }
             api.listClubs(session.serverUrl, session.accessToken)
-                .onSuccess { myClubs = it }
+                .onSuccess {
+                    sessionStore.replaceSavedClubs(it, session.serverUrl)
+                    myClubs = it
+                }
                 .onFailure {
                     if (myClubs.isEmpty()) {
                         myClubs = sessionStore.savedClubs(session.serverUrl)

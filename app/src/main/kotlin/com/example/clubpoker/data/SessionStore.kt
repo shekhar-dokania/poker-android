@@ -263,11 +263,24 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     fun addSavedClub(club: ClubSummary, serverUrl: String = activeServerUrl()): Unit = synchronized(lock) {
-        val key = scopedKey(KEY_SAVED_CLUBS, serverUrl)
         val updated = (listOf(club) + savedClubs(serverUrl).filterNot { it.clubId == club.clubId }).take(20)
-        clubsCache[key] = updated
+        persistSavedClubsLocked(updated, serverUrl)
+    }
+
+    fun replaceSavedClubs(clubs: List<ClubSummary>, serverUrl: String = activeServerUrl()): Unit = synchronized(lock) {
+        persistSavedClubsLocked(clubs.take(20), serverUrl)
+    }
+
+    fun removeSavedClub(clubId: Long, serverUrl: String = activeServerUrl()): Unit = synchronized(lock) {
+        val updated = savedClubs(serverUrl).filterNot { it.clubId == clubId }
+        persistSavedClubsLocked(updated, serverUrl)
+    }
+
+    private fun persistSavedClubsLocked(clubs: List<ClubSummary>, serverUrl: String) {
+        val key = scopedKey(KEY_SAVED_CLUBS, serverUrl)
+        clubsCache[key] = clubs
         val encoded = MiniJson.stringify(
-            updated.map { c ->
+            clubs.map { c ->
                 MiniJson.objOf(
                     "club_id" to c.clubId,
                     "name" to c.name,
