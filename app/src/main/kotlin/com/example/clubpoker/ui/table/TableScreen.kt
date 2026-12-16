@@ -4610,6 +4610,33 @@ private fun TableSettingsBottomSheet(
                 }
             }
 
+            if (isSeated) {
+                Text(
+                    text = "SEAT ACTIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                )
+                TableMenuActionRow(
+                    title = "Add Chips / Top Up",
+                    icon = Icons.Default.AddCircleOutline,
+                    tint = PokerColors.Gold,
+                    onClick = onOpenTopUp,
+                )
+                TableMenuActionRow(
+                    title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
+                    icon = Icons.Default.PauseCircleOutline,
+                    onClick = onToggleSitOut,
+                )
+                TableMenuActionRow(
+                    title = "Stand Up",
+                    icon = Icons.Default.DirectionsWalk,
+                    onClick = onStandUp,
+                )
+                HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
+            }
+
             // 1. Controls Mode
             Text(
                 text = "CONTROLS",
@@ -4734,33 +4761,6 @@ private fun TableSettingsBottomSheet(
                 checked = displayPrefs.hapticsEnabled,
                 onCheckedChange = onToggleHaptics,
             )
-
-            if (isSeated) {
-                HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
-                Text(
-                    text = "SEAT ACTIONS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp,
-                )
-                TableMenuActionRow(
-                    title = "Add Chips / Top Up",
-                    icon = Icons.Default.AddCircleOutline,
-                    tint = PokerColors.Gold,
-                    onClick = onOpenTopUp,
-                )
-                TableMenuActionRow(
-                    title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
-                    icon = Icons.Default.PauseCircleOutline,
-                    onClick = onToggleSitOut,
-                )
-                TableMenuActionRow(
-                    title = "Stand Up",
-                    icon = Icons.Default.DirectionsWalk,
-                    onClick = onStandUp,
-                )
-            }
 
             if (isFundingOwner || canManageFloor) {
                 HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
