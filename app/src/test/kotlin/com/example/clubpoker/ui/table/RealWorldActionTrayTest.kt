@@ -597,7 +597,7 @@ class RealWorldActionTrayTest {
             ),
         )
         assertEquals(
-            "Hold cards to peek",
+            "Double-tap: Auto-Check • Cards ↑: Check/Fold",
             computeRealFeltWhisperText(
                 isHeroTurn = false,
                 toCall = 0L,

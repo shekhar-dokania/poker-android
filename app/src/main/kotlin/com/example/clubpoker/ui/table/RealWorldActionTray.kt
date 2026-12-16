@@ -291,6 +291,8 @@ internal fun computeRealFeltWhisperText(
     !heroSeated -> "Tap any '+ Sit' seat to join the table"
     isHeroTurn && toCall == 0L -> "Double-tap to check • Wheel ↑ Bet • Cards ↑ Fold"
     isHeroTurn && toCall > 0L -> "Wheel ↑ Call/Raise • Cards ↑ Fold"
+    hasCards && street in listOf(Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER) ->
+        if (toCall == 0L) "Double-tap: Auto-Check • Cards ↑: Check/Fold" else "Wheel ↑: Auto-Call • Cards ↑: Fold"
     street == Street.SHOWDOWN && postHandRemainingMs > 0 -> "Next hand in ${formatCountdownSeconds(postHandRemainingMs)}s"
     street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
     hasCards -> "Hold cards to peek"
@@ -664,10 +666,13 @@ fun RealWorldSplitTableLayout(
             emptyList()
         }
     }
-    val wedges = remember(toCall, presets) { buildRadialPresetWedges(toCall, presets) }
+    val preActionActive = state.canShowPreActions() && hero != null && enabled
+    val wedges = remember(toCall, presets, state.isHeroTurn) {
+        if (state.isHeroTurn) buildRadialPresetWedges(toCall, presets) else emptyList()
+    }
 
-    val chipSpec = if (hero != null && state.isHeroTurn) {
-        computeRealWorldChipSpec(
+    val chipSpec = when {
+        hero != null && state.isHeroTurn -> computeRealWorldChipSpec(
             toCall = toCall,
             currentBet = state.currentBet,
             heroStack = hero.stack,
@@ -679,8 +684,19 @@ fun RealWorldSplitTableLayout(
             canRaise = canRaise,
             displayInBigBlinds = displayPrefs.displayInBigBlinds,
         )
-    } else {
-        null
+        preActionActive && toCall > 0L && hero != null -> computeRealWorldChipSpec(
+            toCall = toCall,
+            currentBet = state.currentBet,
+            heroStack = hero.stack,
+            selectedRaise = selectedRaise,
+            maxTotal = maxTotal,
+            maxStackTotal = maxStackTotal,
+            bigBlind = bbStep,
+            raiseMode = false,
+            canRaise = false,
+            displayInBigBlinds = displayPrefs.displayInBigBlinds,
+        )
+        else -> null
     }
 
     val scope = rememberCoroutineScope()
@@ -728,7 +744,7 @@ fun RealWorldSplitTableLayout(
     val showImBackCta = hero != null &&
         hero.status == SeatStatus.SITTING_OUT &&
         !state.tableTerminated
-    val canDoubleTapCheck = hero != null && state.isHeroTurn && toCall == 0L && enabled
+    val canDoubleTapCheck = hero != null && (state.isHeroTurn || preActionActive) && toCall == 0L && enabled
     fun triggerDoubleTapCheck(tapPos: Offset?) {
         if (!canDoubleTapCheck) return
         val nowMs = System.currentTimeMillis()
@@ -747,16 +763,22 @@ fun RealWorldSplitTableLayout(
                 matCheckRipple.snapTo(0f)
             }
         }
-        onAction(ActionKind.CHECK, 0L)
+        if (state.isHeroTurn) {
+            onAction(ActionKind.CHECK, 0L)
+        } else if (preActionActive && toCall == 0L) {
+            val nextKind = if (state.viewerPreAction == PreActionKind.PRE_ACTION_CHECK) {
+                PreActionKind.PRE_ACTION_NONE
+            } else {
+                PreActionKind.PRE_ACTION_CHECK
+            }
+            onSetPreAction(nextKind, 0L)
+        }
     }
     val showHeroTurnTimer = state.isHeroTurn && state.turnRemainingMs > 0
-    val preActionOptions = remember(state, displayPrefs.displayInBigBlinds) {
-        computePreActionOptions(state, displayPrefs.displayInBigBlinds)
-    }
-    val showPreActionBar = preActionOptions.isNotEmpty()
+    val hasQueuedPreAction = preActionActive && state.viewerPreAction != PreActionKind.PRE_ACTION_NONE
     val hasPrompt = showHeroTurnTimer ||
         showImBackCta ||
-        showPreActionBar ||
+        hasQueuedPreAction ||
         (state.ritOffered && isRitEligible) ||
         state.rabbitHuntAvailable ||
         showMuckPending
@@ -1016,14 +1038,18 @@ fun RealWorldSplitTableLayout(
                                 }
                             }
 
-                            if (showPreActionBar) {
-                                PreActionToggleBar(
-                                    options = preActionOptions,
+                            if (hasQueuedPreAction) {
+                                QueuedPreActionPill(
                                     viewerPreAction = state.viewerPreAction,
                                     viewerPreActionAmount = state.viewerPreActionAmount,
-                                    currentBet = state.currentBet,
-                                    hapticsEnabled = displayPrefs.hapticsEnabled,
-                                    onSelect = { opt -> onSetPreAction(opt.kind, opt.expectedBet) },
+                                    bigBlind = state.bigBlind.coerceAtLeast(1L),
+                                    displayInBigBlinds = displayPrefs.displayInBigBlinds,
+                                    onCancel = {
+                                        if (displayPrefs.hapticsEnabled) {
+                                            feedback.play(PokerCue.CARD_PEEK, playSound = false, playHaptic = true)
+                                        }
+                                        onSetPreAction(PreActionKind.PRE_ACTION_NONE, 0L)
+                                    },
                                 )
                             }
 
@@ -1252,8 +1278,24 @@ fun RealWorldSplitTableLayout(
                                     hapticsEnabled = displayPrefs.hapticsEnabled,
                                     soundEnabled = displayPrefs.soundEffectsEnabled,
                                     feedback = feedback,
-                                    canDragToFold = canDragToFold,
-                                    onFoldByMuck = { onAction(ActionKind.FOLD, 0L) },
+                                    canDragToFold = canDragToFold || preActionActive,
+                                    onFoldByMuck = {
+                                        if (state.isHeroTurn) {
+                                            onAction(ActionKind.FOLD, 0L)
+                                        } else if (preActionActive) {
+                                            val targetKind = if (toCall == 0L) {
+                                                PreActionKind.PRE_ACTION_CHECK_OR_FOLD
+                                            } else {
+                                                PreActionKind.PRE_ACTION_FOLD
+                                            }
+                                            val nextKind = if (state.viewerPreAction == targetKind) {
+                                                PreActionKind.PRE_ACTION_NONE
+                                            } else {
+                                                targetKind
+                                            }
+                                            onSetPreAction(nextKind, 0L)
+                                        }
+                                    },
                                     canDoubleTapCheck = canDoubleTapCheck,
                                     onDoubleTapCheck = { triggerDoubleTapCheck(null) },
                                     highlightedCards = heroWinningCards,
@@ -1480,7 +1522,16 @@ fun RealWorldSplitTableLayout(
                                 launch {
                                     wheelTossAlpha.animateTo(0f, tween(130))
                                 }.join()
-                                onAction(spec.actionKind, spec.commitAmount)
+                                if (state.isHeroTurn) {
+                                    onAction(spec.actionKind, spec.commitAmount)
+                                } else if (preActionActive && toCall > 0L) {
+                                    val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+                                        state.viewerPreActionAmount == state.currentBet
+                                    onSetPreAction(
+                                        if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
+                                        if (isSame) 0L else state.currentBet,
+                                    )
+                                }
                                 wheelDragX.snapTo(0f)
                                 wheelDragY.snapTo(0f)
                                 wheelTossAlpha.snapTo(1f)
@@ -1491,7 +1542,16 @@ fun RealWorldSplitTableLayout(
                                 wheelDragX.snapTo(0f)
                                 wheelDragY.snapTo(0f)
                             }
-                            onAction(spec.actionKind, spec.commitAmount)
+                            if (state.isHeroTurn) {
+                                onAction(spec.actionKind, spec.commitAmount)
+                            } else if (preActionActive && toCall > 0L) {
+                                val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+                                    state.viewerPreActionAmount == state.currentBet
+                                onSetPreAction(
+                                    if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
+                                    if (isSame) 0L else state.currentBet,
+                                )
+                            }
                         } else {
                             // Repositioned inside the action felt — persist new clamped normalized anchor!
                             val targetX = (restingWheelX + dx).coerceIn(minWheelX, maxWheelX)
@@ -1578,6 +1638,52 @@ fun RealWorldSplitTableLayout(
  *   - Drag sideways/downward inside the action felt repositions the wheel
  *   - Drag upward across the gold divider onto the table side tosses & commits the bet!
  */
+@Composable
+private fun QueuedPreActionPill(
+    viewerPreAction: PreActionKind,
+    viewerPreActionAmount: Long,
+    bigBlind: Long,
+    displayInBigBlinds: Boolean,
+    onCancel: () -> Unit,
+) {
+    val label = when (viewerPreAction) {
+        PreActionKind.PRE_ACTION_NONE -> ""
+        PreActionKind.PRE_ACTION_CHECK_OR_FOLD -> "AUTO: CHECK / FOLD"
+        PreActionKind.PRE_ACTION_CHECK -> "AUTO: CHECK"
+        PreActionKind.PRE_ACTION_FOLD -> "AUTO: FOLD"
+        PreActionKind.PRE_ACTION_CALL -> {
+            val amt = formatChipAmount(viewerPreActionAmount, bigBlind, displayInBigBlinds)
+            "AUTO: CALL $amt"
+        }
+        PreActionKind.PRE_ACTION_CALL_ANY -> "AUTO: CALL ANY"
+    }
+    if (label.isEmpty()) return
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xEB0B291E))
+            .border(1.2.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+            .clickable { onCancel() }
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = PokerColors.Gold,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+        Text(
+            text = "✕",
+            color = PokerColors.TextMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
 @Composable
 internal fun RadialBettingWheel(
     wheelSize: androidx.compose.ui.unit.Dp = 168.dp,
