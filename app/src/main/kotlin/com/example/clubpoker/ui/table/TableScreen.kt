@@ -1685,6 +1685,15 @@ private fun TableTopBar(
             }
         }
 
+        IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.Default.ReceiptLong,
+                contentDescription = "Table Ledger",
+                tint = PokerColors.Gold,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+
         IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(38.dp)) {
             Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
         }
