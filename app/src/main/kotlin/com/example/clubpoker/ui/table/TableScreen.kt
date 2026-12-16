@@ -236,7 +236,6 @@ fun TableScreen(
 
     var displayPrefs by remember { mutableStateOf(effectivePrefs.loadDisplayPrefs()) }
     val density = LocalDensity.current
-    var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var floorControlsOpen by remember { mutableStateOf(false) }
     var gameSettingsOpen by remember { mutableStateOf(false) }
@@ -418,8 +417,6 @@ fun TableScreen(
                 // 1. Compact Top Bar
                 TableTopBar(
                     state = state,
-                    menuOpen = menuOpen,
-                    onMenuToggle = { menuOpen = it },
                     onBack = onLeaveTable,
                     onOpenHandHistory = {
                         val historyTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
@@ -434,7 +431,6 @@ fun TableScreen(
                         showFairnessDialog = true
                     },
                     onOpenSettings = { settingsOpen = true },
-                    onOpenGrievance = onOpenGrievance,
                     onShareCode = {
                         val code = state.roomCode ?: state.tableIdOrCode
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -447,20 +443,8 @@ fun TableScreen(
                             viewModel.showNotice("No app available to share table link.")
                         }
                     },
-                    onStandUp = { viewModel.standUp() },
-                    onOpenTopUp = { topUpOpen = true },
-                    onToggleSitOut = {
-                        val sitting = state.heroSeat?.status == SeatStatus.SITTING_OUT
-                        viewModel.toggleSitOut(!sitting)
-                    },
-                    onTogglePause = { viewModel.togglePause() },
-                    onBombPot = { viewModel.queueBombPot() },
                     onToggleStraddle = { viewModel.toggleStraddle(!state.heroStraddleOptIn) },
-                    onOpenRefill = { viewModel.openRefillSheet() },
                     onOpenBuyinRequests = { buyinRequestsOpen = true },
-                    onOpenFloorControls = { floorControlsOpen = true },
-                    onOpenGameSettings = { gameSettingsOpen = true },
-                    onRequestTerminate = { showTerminateDialog = true },
                 )
 
                 // Dedicated non-overlapping top banner slot above the felt (never covers top seats)
@@ -913,6 +897,57 @@ fun TableScreen(
             onOpenRealFeltGuide = {
                 settingsOpen = false
                 showRealFeltGuide = true
+            },
+            isSeated = state.heroSeat != null,
+            isSittingOut = state.heroSeat?.status == SeatStatus.SITTING_OUT,
+            isFundingOwner = state.isFundingOwner,
+            canManageFloor = canManage,
+            isPaused = state.isPaused,
+            canTogglePause = !(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner),
+            onOpenTopUp = {
+                settingsOpen = false
+                topUpOpen = true
+            },
+            onToggleSitOut = {
+                settingsOpen = false
+                val sitting = state.heroSeat?.status == SeatStatus.SITTING_OUT
+                viewModel.toggleSitOut(!sitting)
+            },
+            onStandUp = {
+                settingsOpen = false
+                viewModel.standUp()
+            },
+            onOpenRefill = {
+                settingsOpen = false
+                viewModel.openRefillSheet()
+            },
+            onTogglePause = {
+                settingsOpen = false
+                viewModel.togglePause()
+            },
+            onOpenGameSettings = {
+                settingsOpen = false
+                gameSettingsOpen = true
+            },
+            onBombPot = {
+                settingsOpen = false
+                viewModel.queueBombPot()
+            },
+            onOpenFloorControls = {
+                settingsOpen = false
+                floorControlsOpen = true
+            },
+            onRequestTerminate = {
+                settingsOpen = false
+                showTerminateDialog = true
+            },
+            onOpenGrievance = {
+                settingsOpen = false
+                onOpenGrievance()
+            },
+            onLeaveTable = {
+                settingsOpen = false
+                onLeaveTable()
             },
         )
     }
@@ -1542,29 +1577,16 @@ internal fun formatShareTableMessage(serverUrl: String, code: String): String {
 @Composable
 private fun TableTopBar(
     state: TableUiState,
-    menuOpen: Boolean,
-    onMenuToggle: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpenHandHistory: () -> Unit,
     onOpenTableLedger: () -> Unit,
     onOpenFairness: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenGrievance: () -> Unit,
     onShareCode: () -> Unit,
-    onStandUp: () -> Unit,
-    onOpenTopUp: () -> Unit,
-    onToggleSitOut: () -> Unit,
-    onTogglePause: () -> Unit,
-    onBombPot: () -> Unit,
     onToggleStraddle: () -> Unit,
-    onOpenRefill: () -> Unit,
     onOpenBuyinRequests: () -> Unit,
-    onOpenFloorControls: () -> Unit,
-    onOpenGameSettings: () -> Unit,
-    onRequestTerminate: () -> Unit,
 ) {
     val canManage = state.canManageTable
-    val displayCode = formatCompactTableCode(state.roomCode, state.tableIdOrCode)
 
     Row(
         modifier = Modifier
@@ -1685,7 +1707,16 @@ private fun TableTopBar(
             }
         }
 
-        IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onShareCode, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Default.Share,
+                contentDescription = "Share Table",
+                tint = PokerColors.Gold,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(34.dp)) {
             Icon(
                 Icons.Default.ReceiptLong,
                 contentDescription = "Table Ledger",
@@ -1694,186 +1725,12 @@ private fun TableTopBar(
             )
         }
 
-        IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(20.dp))
+        IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(19.dp))
         }
 
-        IconButton(onClick = { onMenuToggle(true) }, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = PokerColors.TextPrimary)
-        }
-    }
-
-    if (menuOpen) {
-        TableActionsBottomSheet(
-            displayCode = displayCode,
-            isSeated = state.heroSeat != null,
-            isSittingOut = state.heroSeat?.status == SeatStatus.SITTING_OUT,
-            isFundingOwner = state.isFundingOwner,
-            canManage = canManage,
-            isPaused = state.isPaused,
-            canTogglePause = !(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner),
-            onDismiss = { onMenuToggle(false) },
-            onShareCode = { onMenuToggle(false); onShareCode() },
-            onOpenSettings = { onMenuToggle(false); onOpenSettings() },
-            onOpenTableLedger = { onMenuToggle(false); onOpenTableLedger() },
-            onOpenTopUp = { onMenuToggle(false); onOpenTopUp() },
-            onToggleSitOut = { onMenuToggle(false); onToggleSitOut() },
-            onStandUp = { onMenuToggle(false); onStandUp() },
-            onOpenGrievance = { onMenuToggle(false); onOpenGrievance() },
-            onOpenRefill = { onMenuToggle(false); onOpenRefill() },
-            onOpenFloorControls = { onMenuToggle(false); onOpenFloorControls() },
-            onOpenGameSettings = { onMenuToggle(false); onOpenGameSettings() },
-            onTogglePause = { onMenuToggle(false); onTogglePause() },
-            onBombPot = { onMenuToggle(false); onBombPot() },
-            onRequestTerminate = { onMenuToggle(false); onRequestTerminate() },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TableActionsBottomSheet(
-    displayCode: String,
-    isSeated: Boolean,
-    isSittingOut: Boolean,
-    isFundingOwner: Boolean,
-    canManage: Boolean,
-    isPaused: Boolean,
-    canTogglePause: Boolean,
-    onDismiss: () -> Unit,
-    onShareCode: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenTableLedger: () -> Unit,
-    onOpenTopUp: () -> Unit,
-    onToggleSitOut: () -> Unit,
-    onStandUp: () -> Unit,
-    onOpenGrievance: () -> Unit,
-    onOpenRefill: () -> Unit,
-    onOpenFloorControls: () -> Unit,
-    onOpenGameSettings: () -> Unit,
-    onTogglePause: () -> Unit,
-    onBombPot: () -> Unit,
-    onRequestTerminate: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Table Menu",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = PokerColors.TextPrimary,
-                )
-                TextButton(onClick = onDismiss) {
-                    Text("Done", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            TableMenuActionRow(
-                title = "Share Table Link ($displayCode)",
-                icon = Icons.Default.Share,
-                tint = PokerColors.Gold,
-                onClick = onShareCode,
-            )
-            TableMenuActionRow(
-                title = "Table Settings",
-                icon = Icons.Default.Settings,
-                onClick = onOpenSettings,
-            )
-            TableMenuActionRow(
-                title = "Table Ledger",
-                icon = Icons.Default.ReceiptLong,
-                onClick = onOpenTableLedger,
-            )
-
-            if (isSeated) {
-                HorizontalDivider(color = PokerColors.SurfaceElevated)
-                TableMenuActionRow(
-                    title = "Add Chips / Top Up",
-                    icon = Icons.Default.AddCircleOutline,
-                    tint = PokerColors.Gold,
-                    onClick = onOpenTopUp,
-                )
-                TableMenuActionRow(
-                    title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
-                    icon = Icons.Default.PauseCircleOutline,
-                    onClick = onToggleSitOut,
-                )
-                TableMenuActionRow(
-                    title = "Stand Up",
-                    icon = Icons.Default.DirectionsWalk,
-                    onClick = onStandUp,
-                )
-            }
-
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
-            TableMenuActionRow(
-                title = "Report Issue",
-                icon = Icons.Default.ReportProblem,
-                onClick = onOpenGrievance,
-            )
-
-            if (isFundingOwner) {
-                TableMenuActionRow(
-                    title = "Hosting Credits / Refill",
-                    icon = Icons.Default.AccountBalanceWallet,
-                    tint = PokerColors.Gold,
-                    onClick = onOpenRefill,
-                )
-            }
-
-            if (canManage) {
-                HorizontalDivider(color = PokerColors.SurfaceElevated)
-                if (canTogglePause) {
-                    TableMenuActionRow(
-                        title = if (isPaused) "Resume Table (Floor)" else "Pause Table (Floor)",
-                        icon = if (isPaused) Icons.Default.PlayCircleOutline else Icons.Default.PauseCircleOutline,
-                        onClick = onTogglePause,
-                    )
-                }
-                TableMenuActionRow(
-                    title = "Game Settings (Floor)",
-                    icon = Icons.Default.Tune,
-                    tint = PokerColors.Gold,
-                    onClick = onOpenGameSettings,
-                )
-                TableMenuActionRow(
-                    title = "Queue Bomb Pot (Floor)",
-                    icon = Icons.Default.LocalFireDepartment,
-                    tint = PokerColors.Gold,
-                    onClick = onBombPot,
-                )
-                TableMenuActionRow(
-                    title = "Floor Player Controls",
-                    icon = Icons.Default.AdminPanelSettings,
-                    onClick = onOpenFloorControls,
-                )
-                TableMenuActionRow(
-                    title = "Terminate Table",
-                    icon = Icons.Default.Cancel,
-                    tint = Color(0xFFFFB4AB),
-                    destructive = true,
-                    onClick = onRequestTerminate,
-                )
-            }
+        IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.Settings, contentDescription = "Table Settings", tint = PokerColors.TextPrimary, modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -4662,6 +4519,23 @@ private fun TableSettingsBottomSheet(
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onOpenRealFeltGuide: () -> Unit = {},
+    isSeated: Boolean = false,
+    isSittingOut: Boolean = false,
+    isFundingOwner: Boolean = false,
+    canManageFloor: Boolean = false,
+    isPaused: Boolean = false,
+    canTogglePause: Boolean = true,
+    onOpenTopUp: () -> Unit = {},
+    onToggleSitOut: () -> Unit = {},
+    onStandUp: () -> Unit = {},
+    onOpenRefill: () -> Unit = {},
+    onTogglePause: () -> Unit = {},
+    onOpenGameSettings: () -> Unit = {},
+    onBombPot: () -> Unit = {},
+    onOpenFloorControls: () -> Unit = {},
+    onRequestTerminate: () -> Unit = {},
+    onOpenGrievance: () -> Unit = {},
+    onLeaveTable: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -4859,6 +4733,105 @@ private fun TableSettingsBottomSheet(
                 subtitle = "Tactile vibration for turns & actions",
                 checked = displayPrefs.hapticsEnabled,
                 onCheckedChange = onToggleHaptics,
+            )
+
+            if (isSeated) {
+                HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
+                Text(
+                    text = "SEAT ACTIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                )
+                TableMenuActionRow(
+                    title = "Add Chips / Top Up",
+                    icon = Icons.Default.AddCircleOutline,
+                    tint = PokerColors.Gold,
+                    onClick = onOpenTopUp,
+                )
+                TableMenuActionRow(
+                    title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
+                    icon = Icons.Default.PauseCircleOutline,
+                    onClick = onToggleSitOut,
+                )
+                TableMenuActionRow(
+                    title = "Stand Up",
+                    icon = Icons.Default.DirectionsWalk,
+                    onClick = onStandUp,
+                )
+            }
+
+            if (isFundingOwner || canManageFloor) {
+                HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
+                Text(
+                    text = "HOST & FLOOR",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                )
+                if (isFundingOwner) {
+                    TableMenuActionRow(
+                        title = "Hosting Credits / Refill",
+                        icon = Icons.Default.AccountBalanceWallet,
+                        tint = PokerColors.Gold,
+                        onClick = onOpenRefill,
+                    )
+                }
+                if (canManageFloor) {
+                    if (canTogglePause) {
+                        TableMenuActionRow(
+                            title = if (isPaused) "Resume Table (Floor)" else "Pause Table (Floor)",
+                            icon = if (isPaused) Icons.Default.PlayCircleOutline else Icons.Default.PauseCircleOutline,
+                            onClick = onTogglePause,
+                        )
+                    }
+                    TableMenuActionRow(
+                        title = "Game Settings (Floor)",
+                        icon = Icons.Default.Tune,
+                        tint = PokerColors.Gold,
+                        onClick = onOpenGameSettings,
+                    )
+                    TableMenuActionRow(
+                        title = "Queue Bomb Pot (Floor)",
+                        icon = Icons.Default.LocalFireDepartment,
+                        tint = PokerColors.Gold,
+                        onClick = onBombPot,
+                    )
+                    TableMenuActionRow(
+                        title = "Floor Player Controls",
+                        icon = Icons.Default.AdminPanelSettings,
+                        onClick = onOpenFloorControls,
+                    )
+                    TableMenuActionRow(
+                        title = "Terminate Table",
+                        icon = Icons.Default.Cancel,
+                        tint = Color(0xFFFFB4AB),
+                        destructive = true,
+                        onClick = onRequestTerminate,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
+            Text(
+                text = "SUPPORT",
+                style = MaterialTheme.typography.labelSmall,
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+            )
+            TableMenuActionRow(
+                title = "Report Issue",
+                icon = Icons.Default.ReportProblem,
+                onClick = onOpenGrievance,
+            )
+            TableMenuActionRow(
+                title = "Leave Table",
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                tint = PokerColors.CrimsonFold,
+                onClick = onLeaveTable,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
