@@ -25,7 +25,12 @@ object ServerEnvironment {
         allowEnvSwitch: Boolean,
         defaultUrl: String,
     ): String {
-        val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
+        val rawClean = rawUrl?.trim()?.trimEnd('/').orEmpty()
+        val clean = when (rawClean.lowercase()) {
+            "https://club-poker-backend.fly.dev", "http://club-poker-backend.fly.dev" -> FLY_URL
+            "https://club-poker-sandbox.fly.dev", "http://club-poker-sandbox.fly.dev" -> FLY_SANDBOX_URL
+            else -> rawClean
+        }
         if (isDebug) {
             return clean.ifBlank { defaultUrl }
         }
