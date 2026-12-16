@@ -3329,12 +3329,23 @@ private fun SeatNode(
                         }
                     }
                 } else {
-                    repeat(seat.holeCardCount.coerceAtMost(4)) {
-                        PlayingCardView(
-                            card = null,
-                            width = cardLayout.cardWidth.dp,
-                            height = cardLayout.cardHeight.dp,
-                        )
+                    val count = seat.holeCardCount.coerceIn(0, 4)
+                    val fanAngles = if (count > 2) listOf(-9f, -3f, 3f, 9f) else listOf(0f, 0f)
+                    val fanArchY = if (count > 2) listOf(1f, 0f, 0f, 1f) else listOf(0f, 0f)
+                    repeat(count) { idx ->
+                        Box(
+                            modifier = Modifier
+                                .offset(y = (fanArchY.getOrElse(idx) { 0f }).dp)
+                                .graphicsLayer {
+                                    rotationZ = fanAngles.getOrElse(idx) { 0f }
+                                },
+                        ) {
+                            PlayingCardView(
+                                card = null,
+                                width = cardLayout.cardWidth.dp,
+                                height = cardLayout.cardHeight.dp,
+                            )
+                        }
                     }
                 }
             }
@@ -3380,18 +3391,25 @@ internal fun computeOpponentCardOverlayLayout(
 ): OpponentCardOverlayLayout {
     val clampedCount = cardCount.coerceIn(0, 4)
     val isMultiCard = clampedCount > 2
-    val cardSpacing = if (compact || isMultiCard || !isRevealed) 2f else 3f
+    val cardSpacing: Float
     val cardWidth: Float
     val cardHeight: Float
     if (isRevealed) {
         if (isMultiCard) {
-            cardWidth = if (compact) 26f else 32f
-            cardHeight = if (compact) 37f else 45f
+            cardSpacing = if (compact) -7f else -8f
+            cardWidth = if (compact) 26f else 30f
+            cardHeight = if (compact) 37f else 42f
         } else {
+            cardSpacing = if (compact) 2f else 3f
             cardWidth = if (compact) 36f else 44f
             cardHeight = if (compact) 50f else 62f
         }
+    } else if (isMultiCard) {
+        cardSpacing = if (compact) -10f else -11f
+        cardWidth = if (compact) 18f else 20f
+        cardHeight = if (compact) 25f else 28f
     } else {
+        cardSpacing = 2f
         cardWidth = if (compact) 22f else 26f
         cardHeight = if (compact) 30f else 36f
     }
