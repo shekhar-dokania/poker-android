@@ -31,18 +31,88 @@ data class ChatFeedItem(
     val timestampMs: Long = 0L,
 )
 
-val QUICK_REPLY_PHRASES: List<String> = listOf("Run it twice?", "One sec", "WP!", "Unlucky")
+val BANTER_PHRASES: List<String> = listOf(
+    "Run it twice?",
+    "WP!",
+    "Unlucky",
+    "One sec",
+    "What a river!",
+    "Show one?",
+    "Dealer, one time!",
+    "Let's gamble!",
+)
 
-enum class PresetReaction(val id: Int, val label: String) {
+val TROLLING_PHRASES: List<String> = listOf(
+    "Thanks for the chips!",
+    "Nice donation!",
+    "Did you misclick?",
+    "Don't tap the glass",
+    "Tank harder pls",
+    "I had 7-2",
+    "Call the clock!",
+    "Folded the winner",
+)
+
+val QUICK_REPLY_PHRASES: List<String> = BANTER_PHRASES + TROLLING_PHRASES
+
+enum class PresetReactionCategory(val title: String) {
+    STICKERS("Stickers"),
+    TROLLING("Trolling"),
+    REACTIONS("Reactions"),
+}
+
+enum class PresetReaction(val id: Int, val label: String, val stickerTitle: String? = null) {
     NICE_HAND(1, "Nice hand!"),
     GG(2, "GG"),
     FIRE(3, "🔥"),
     SWEAT(4, "😅"),
     COOL(5, "😎"),
-    SHIP_IT(6, "Ship it!");
+    SHIP_IT(6, "Ship it!"),
+    SHARK(7, "🦈"),
+    FISH(8, "🐟"),
+    BOMB(9, "💣"),
+    CLOVER(10, "🍀"),
+    MONEY_BAG(11, "💰"),
+    SOB(12, "😭"),
+    MIND_BLOWN(13, "🤯"),
+    CLAP(14, "👏"),
+    SICK(15, "Sick!"),
+    ALL_IN(16, "All in!"),
+    CLOWN(17, "🤡"),
+    HOOKED(18, "🎣"),
+    SALT(19, "🧂"),
+    YAWN(20, "🥱"),
+    FLYING_CASH(21, "💸"),
+    POPCORN(22, "🍿"),
+    BLUFF(23, "Bluff?"),
+    FOLD_CALL(24, "Fold!"),
+    // Custom animated GIF-style poker stickers
+    STICKER_SHIP_IT(25, "💰🚀", "Ship It!"),
+    STICKER_HOOKED(26, "🎣🐟", "Hooked!"),
+    STICKER_BLUFF_BUSTED(27, "🤡🎪", "Bluff Busted!"),
+    STICKER_DONATION(28, "💸👋", "Donation!"),
+    STICKER_TANK_CLOCK(29, "⏰🥱", "Tank Clock!"),
+    STICKER_DRAMA(30, "🍿🔥", "Drama!"),
+    STICKER_RIVER_MAGIC(31, "🃏✨", "River Magic!"),
+    STICKER_DINNER_TIME(32, "🦈🍽️", "Dinner Time!"),
+    STICKER_PRINTER(33, "🤑💎", "Printer!"),
+    STICKER_ICE_COLD(34, "🥶❄️", "Ice Cold!"),
+    STICKER_ONE_TIME(35, "🙏🍀", "One Time!"),
+    STICKER_RIP_STACK(36, "💀⚰️", "R.I.P. Stack");
+
+    val isAnimatedSticker: Boolean
+        get() = id >= 25
+
+    val category: PresetReactionCategory
+        get() = when {
+            id >= 25 -> PresetReactionCategory.STICKERS
+            id >= 17 -> PresetReactionCategory.TROLLING
+            else -> PresetReactionCategory.REACTIONS
+        }
 
     companion object {
         fun labelFor(id: Int): String = entries.firstOrNull { it.id == id }?.label ?: "👏"
+        fun fromLabel(text: String): PresetReaction? = entries.firstOrNull { it.label == text }
     }
 }
 

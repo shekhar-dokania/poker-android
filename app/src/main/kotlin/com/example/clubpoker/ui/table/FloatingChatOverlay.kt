@@ -42,7 +42,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,12 +54,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -438,7 +445,7 @@ private fun QuickReactionBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PresetReaction.entries.forEach { reaction ->
+            PresetReaction.entries.filterNot { it.isAnimatedSticker }.forEach { reaction ->
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -542,6 +549,7 @@ internal fun OneHandedChatSheet(
     val haptic = LocalHapticFeedback.current
     var draft by remember { mutableStateOf("") }
     var moderationFeedback by remember { mutableStateOf<String?>(null) }
+    var pickerOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
         if (messages.isNotEmpty()) {
@@ -580,7 +588,7 @@ internal fun OneHandedChatSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 310.dp, max = 385.dp)
+                .heightIn(min = 310.dp, max = if (pickerOpen) 450.dp else 385.dp)
                 .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 4.dp),
@@ -715,7 +723,7 @@ internal fun OneHandedChatSheet(
                 }
             }
 
-            // Thumb-zone Quick-Send Strip: Preset reactions + quick reply phrases
+            // Thumb-zone Quick-Send Strip: Compact 1-tap reactions & banter
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -723,7 +731,7 @@ internal fun OneHandedChatSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PresetReaction.entries.forEach { reaction ->
+                PresetReaction.entries.filterNot { it.isAnimatedSticker }.forEach { reaction ->
                     QuickChip(
                         label = reaction.label,
                         isAccent = true,
@@ -735,7 +743,7 @@ internal fun OneHandedChatSheet(
                         },
                     )
                 }
-                QUICK_REPLY_PHRASES.forEach { phrase ->
+                BANTER_PHRASES.forEach { phrase ->
                     QuickChip(
                         label = phrase,
                         isAccent = false,
@@ -749,6 +757,18 @@ internal fun OneHandedChatSheet(
                 }
             }
 
+            if (pickerOpen) {
+                PokerStickerGridTray(
+                    onSendReaction = { reaction ->
+                        if (hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSendReaction(reaction)
+                        pickerOpen = false
+                    },
+                )
+            }
+
             // Bottom Compose Bar
             Row(
                 modifier = Modifier
@@ -757,6 +777,27 @@ internal fun OneHandedChatSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (pickerOpen) PokerColors.Gold else Color(0xFF173026))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), CircleShape)
+                        .clickable {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            pickerOpen = !pickerOpen
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (pickerOpen) Icons.Default.Keyboard else Icons.Default.EmojiEmotions,
+                        contentDescription = "Stickers and trolling reactions",
+                        tint = if (pickerOpen) Color(0xFF1A1304) else PokerColors.Gold,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(120) },
@@ -922,12 +963,17 @@ private fun ChatBubbleRow(
                     }
                 }
             }
-            Text(
-                text = item.text,
-                color = if (item.isReaction) PokerColors.Gold else Color.White,
-                fontSize = 13.sp,
-                fontWeight = if (item.isReaction) FontWeight.Bold else FontWeight.Normal,
-            )
+            val sticker = remember(item.text) { PresetReaction.fromLabel(item.text)?.takeIf { it.isAnimatedSticker } }
+            if (sticker != null) {
+                AnimatedPokerSticker(sticker = sticker, compact = false, modifier = Modifier.padding(vertical = 2.dp))
+            } else {
+                Text(
+                    text = item.text,
+                    color = if (item.isReaction) PokerColors.Gold else Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = if (item.isReaction) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
         }
     }
 }
@@ -935,4 +981,144 @@ private fun ChatBubbleRow(
 private fun formatChatTimestamp(timestampMs: Long): String {
     if (timestampMs <= 0L) return ""
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PokerStickerGridTray(
+    onSendReaction: (PresetReaction) -> Unit,
+) {
+    val stickers = PresetReaction.entries.filter { it.isAnimatedSticker }
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0B1611))
+            .border(1.dp, PokerColors.Gold.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        maxItemsInEachRow = 4,
+    ) {
+        stickers.forEach { sticker ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0E1D17))
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .clickable { onSendReaction(sticker) }
+                    .padding(vertical = 5.dp, horizontal = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedPokerSticker(sticker = sticker, compact = true)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AnimatedPokerSticker(
+    sticker: PresetReaction,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "pokerSticker_${sticker.id}")
+    val durationMs = when (sticker) {
+        PresetReaction.STICKER_TANK_CLOCK, PresetReaction.STICKER_ICE_COLD -> 350
+        PresetReaction.STICKER_BLUFF_BUSTED, PresetReaction.STICKER_RIP_STACK -> 420
+        else -> 650
+    }
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMs, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "stickerPulse",
+    )
+    val scale = 0.94f + 0.18f * progress
+    val rotation = when (sticker) {
+        PresetReaction.STICKER_BLUFF_BUSTED,
+        PresetReaction.STICKER_TANK_CLOCK,
+        PresetReaction.STICKER_ICE_COLD,
+        PresetReaction.STICKER_RIP_STACK -> -7f + 14f * progress
+        PresetReaction.STICKER_DONATION -> 6f - 12f * progress
+        else -> 0f
+    }
+    val offsetY = when (sticker) {
+        PresetReaction.STICKER_SHIP_IT,
+        PresetReaction.STICKER_RIVER_MAGIC,
+        PresetReaction.STICKER_ONE_TIME -> (2f - 6f * progress).dp
+        PresetReaction.STICKER_HOOKED,
+        PresetReaction.STICKER_DRAMA,
+        PresetReaction.STICKER_DINNER_TIME,
+        PresetReaction.STICKER_PRINTER -> (1f - 4f * progress).dp
+        else -> 0.dp
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = sticker.label,
+            fontSize = if (compact) 19.sp else 26.sp,
+            modifier = Modifier
+                .offset(y = offsetY)
+                .scale(scale)
+                .rotate(rotation),
+        )
+        sticker.stickerTitle?.let { title ->
+            Text(
+                text = title.uppercase(),
+                color = PokerColors.Gold,
+                fontSize = if (compact) 8.5.sp else 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.3.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SeatAnimatedStickerPill(sticker: PresetReaction) {
+    val transition = rememberInfiniteTransition(label = "seatSticker_${sticker.id}")
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(450, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "seatStickerPulse",
+    )
+    Row(
+        modifier = Modifier
+            .wrapContentWidth(unbounded = true)
+            .clip(RoundedCornerShape(999.dp))
+            .background(PokerColors.Gold)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = sticker.label,
+            fontSize = 11.sp,
+            modifier = Modifier.scale(pulse),
+        )
+        sticker.stickerTitle?.let { title ->
+            Text(
+                text = title,
+                color = Color.Black,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
 }

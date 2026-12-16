@@ -3168,14 +3168,19 @@ private fun SeatNode(
         // 3. Floating Overhead Pill (Reactions, RIT vote, & Live All-In Equity)
         val floatingPill: (@Composable () -> Unit)? = when {
             reactionText != null -> ({
-                Box(
-                    modifier = Modifier
-                        .wrapContentWidth(unbounded = true)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PokerColors.Gold)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    Text(reactionText, color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                val sticker = PresetReaction.fromLabel(reactionText)?.takeIf { it.isAnimatedSticker }
+                if (sticker != null) {
+                    SeatAnimatedStickerPill(sticker = sticker)
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .wrapContentWidth(unbounded = true)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PokerColors.Gold)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(reactionText, color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
                 }
             })
             ritChoice != null -> ({
