@@ -1429,17 +1429,19 @@ fun RealWorldSplitTableLayout(
                         }
                     },
                     onCenterDragEnd = { dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
+                        val isAllInCommit = state.isHeroTurn && spec.actionKind == ActionKind.ALL_IN
                         val finalCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
                         val flickVelThreshold = with(density) { 720.dp.toPx() }
                         val flickMinDist = with(density) { 24.dp.toPx() }
-                        val committedByDragOrFlick = isWheelBetDraggedOntoTable(finalCenterY, dividerYPx) ||
-                            isUpwardFlickCommit(
-                                dx = dx,
-                                dy = dy,
-                                upwardVelocityPxPerSec = upwardVelocityPxPerSec,
-                                velocityThresholdPxPerSec = flickVelThreshold,
-                                minUpwardDistancePx = flickMinDist,
-                            )
+                        val draggedOverTable = isWheelBetDraggedOntoTable(finalCenterY, dividerYPx)
+                        val flickCommitted = !isAllInCommit && isUpwardFlickCommit(
+                            dx = dx,
+                            dy = dy,
+                            upwardVelocityPxPerSec = upwardVelocityPxPerSec,
+                            velocityThresholdPxPerSec = flickVelThreshold,
+                            minUpwardDistancePx = flickMinDist,
+                        )
+                        val committedByDragOrFlick = draggedOverTable || flickCommitted
                         wheelDragBanner = null
                         wheelOverTable = false
 
@@ -1468,6 +1470,20 @@ fun RealWorldSplitTableLayout(
                                 wheelDragX.snapTo(0f)
                                 wheelDragY.snapTo(0f)
                                 wheelTossAlpha.snapTo(1f)
+                            }
+                        } else if (wasQuickTap && isAllInCommit) {
+                            // Misclick safeguard: All-In requires physically dragging the wheel onto the table
+                            if (displayPrefs.hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            wheelDragBanner = "Drag wheel onto table to go All-In"
+                            scope.launch {
+                                wheelDragX.snapTo(0f)
+                                wheelDragY.snapTo(0f)
+                                kotlinx.coroutines.delay(1500L)
+                                if (wheelDragBanner == "Drag wheel onto table to go All-In") {
+                                    wheelDragBanner = null
+                                }
                             }
                         } else if (wasQuickTap) {
                             feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)

@@ -2428,25 +2428,60 @@ private fun PortraitPokerFelt(
                 }
             }
             if (state.street != Street.SHOWDOWN || state.potTotal > 0L) {
-                Box(
-                    modifier = Modifier
-                        .scale(potScale)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x99000000))
-                        .border(
-                            width = if (state.isAllInRunout) 2.dp else 1.dp,
-                            color = sweatBorderColor,
-                            shape = RoundedCornerShape(999.dp),
-                        )
-                        .clickable { onToggleBigBlinds() }
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = "POT ${formatChipAmount(state.potTotal, state.bigBlind, displayPrefs.displayInBigBlinds)}",
-                        color = PokerColors.Gold,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .scale(potScale)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x99000000))
+                            .border(
+                                width = if (state.isAllInRunout) 2.dp else 1.dp,
+                                color = sweatBorderColor,
+                                shape = RoundedCornerShape(999.dp),
+                            )
+                            .clickable { onToggleBigBlinds() }
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "POT ${formatChipAmount(state.potTotal, state.bigBlind, displayPrefs.displayInBigBlinds)}",
+                            color = PokerColors.Gold,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp,
+                        )
+                    }
+                    if (state.pots.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            state.pots.forEachIndexed { idx, pot ->
+                                val potLabel = if (idx == 0) "Main" else "Side $idx"
+                                val potAmt = formatChipAmount(pot.amount, state.bigBlind, displayPrefs.displayInBigBlinds)
+                                val bg = if (idx == 0) Color(0xD10B291E) else Color(0xD1291E0B)
+                                val border = (if (idx == 0) PokerColors.Gold else Color(0xFFF59E0B)).copy(alpha = 0.55f)
+                                val fg = if (idx == 0) PokerColors.Gold else Color(0xFFFCD34D)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(bg)
+                                        .border(1.dp, border, RoundedCornerShape(999.dp))
+                                        .clickable { onToggleBigBlinds() }
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = "$potLabel $potAmt",
+                                        color = fg,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

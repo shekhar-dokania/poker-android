@@ -152,6 +152,28 @@ internal fun isCardMuckFlick(
  * - Show 1 / Show 2: flips only the chosen card face-up while keeping the other hidden if `hidePref` is on.
  * - Show Both / mandatory showdown reveal / winning combo: reveals all cards (`hideByDefault = false`).
  */
+internal data class OrderedHoleCard(
+    val originalIndex: Int,
+    val card: PokerCard,
+)
+
+/**
+ * Arranges PLO hole cards (> 2 cards) with pairs/trips/quads grouped first (highest rank first),
+ * followed by remaining singletons high-to-low, while preserving [OrderedHoleCard.originalIndex]
+ * for ShowMask bitmasks.
+ */
+internal fun orderHoleCardsForDisplay(cards: List<PokerCard>): List<OrderedHoleCard> {
+    val indexed = cards.mapIndexed { idx, c -> OrderedHoleCard(idx, c) }
+    if (cards.size <= 2) return indexed
+    val rankCounts = cards.groupingBy { it.rankIndex }.eachCount()
+    return indexed.sortedWith(
+        compareByDescending<OrderedHoleCard> { rankCounts[it.card.rankIndex] ?: 0 }
+            .thenByDescending { it.card.rankIndex }
+            .thenByDescending { it.card.suitIndex }
+            .thenBy { it.originalIndex },
+    )
+}
+
 internal fun resolveHeroShowdownCardVisibility(
     hideByDefaultPref: Boolean,
     heroAlreadyShown: Boolean,
@@ -430,8 +452,10 @@ fun PeekableHoleCardTray(
                     }
                 } else if (quickTapEligible && selectableForShowState) {
                     lastQuickTapReleaseMs = 0L
+                    val orderedCards = orderHoleCardsForDisplay(cards)
                     val w = size.width.coerceAtLeast(1)
-                    val idx = ((startPos.x / w.toFloat()) * cards.size).toInt().coerceIn(0, cards.lastIndex)
+                    val displayIdx = ((startPos.x / w.toFloat()) * orderedCards.size).toInt().coerceIn(0, orderedCards.lastIndex)
+                    val idx = orderedCards[displayIdx].originalIndex
                     if ((alreadyShownMaskState and (1 shl idx)) == 0) {
                         if (hapticsEnabledState) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -530,15 +554,18 @@ fun PeekableHoleCardTray(
                 ) {
                     val baseFan = fanAngleDeg ?: if (isTwoCard) 3.5f else 0f
                     val midIdx = (cards.size - 1) / 2f
-                    cards.forEachIndexed { idx, card ->
+                    val orderedCards = orderHoleCardsForDisplay(cards)
+                    orderedCards.forEachIndexed { displayIdx, entry ->
+                        val idx = entry.originalIndex
+                        val card = entry.card
                         val tilt = if (cards.size > 1 && baseFan > 0f) {
-                            val norm = (idx - midIdx) / midIdx.coerceAtLeast(1f)
+                            val norm = (displayIdx - midIdx) / midIdx.coerceAtLeast(1f)
                             norm * baseFan
                         } else {
                             0f
                         }
                         val arcDropY = if (cards.size > 1 && baseFan > 4f) {
-                            val norm = abs(idx - midIdx) / midIdx.coerceAtLeast(1f)
+                            val norm = abs(displayIdx - midIdx) / midIdx.coerceAtLeast(1f)
                             (norm * 6f).dp
                         } else {
                             0.dp
@@ -573,7 +600,7 @@ fun PeekableHoleCardTray(
                                 peekProgressProvider = cardPeekProvider,
                                 peelCorner = peelCorner,
                                 showCornerCue = false,
-                                showTopRightIndex = isTwoCard && idx == cards.lastIndex,
+                                showTopRightIndex = isTwoCard && displayIdx == cards.lastIndex,
                                 highlighted = inCombo || isSelectedToShow,
                                 isMultiCard = !isTwoCard,
                                 width = cardW,
