@@ -2472,9 +2472,16 @@ private fun PortraitPokerFelt(
                     else -> emptySet()
                 }
             }
-            val sweatSlotsB = remember(state.isAllInRunout, state.boardA.size, state.boardB.size) {
+            val sweatSlotsB = remember(state.isAllInRunout, state.ritDecision, state.street, state.boardA.size, state.boardB.size) {
                 if (!state.isAllInRunout) emptySet()
-                else if (state.boardB.isNotEmpty() && state.boardB.size < 5 && (state.boardA.size == 5 || state.boardA.size == state.boardB.size)) {
+                else if (state.ritDecision == com.example.clubpoker.proto.RitDecisionKind.TWICE) {
+                    when {
+                        state.boardA.size == 5 && state.boardB.size == 1 && state.street == Street.TURN -> setOf(4)
+                        state.boardB.size == 3 -> setOf(3)
+                        state.boardB.size == 4 -> setOf(4)
+                        else -> emptySet()
+                    }
+                } else if (state.boardB.isNotEmpty() && state.boardB.size < 5 && (state.boardA.size == 5 || state.boardA.size == state.boardB.size)) {
                     when (state.boardB.size) {
                         0 -> setOf(0, 1, 2)
                         3 -> setOf(3)
@@ -2569,10 +2576,10 @@ private fun PortraitPokerFelt(
             if (hasDualBoard) {
                 val winCardsB = state.winningCardsBoardB
                 val hasWinComboB = winCardsB.isNotEmpty()
-                val boardBOffset = if (state.boardB.size >= 3 || (state.isDoubleBoard && state.ritDecision != com.example.clubpoker.proto.RitDecisionKind.TWICE)) {
-                    0
-                } else {
-                    (5 - state.boardB.size).coerceAtLeast(0)
+                val boardBOffset = when {
+                    state.boardB.size >= 3 || (state.isDoubleBoard && state.ritDecision != com.example.clubpoker.proto.RitDecisionKind.TWICE) -> 0
+                    state.boardB.size == 1 && state.street == Street.TURN -> 3
+                    else -> (5 - state.boardB.size).coerceAtLeast(0)
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
