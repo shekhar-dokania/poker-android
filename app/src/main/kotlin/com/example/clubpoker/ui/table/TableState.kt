@@ -250,6 +250,7 @@ fun computePreActionOptions(state: TableUiState, displayInBigBlinds: Boolean): L
     val toCall = (state.currentBet - hero.streetBet).coerceAtLeast(0L)
     return if (toCall == 0L) {
         listOf(
+            PreActionOption(PreActionKind.PRE_ACTION_FOLD, "Fold", 0L),
             PreActionOption(PreActionKind.PRE_ACTION_CHECK_OR_FOLD, "Check / Fold", 0L),
             PreActionOption(PreActionKind.PRE_ACTION_CHECK, "Check", 0L),
             PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),

@@ -1004,12 +1004,16 @@ internal fun resolvePreActionToggle(
     kind: PreActionKind,
     expectedBet: Long = 0L,
 ): Pair<PreActionKind, Long>? {
+    val toCall = (state.currentBet - (state.heroSeat?.streetBet ?: 0L)).coerceAtLeast(0L)
     val isSameNonStaleKind = kind == state.viewerPreAction &&
         (kind != PreActionKind.PRE_ACTION_CALL || state.viewerPreActionAmount >= state.currentBet)
+    val isFoldAliasToggleOff = toCall > 0L && (
+        (kind == PreActionKind.PRE_ACTION_FOLD && state.viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD) ||
+            (kind == PreActionKind.PRE_ACTION_CHECK_OR_FOLD && state.viewerPreAction == PreActionKind.PRE_ACTION_FOLD)
+        )
     val isToggleOff = kind == PreActionKind.PRE_ACTION_NONE ||
         isSameNonStaleKind ||
-        (kind == PreActionKind.PRE_ACTION_FOLD && state.viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD) ||
-        (kind == PreActionKind.PRE_ACTION_CHECK_OR_FOLD && state.viewerPreAction == PreActionKind.PRE_ACTION_FOLD)
+        isFoldAliasToggleOff
     return if (isToggleOff) {
         PreActionKind.PRE_ACTION_NONE to 0L
     } else {

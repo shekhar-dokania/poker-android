@@ -292,7 +292,7 @@ internal fun computeRealFeltWhisperText(
     isHeroTurn && toCall == 0L -> "Double-tap to check • Wheel ↑ Bet • Cards ↑ Fold"
     isHeroTurn && toCall > 0L -> "Wheel ↑ Call/Raise • Cards ↑ Fold"
     hasCards && street in listOf(Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER) ->
-        if (toCall == 0L) "Double-tap: Auto-Check • Cards ↑: Check/Fold" else "Wheel ↑: Auto-Call • Cards ↑: Fold"
+        if (toCall == 0L) "Double-tap: Auto-Check • Cards ↑: Fold" else "Wheel ↑: Auto-Call • Cards ↑: Fold"
     street == Street.SHOWDOWN && postHandRemainingMs > 0 -> "Next hand in ${formatCountdownSeconds(postHandRemainingMs)}s"
     street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
     hasCards -> "Hold cards to peek"
@@ -1283,15 +1283,10 @@ fun RealWorldSplitTableLayout(
                                         if (state.isHeroTurn) {
                                             onAction(ActionKind.FOLD, 0L)
                                         } else if (preActionActive) {
-                                            val targetKind = if (toCall == 0L) {
-                                                PreActionKind.PRE_ACTION_CHECK_OR_FOLD
-                                            } else {
-                                                PreActionKind.PRE_ACTION_FOLD
-                                            }
-                                            val nextKind = if (state.viewerPreAction == targetKind) {
+                                            val nextKind = if (state.viewerPreAction == PreActionKind.PRE_ACTION_FOLD) {
                                                 PreActionKind.PRE_ACTION_NONE
                                             } else {
-                                                targetKind
+                                                PreActionKind.PRE_ACTION_FOLD
                                             }
                                             onSetPreAction(nextKind, 0L)
                                         }
@@ -2099,12 +2094,13 @@ internal fun isPreActionOptionSelected(
     viewerPreAction: PreActionKind,
     viewerPreActionAmount: Long,
     currentBet: Long,
+    allowCheckOrFoldAlias: Boolean = true,
 ): Boolean = when (option.kind) {
     PreActionKind.PRE_ACTION_CALL ->
         viewerPreAction == PreActionKind.PRE_ACTION_CALL && viewerPreActionAmount >= currentBet
     PreActionKind.PRE_ACTION_FOLD ->
         viewerPreAction == PreActionKind.PRE_ACTION_FOLD ||
-            viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD
+            (allowCheckOrFoldAlias && viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD)
     else -> viewerPreAction == option.kind
 }
 
@@ -2125,12 +2121,14 @@ internal fun PreActionToggleBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val allowCheckOrFoldAlias = options.none { it.kind == PreActionKind.PRE_ACTION_CHECK_OR_FOLD }
         options.forEach { option ->
             val selected = isPreActionOptionSelected(
                 option = option,
                 viewerPreAction = viewerPreAction,
                 viewerPreActionAmount = viewerPreActionAmount,
                 currentBet = currentBet,
+                allowCheckOrFoldAlias = allowCheckOrFoldAlias,
             )
             val isFold = option.kind == PreActionKind.PRE_ACTION_FOLD
             val bgColor = when {

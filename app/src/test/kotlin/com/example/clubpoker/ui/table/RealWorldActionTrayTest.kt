@@ -597,7 +597,7 @@ class RealWorldActionTrayTest {
             ),
         )
         assertEquals(
-            "Double-tap: Auto-Check • Cards ↑: Check/Fold",
+            "Double-tap: Auto-Check • Cards ↑: Fold",
             computeRealFeltWhisperText(
                 isHeroTurn = false,
                 toCall = 0L,
@@ -726,6 +726,7 @@ class RealWorldActionTrayTest {
         val freeOpts = computePreActionOptions(freeCheckState, displayInBigBlinds = false)
         assertEquals(
             listOf(
+                PreActionOption(PreActionKind.PRE_ACTION_FOLD, "Fold", 0L),
                 PreActionOption(PreActionKind.PRE_ACTION_CHECK_OR_FOLD, "Check / Fold", 0L),
                 PreActionOption(PreActionKind.PRE_ACTION_CHECK, "Check", 0L),
                 PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),
@@ -819,6 +820,15 @@ class RealWorldActionTrayTest {
             resolvePreActionToggle(
                 base.copy(viewerPreAction = PreActionKind.PRE_ACTION_FOLD),
                 PreActionKind.PRE_ACTION_CHECK_OR_FOLD,
+                0L,
+            ),
+        )
+        // When toCall == 0, PRE_ACTION_FOLD and PRE_ACTION_CHECK_OR_FOLD are distinct and switch instead of toggling off
+        assertEquals(
+            PreActionKind.PRE_ACTION_FOLD to 0L,
+            resolvePreActionToggle(
+                base.copy(currentBet = 20L, viewerPreAction = PreActionKind.PRE_ACTION_CHECK_OR_FOLD),
+                PreActionKind.PRE_ACTION_FOLD,
                 0L,
             ),
         )
