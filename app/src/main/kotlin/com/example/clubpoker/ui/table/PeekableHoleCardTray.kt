@@ -195,6 +195,10 @@ fun PeekableHoleCardTray(
     cardSpacing: Dp? = null,
     fanAngleDeg: Float? = null,
     showPeekHint: Boolean = true,
+    selectableForShow: Boolean = false,
+    selectedShowMask: Int = 0,
+    alreadyShownMask: Int = 0,
+    onToggleShowCardIndex: ((Int) -> Unit)? = null,
     onCardInteractionChanged: (peekProgress: Float, isFolding: Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
@@ -223,6 +227,9 @@ fun PeekableHoleCardTray(
     val soundEnabledState by rememberUpdatedState(soundEnabled)
     val onFoldByMuckState by rememberUpdatedState(onFoldByMuck)
     val onDoubleTapCheckState by rememberUpdatedState(onDoubleTapCheck)
+    val selectableForShowState by rememberUpdatedState(selectableForShow)
+    val alreadyShownMaskState by rememberUpdatedState(alreadyShownMask)
+    val onToggleShowCardIndexState by rememberUpdatedState(onToggleShowCardIndex)
     val onCardInteractionChangedState by rememberUpdatedState(onCardInteractionChanged)
 
     val peekProgress = remember(handId) { Animatable(if (hideByDefault) 0f else 1f) }
@@ -269,7 +276,7 @@ fun PeekableHoleCardTray(
     val gestureModifier = Modifier.pointerInput(handId) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            if (!hideByDefaultState && !canDragToFoldState && !canDoubleTapCheckState) {
+            if (!hideByDefaultState && !canDragToFoldState && !canDoubleTapCheckState && !selectableForShowState) {
                 return@awaitEachGesture
             }
             val startPos = down.position
@@ -402,9 +409,8 @@ fun PeekableHoleCardTray(
                         )
                     )
                 val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
-                val wasQuickTap = !shouldFold &&
-                    canDoubleTapCheckState &&
-                    isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
+                val quickTapEligible = !shouldFold && isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
+                val wasQuickTap = quickTapEligible && canDoubleTapCheckState
                 muckDragging = false
                 muckCommitted = false
                 if (shouldFold) {
@@ -421,6 +427,25 @@ fun PeekableHoleCardTray(
                         muckOffsetY.snapTo(0f)
                         muckAlpha.snapTo(1f)
                         peekProgress.snapTo(if (hideByDefaultState) 0f else 1f)
+                    }
+                } else if (quickTapEligible && selectableForShowState) {
+                    lastQuickTapReleaseMs = 0L
+                    val w = size.width.coerceAtLeast(1)
+                    val idx = ((startPos.x / w.toFloat()) * cards.size).toInt().coerceIn(0, cards.lastIndex)
+                    if ((alreadyShownMaskState and (1 shl idx)) == 0) {
+                        if (hapticsEnabledState) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onToggleShowCardIndexState?.invoke(idx)
+                    }
+                    scope.launch {
+                        peekProgress.animateTo(
+                            targetValue = if (hideByDefaultState) 0f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        )
                     }
                 } else if (wasQuickTap) {
                     if (isDoubleTapWithinWindow(lastQuickTapReleaseMs, lastUptimeMs)) {
@@ -522,14 +547,24 @@ fun PeekableHoleCardTray(
                         val inCombo = hasHighlight && card.raw in highlightedCards
                         val comboDimmed = hasHighlight && !inCombo
                         val isForcedRevealed = idx in forcedRevealedIndices
-                        val cardPeekProvider: () -> Float = if (isForcedRevealed) {
+                        val isSelectedToShow = selectableForShow && ((selectedShowMask and (1 shl idx)) != 0)
+                        val isAlreadyShown = selectableForShow && ((alreadyShownMask and (1 shl idx)) != 0)
+                        val cardPeekProvider: () -> Float = if (isForcedRevealed || isSelectedToShow || isAlreadyShown) {
                             { 1f }
                         } else {
                             { peekProgress.value }
                         }
+                        val liftDp by androidx.compose.animation.core.animateDpAsState(
+                            targetValue = if (isSelectedToShow) (-10).dp else 0.dp,
+                            animationSpec = spring(
+                                dampingRatio = 0.78f,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "show_card_lift",
+                        )
                         Box(
                             modifier = Modifier
-                                .offset(y = arcDropY + if (inCombo) (-6).dp else 0.dp)
+                                .offset(y = arcDropY + (if (inCombo) (-6).dp else 0.dp) + liftDp)
                                 .alpha(if (comboDimmed) 0.45f else 1f),
                         ) {
                             PeelableHoleCard(
@@ -539,7 +574,7 @@ fun PeekableHoleCardTray(
                                 peelCorner = peelCorner,
                                 showCornerCue = false,
                                 showTopRightIndex = isTwoCard && idx == cards.lastIndex,
-                                highlighted = inCombo,
+                                highlighted = inCombo || isSelectedToShow,
                                 isMultiCard = !isTwoCard,
                                 width = cardW,
                                 height = cardH,
@@ -548,6 +583,21 @@ fun PeekableHoleCardTray(
                                 delayMs = idx * 65L,
                                 rotationDeg = tilt,
                             )
+                            if (isSelectedToShow || isAlreadyShown) {
+                                Text(
+                                    text = if (isSelectedToShow) "SHOW" else "SHOWN",
+                                    color = if (isSelectedToShow) Color(0xFF1A1304) else Color.White,
+                                    fontSize = if (isSelectedToShow) 8.5.sp else 8.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = (-7).dp)
+                                        .graphicsLayer { rotationZ = tilt }
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isSelectedToShow) PokerColors.Gold else Color(0xFF166534))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                     }
                 }

@@ -3737,11 +3737,12 @@ private fun HeroZone(
     val hasCardsInHand = hero.holeCards.isNotEmpty() || hero.holeCardCount > 0
 
     val heroAlreadyShown = hero.seat in state.showdownRevealedSeats
-    val showMuckPending = state.street == Street.SHOWDOWN &&
-        hero.status != SeatStatus.SITTING_OUT &&
-        hasCardsInHand &&
-        !heroAlreadyShown &&
-        state.showMuckDecidedHandId != state.handId
+    val showMuckPending = computeShowMuckPending(state, hero)
+    val alreadyShownMask = computeShowMuckRevealedMask(state)
+    var selectedShowMask by remember(state.handId) { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(showMuckPending) {
+        if (!showMuckPending) selectedShowMask = 0
+    }
     val heroMucked = state.street == Street.SHOWDOWN &&
         state.showMuckDecidedHandId == state.handId &&
         state.showMuckChoice == ShowMask.MUCK
@@ -3823,57 +3824,17 @@ private fun HeroZone(
         }
         if (showMuckPending) {
             val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
-            val isPlo = state.variant == com.example.clubpoker.proto.GameVariant.PLO4 || hero.holeCards.size > 2
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                if (postSecs > 0) {
-                    Text(
-                        text = "Show Cards? • ${postSecs}s",
-                        color = PokerColors.Gold,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { onShowCards(ShowMask.MUCK, 0) },
-                        label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { onShowCards(ShowMask.BOTH, 0) },
-                        label = { Text("Show All", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { onShowCards(ShowMask.FIRST, 0) },
-                        label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { onShowCards(ShowMask.SECOND, 0) },
-                        label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    )
-                    if (isPlo) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { onShowCards(ShowMask.CUSTOM, 0b0100) },
-                            label = { Text("Show 3", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = { onShowCards(ShowMask.CUSTOM, 0b1000) },
-                            label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                        )
-                    }
-                }
-            }
+            val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
+            ShowMuckPickerBar(
+                postSecs = postSecs,
+                cardCount = cardCount.coerceIn(2, 4),
+                selectedShowMask = selectedShowMask,
+                alreadyShownMask = alreadyShownMask,
+                onShowCards = { mask, customMask ->
+                    onShowCards(mask, customMask)
+                    selectedShowMask = 0
+                },
+            )
         }
 
         if (hero.stack == 0L &&
@@ -3928,6 +3889,12 @@ private fun HeroZone(
                 onFoldByMuck = onFoldByMuck,
                 highlightedCards = heroWinningCards,
                 forcedRevealedIndices = forcedRevealed,
+                selectableForShow = showMuckPending,
+                selectedShowMask = selectedShowMask,
+                alreadyShownMask = alreadyShownMask,
+                onToggleShowCardIndex = { idx ->
+                    selectedShowMask = selectedShowMask xor (1 shl idx)
+                },
                 cardWidth = if (isPlo) 44.dp else 60.dp,
                 cardHeight = if (isPlo) 62.dp else 86.dp,
                 cardSpacing = if (isPlo) 3.dp else (-10).dp,

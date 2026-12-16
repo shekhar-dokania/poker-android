@@ -461,9 +461,26 @@ class TableViewModel(
     }
 
     fun showCards(mask: ShowMask, customMask: Int = 0) {
-        val currentHandId = _uiState.value.handId
+        val currentState = _uiState.value
+        val currentHandId = currentState.handId
         ws.sendShowCards(currentHandId, mask, customMask)
-        val suffix = if (_uiState.value.isTerminating) "Table closing..." else "Next hand dealing..."
+        val cardCount = (currentState.heroSeat?.holeCards?.size ?: 2).coerceIn(2, 4)
+        val allMask = (1 shl cardCount) - 1
+        val existingMask = if (currentState.showMuckDecidedHandId == currentHandId) currentState.showMuckCustomMask else 0
+        val addedBits = when (mask) {
+            ShowMask.MUCK -> 0
+            ShowMask.BOTH -> allMask
+            ShowMask.FIRST -> 0b0001
+            ShowMask.SECOND -> 0b0010
+            ShowMask.CUSTOM -> customMask
+        }
+        val nextMask = (existingMask or addedBits) and allMask
+        val resolvedChoice = when {
+            mask == ShowMask.MUCK -> ShowMask.MUCK
+            nextMask == allMask -> ShowMask.BOTH
+            else -> ShowMask.CUSTOM
+        }
+        val suffix = if (currentState.isTerminating) "Table closing..." else "Next hand dealing..."
         val banner = if (mask == ShowMask.MUCK) {
             "You mucked • $suffix"
         } else {
@@ -471,8 +488,8 @@ class TableViewModel(
         }
         _uiState.update {
             it.copy(
-                showMuckChoice = mask,
-                showMuckCustomMask = customMask,
+                showMuckChoice = resolvedChoice,
+                showMuckCustomMask = nextMask,
                 showMuckDecidedHandId = currentHandId,
                 lastActionBanner = banner,
             )

@@ -244,6 +244,22 @@ fun TableUiState.canShowPreActions(): Boolean {
     return actingSeat != null && actingSeat != hero.seat
 }
 
+fun computeShowMuckRevealedMask(state: TableUiState): Int {
+    if (state.street != Street.SHOWDOWN || state.showMuckDecidedHandId != state.handId) return 0
+    return state.showMuckCustomMask
+}
+
+fun computeShowMuckPending(state: TableUiState, hero: SeatView?): Boolean {
+    if (hero == null || state.street != Street.SHOWDOWN || hero.status == SeatStatus.SITTING_OUT) return false
+    val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
+    if (cardCount <= 0) return false
+    if (hero.seat in state.showdownRevealedSeats) return false
+    if (state.showMuckDecidedHandId == state.handId && state.showMuckChoice == com.example.clubpoker.proto.ShowMask.MUCK) return false
+    val allMask = (1 shl cardCount.coerceAtMost(4)) - 1
+    val revealedMask = computeShowMuckRevealedMask(state)
+    return (revealedMask and allMask) != allMask
+}
+
 fun computePreActionOptions(state: TableUiState, displayInBigBlinds: Boolean): List<PreActionOption> {
     if (!state.canShowPreActions()) return emptyList()
     val hero = state.heroSeat ?: return emptyList()

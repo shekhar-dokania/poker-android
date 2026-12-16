@@ -706,6 +706,7 @@ fun RealWorldSplitTableLayout(
     var matTapOffset by remember { mutableStateOf(Offset.Zero) }
     var lastDoubleTapCheckMs by remember(state.handId) { mutableLongStateOf(0L) }
     var tier1HeightPx by remember { mutableStateOf(0) }
+    var selectedShowMask by remember(state.handId) { mutableStateOf(0) }
 
     // Live wheel drag state (for repositioning inside action felt OR dragging onto table to bet)
     val wheelDragX = remember { Animatable(0f) }
@@ -725,12 +726,11 @@ fun RealWorldSplitTableLayout(
     val isRitEligible = hero != null && (state.ritEligibleSeats.isEmpty() || hero.seat in state.ritEligibleSeats)
     val hasCardsInHand = hero != null && (hero.holeCards.isNotEmpty() || hero.holeCardCount > 0)
     val heroAlreadyShown = hero != null && hero.seat in state.showdownRevealedSeats
-    val showMuckPending = hero != null &&
-        state.street == Street.SHOWDOWN &&
-        hero.status != SeatStatus.SITTING_OUT &&
-        hasCardsInHand &&
-        !heroAlreadyShown &&
-        state.showMuckDecidedHandId != state.handId
+    val showMuckPending = computeShowMuckPending(state, hero)
+    val alreadyShownMask = computeShowMuckRevealedMask(state)
+    androidx.compose.runtime.LaunchedEffect(showMuckPending) {
+        if (!showMuckPending) selectedShowMask = 0
+    }
     val heroMucked = hero != null &&
         state.street == Street.SHOWDOWN &&
         state.showMuckDecidedHandId == state.handId &&
@@ -1150,87 +1150,19 @@ fun RealWorldSplitTableLayout(
                                 }
                             }
 
-                            if (showMuckPending) {
+                            if (showMuckPending && hero != null) {
                                 val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
-                                val isPlo = state.variant == com.example.clubpoker.proto.GameVariant.PLO4 ||
-                                    hero.holeCards.size > 2
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    if (postSecs > 0) {
-                                        Text(
-                                            text = "Show Cards? • ${postSecs}s",
-                                            color = PokerColors.Gold,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .horizontalScroll(rememberScrollState())
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(Color(0xCC091913))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        val chipColors = FilterChipDefaults.filterChipColors(
-                                            containerColor = Color(0xFF132E23),
-                                            labelColor = Color.White,
-                                        )
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { onShowCards(ShowMask.MUCK, 0) },
-                                            colors = chipColors,
-                                            label = { Text("Muck", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                            modifier = Modifier.height(28.dp),
-                                        )
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { onShowCards(ShowMask.BOTH, 0) },
-                                            colors = chipColors,
-                                            label = {
-                                                Text(
-                                                    text = "Show All",
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                )
-                                            },
-                                            modifier = Modifier.height(28.dp),
-                                        )
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { onShowCards(ShowMask.FIRST, 0) },
-                                            colors = chipColors,
-                                            label = { Text("Show 1", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                            modifier = Modifier.height(28.dp),
-                                        )
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { onShowCards(ShowMask.SECOND, 0) },
-                                            colors = chipColors,
-                                            label = { Text("Show 2", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                            modifier = Modifier.height(28.dp),
-                                        )
-                                        if (isPlo) {
-                                            FilterChip(
-                                                selected = false,
-                                                onClick = { onShowCards(ShowMask.CUSTOM, 0b0100) },
-                                                colors = chipColors,
-                                                label = { Text("Show 3", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                                modifier = Modifier.height(28.dp),
-                                            )
-                                            FilterChip(
-                                                selected = false,
-                                                onClick = { onShowCards(ShowMask.CUSTOM, 0b1000) },
-                                                colors = chipColors,
-                                                label = { Text("Show 4", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                                modifier = Modifier.height(28.dp),
-                                            )
-                                        }
-                                    }
-                                }
+                                val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
+                                ShowMuckPickerBar(
+                                    postSecs = postSecs,
+                                    cardCount = cardCount.coerceIn(2, 4),
+                                    selectedShowMask = selectedShowMask,
+                                    alreadyShownMask = alreadyShownMask,
+                                    onShowCards = { mask, customMask ->
+                                        onShowCards(mask, customMask)
+                                        selectedShowMask = 0
+                                    },
+                                )
                             }
                         }
                     }
@@ -1279,6 +1211,12 @@ fun RealWorldSplitTableLayout(
                                     soundEnabled = displayPrefs.soundEffectsEnabled,
                                     feedback = feedback,
                                     canDragToFold = canDragToFold || preActionActive,
+                                    selectableForShow = showMuckPending,
+                                    selectedShowMask = selectedShowMask,
+                                    alreadyShownMask = alreadyShownMask,
+                                    onToggleShowCardIndex = { idx ->
+                                        selectedShowMask = selectedShowMask xor (1 shl idx)
+                                    },
                                     onFoldByMuck = {
                                         if (state.isHeroTurn) {
                                             onAction(ActionKind.FOLD, 0L)
@@ -2102,6 +2040,98 @@ internal fun isPreActionOptionSelected(
         viewerPreAction == PreActionKind.PRE_ACTION_FOLD ||
             (allowCheckOrFoldAlias && viewerPreAction == PreActionKind.PRE_ACTION_CHECK_OR_FOLD)
     else -> viewerPreAction == option.kind
+}
+
+@Composable
+internal fun ShowMuckPickerBar(
+    postSecs: Int,
+    cardCount: Int,
+    selectedShowMask: Int,
+    alreadyShownMask: Int,
+    onShowCards: (ShowMask, Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val allMask = (1 shl cardCount.coerceIn(2, 4)) - 1
+    val unshownMask = allMask and alreadyShownMask.inv()
+    val effectiveSelection = selectedShowMask and unshownMask
+    val selectedCount = Integer.bitCount(effectiveSelection)
+    val unshownCount = Integer.bitCount(unshownMask)
+
+    val primaryTitle = when {
+        selectedCount == 0 -> if (alreadyShownMask != 0) "Show Rest" else "Show All"
+        selectedCount == unshownCount && alreadyShownMask == 0 -> "Show All"
+        selectedCount == 1 -> "Show 1 Card"
+        else -> "Show $selectedCount Cards"
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = if (postSecs > 0) "Tap cards to show • ${postSecs}s" else "Tap cards to show",
+            color = PokerColors.Gold,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xE0091913))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF132E23))
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+                    .clickable { onShowCards(ShowMask.MUCK, 0) }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Muck",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(PokerColors.Gold)
+                    .clickable {
+                        if (selectedCount == 0) {
+                            if (alreadyShownMask != 0) {
+                                onShowCards(ShowMask.CUSTOM, unshownMask)
+                            } else {
+                                onShowCards(ShowMask.BOTH, 0)
+                            }
+                        } else {
+                            onShowCards(ShowMask.CUSTOM, effectiveSelection)
+                        }
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = primaryTitle,
+                    color = Color(0xFF1A1304),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
 }
 
 @Composable
