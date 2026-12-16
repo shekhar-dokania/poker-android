@@ -2427,25 +2427,27 @@ private fun PortraitPokerFelt(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .scale(potScale)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x99000000))
-                    .border(
-                        width = if (state.isAllInRunout) 2.dp else 1.dp,
-                        color = sweatBorderColor,
-                        shape = RoundedCornerShape(999.dp),
+            if (state.street != Street.SHOWDOWN || state.potTotal > 0L) {
+                Box(
+                    modifier = Modifier
+                        .scale(potScale)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x99000000))
+                        .border(
+                            width = if (state.isAllInRunout) 2.dp else 1.dp,
+                            color = sweatBorderColor,
+                            shape = RoundedCornerShape(999.dp),
+                        )
+                        .clickable { onToggleBigBlinds() }
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "POT ${formatChipAmount(state.potTotal, state.bigBlind, displayPrefs.displayInBigBlinds)}",
+                        color = PokerColors.Gold,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
                     )
-                    .clickable { onToggleBigBlinds() }
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = "POT ${formatChipAmount(state.potTotal, state.bigBlind, displayPrefs.displayInBigBlinds)}",
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                )
+                }
             }
 
             // Board A (up to 5 casino-legible cards; scaled cleanly on 7-9max & compact viewports to avoid side-seat collisions)
@@ -2651,37 +2653,15 @@ private fun PortraitPokerFelt(
                 }
             }
 
-            // Winner summary at showdown only (mid-hand actions are shown visually via chips & felt animations)
+            // Compact Showdown Result Card (replaces duplicate winner + hand description rows)
             if (state.street == Street.SHOWDOWN) {
-                state.lastActionBanner?.let { banner ->
-                    Text(
-                        text = banner,
-                        color = Color(0xFFE6F4EE),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                    )
-                }
-            }
-
-            // Showdown winning hand pill (e.g. "Full House, Aces full of Kings")
-            state.winningHandSummary?.let { handDesc ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xCC0D2E20))
-                        .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 10.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = handDesc,
-                        color = PokerColors.SignalGood,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                ShowdownResultCard(
+                    awards = state.lastAwards,
+                    seats = state.seats,
+                    bigBlind = state.bigBlind.coerceAtLeast(1L),
+                    displayInBigBlinds = displayPrefs.displayInBigBlinds,
+                    fallbackBanner = state.lastActionBanner,
+                )
             }
 
             // Paused Table overlay card OR Deal Next Hand CTA
@@ -3221,8 +3201,8 @@ private fun SeatNode(
                 SeatStatus.SITTING_OUT,
                 SeatStatus.DISCONNECTED,
             )
-            val seatTbBadge = if (isHero && !isActing) formatSeatTimebankChipBadge(seat.timebankChips) else null
-            if (hasStatusTag || seatTbBadge != null) {
+            val seatTbBadge = if (isHero && !isActing && wonAmount == 0L) formatSeatTimebankChipBadge(seat.timebankChips) else null
+            if (wonAmount > 0L || hasStatusTag || seatTbBadge != null) {
                 Row(
                     modifier = Modifier
                         .offset(y = (-2).dp)
@@ -3230,7 +3210,25 @@ private fun SeatNode(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (hasStatusTag) {
+                    if (wonAmount > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.EmeraldAction)
+                                .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = "+${formatChipAmount(wonAmount, bigBlind, displayPrefs.displayInBigBlinds)}",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else if (hasStatusTag) {
                         SeatStatusTag(seat = seat, topPad = false)
                     }
                     if (seatTbBadge != null) {
@@ -3256,7 +3254,7 @@ private fun SeatNode(
             }
         }
 
-        // 3. Floating Overhead Pill (Reactions & Showdown Payout only — no action text banners)
+        // 3. Floating Overhead Pill (Reactions, RIT vote, & Live All-In Equity)
         val floatingPill: (@Composable () -> Unit)? = when {
             reactionText != null -> ({
                 Box(
@@ -3267,25 +3265,6 @@ private fun SeatNode(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(reactionText, color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            })
-            wonAmount > 0L -> ({
-                Box(
-                    modifier = Modifier
-                        .wrapContentWidth(unbounded = true)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(PokerColors.EmeraldAction)
-                        .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = "+${formatChipAmount(wonAmount, bigBlind, displayPrefs.displayInBigBlinds)}",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
                 }
             })
             ritChoice != null -> ({
@@ -3477,6 +3456,104 @@ internal fun actingSeatAlpha(
     hasActiveActor: Boolean,
     wonAmount: Long,
 ): Float = if (isActing || isHero || wonAmount > 0L || !hasActiveActor || isFolded) 1f else 0.80f
+
+@Composable
+private fun ShowdownResultCard(
+    awards: List<com.example.clubpoker.proto.BoardPotAward>,
+    seats: List<SeatView>,
+    bigBlind: Long,
+    displayInBigBlinds: Boolean,
+    fallbackBanner: String?,
+) {
+    fun winnerNames(seatIndices: List<Int>): String = seatIndices.joinToString(", ") { idx ->
+        val raw = seats.firstOrNull { it.seat == idx }?.displayName?.trim().orEmpty()
+        if (raw.isEmpty()) "Seat ${idx + 1}" else raw.substringBefore(' ')
+    }
+
+    @Composable
+    fun ShowdownRow(runTag: String?, award: com.example.clubpoker.proto.BoardPotAward) {
+        val names = winnerNames(award.winnerSeats)
+        val amt = formatChipAmount(award.amountEach, bigBlind, displayInBigBlinds)
+        val desc = award.handDescription.trim()
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (runTag != null) {
+                Text(
+                    text = runTag,
+                    color = PokerColors.Gold,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = "$names +$amt",
+                color = Color.White,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            if (desc.isNotEmpty()) {
+                Text(
+                    text = "· $desc",
+                    color = PokerColors.SignalGood,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    val board0 = awards.firstOrNull { it.boardIndex == 0 }
+    val board1 = awards.firstOrNull { it.boardIndex == 1 }
+    when {
+        board0 != null && board1 != null -> {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xB8000000))
+                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                ShowdownRow(runTag = "R1", award = board0)
+                ShowdownRow(runTag = "R2", award = board1)
+            }
+        }
+        awards.isNotEmpty() -> {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xB8000000))
+                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                ShowdownRow(runTag = null, award = awards.first())
+            }
+        }
+        !fallbackBanner.isNullOrBlank() -> {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xA6000000))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = fallbackBanner,
+                    color = Color(0xFFE6F4EE),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun RitChoiceSeatPill(choice: com.example.clubpoker.proto.RitChoiceKind) {
