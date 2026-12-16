@@ -158,18 +158,33 @@ internal data class OrderedHoleCard(
 )
 
 /**
- * Arranges PLO hole cards (> 2 cards) with pairs/trips/quads grouped first (highest rank first),
- * followed by remaining singletons high-to-low, while preserving [OrderedHoleCard.originalIndex]
- * for ShowMask bitmasks.
+ * Arranges PLO hole cards (> 2 cards) for instant comprehension:
+ * - If any pairs/trips/quads exist: groups matching ranks together (multiplicity desc, rank desc).
+ * - If all ranks are distinct (no pairs/trips): groups suited cards together (suit count desc,
+ *   strongest card in suit desc, then rank desc), which also orders rainbow hands by sequence.
+ * Always preserves [OrderedHoleCard.originalIndex] for ShowMask bitmasks.
  */
 internal fun orderHoleCardsForDisplay(cards: List<PokerCard>): List<OrderedHoleCard> {
     val indexed = cards.mapIndexed { idx, c -> OrderedHoleCard(idx, c) }
     if (cards.size <= 2) return indexed
     val rankCounts = cards.groupingBy { it.rankIndex }.eachCount()
+    val hasPairs = rankCounts.values.any { it >= 2 }
+    if (hasPairs) {
+        return indexed.sortedWith(
+            compareByDescending<OrderedHoleCard> { rankCounts[it.card.rankIndex] ?: 0 }
+                .thenByDescending { it.card.rankIndex }
+                .thenByDescending { it.card.suitIndex }
+                .thenBy { it.originalIndex },
+        )
+    }
+    val suitCounts = cards.groupingBy { it.suitIndex }.eachCount()
+    val suitMaxRank = cards.groupBy { it.suitIndex }
+        .mapValues { (_, list) -> list.maxOf { it.rankIndex } }
     return indexed.sortedWith(
-        compareByDescending<OrderedHoleCard> { rankCounts[it.card.rankIndex] ?: 0 }
-            .thenByDescending { it.card.rankIndex }
+        compareByDescending<OrderedHoleCard> { suitCounts[it.card.suitIndex] ?: 0 }
+            .thenByDescending { suitMaxRank[it.card.suitIndex] ?: -1 }
             .thenByDescending { it.card.suitIndex }
+            .thenByDescending { it.card.rankIndex }
             .thenBy { it.originalIndex },
     )
 }
