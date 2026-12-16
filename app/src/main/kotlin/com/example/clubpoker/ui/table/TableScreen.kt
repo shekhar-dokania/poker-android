@@ -3276,9 +3276,9 @@ private fun SeatNode(
             else -> null
         }
 
-        // 2. Opponent hole cards rendered ON TOP of avatar, clamped within arena bounds; folded seats never show cards
-        val hasOpponentCards = !isHero && seat.status != SeatStatus.FOLDED && (seat.holeCards.isNotEmpty() || seat.holeCardCount > 0)
-        val hasRevealedOpponentCards = !isHero && seat.status != SeatStatus.FOLDED && seat.holeCards.isNotEmpty()
+        // 2. Opponent hole cards rendered ON TOP of avatar, clamped within arena bounds; folded seats only show cards if voluntarily revealed
+        val hasOpponentCards = !isHero && (seat.holeCards.isNotEmpty() || (seat.status != SeatStatus.FOLDED && seat.holeCardCount > 0))
+        val hasRevealedOpponentCards = !isHero && seat.holeCards.isNotEmpty()
         val visibleCardCount = if (hasRevealedOpponentCards) seat.holeCards.size else seat.holeCardCount.coerceIn(0, 4)
         val cardLayout = computeOpponentCardOverlayLayout(
             seatCenterX = seatCenterX,
@@ -3297,7 +3297,7 @@ private fun SeatNode(
                     .offset(x = cardLayout.cardsOffsetX.dp, y = cardLayout.cardsOffsetY.dp)
                     .wrapContentWidth(unbounded = true)
                     .graphicsLayer {
-                        alpha = seatAlpha
+                        alpha = if (hasRevealedOpponentCards) 1f else seatAlpha
                         clip = false
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
@@ -3357,7 +3357,7 @@ private fun SeatNode(
                     .align(Alignment.TopCenter)
                     .offset(x = cardLayout.pillOffsetX.dp, y = cardLayout.pillOffsetY.dp)
                     .graphicsLayer {
-                        alpha = seatAlpha
+                        alpha = if (hasRevealedOpponentCards) 1f else seatAlpha
                         clip = false
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
