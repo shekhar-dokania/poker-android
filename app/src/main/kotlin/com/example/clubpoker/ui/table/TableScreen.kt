@@ -246,6 +246,7 @@ fun TableScreen(
     var bottomControlsHeightPx by remember { mutableStateOf(0) }
     var avatarPickerOpen by remember { mutableStateOf(false) }
     var buyInSeatTarget by remember { mutableStateOf<Int?>(null) }
+    var heroSeatActionsOpen by remember { mutableStateOf(false) }
     var topUpOpen by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
     val canManage = state.canManageTable
@@ -526,7 +527,7 @@ fun TableScreen(
                                 displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
                             },
                             onTapEmptySeat = { seatIdx -> buyInSeatTarget = seatIdx },
-                            onTapHeroSeat = { topUpOpen = true },
+                            onTapHeroSeat = { heroSeatActionsOpen = true },
                             onTapOpponentSeat = { seat -> selectedManageSeat = seat },
                             onDealNextHand = { viewModel.startHand() },
                             onResumeTable = { viewModel.pauseTable(false) },
@@ -795,6 +796,30 @@ fun TableScreen(
         )
     }
 
+    // Hero Seat Actions Modal Sheet
+    val heroForSeatActions = state.heroSeat
+    if (heroSeatActionsOpen && heroForSeatActions != null) {
+        HeroSeatActionSheet(
+            seat = heroForSeatActions,
+            displayName = heroForSeatActions.displayName.ifBlank { heroDisplayName.ifBlank { "You" } },
+            avatarId = currentAvatarId ?: heroForSeatActions.avatarId,
+            onDismiss = { heroSeatActionsOpen = false },
+            onTopUp = {
+                heroSeatActionsOpen = false
+                topUpOpen = true
+            },
+            onToggleSitOut = {
+                heroSeatActionsOpen = false
+                val sitting = heroForSeatActions.status == SeatStatus.SITTING_OUT
+                viewModel.toggleSitOut(!sitting)
+            },
+            onStandUp = {
+                heroSeatActionsOpen = false
+                viewModel.standUp()
+            },
+        )
+    }
+
     // Top-Up / Rebuy Modal Sheet
     val heroForTopUp = state.heroSeat
     if (topUpOpen && heroForTopUp != null) {
@@ -898,25 +923,10 @@ fun TableScreen(
                 settingsOpen = false
                 showRealFeltGuide = true
             },
-            isSeated = state.heroSeat != null,
-            isSittingOut = state.heroSeat?.status == SeatStatus.SITTING_OUT,
             isFundingOwner = state.isFundingOwner,
             canManageFloor = canManage,
             isPaused = state.isPaused,
             canTogglePause = !(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner),
-            onOpenTopUp = {
-                settingsOpen = false
-                topUpOpen = true
-            },
-            onToggleSitOut = {
-                settingsOpen = false
-                val sitting = state.heroSeat?.status == SeatStatus.SITTING_OUT
-                viewModel.toggleSitOut(!sitting)
-            },
-            onStandUp = {
-                settingsOpen = false
-                viewModel.standUp()
-            },
             onOpenRefill = {
                 settingsOpen = false
                 viewModel.openRefillSheet()
@@ -4519,15 +4529,10 @@ private fun TableSettingsBottomSheet(
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onOpenRealFeltGuide: () -> Unit = {},
-    isSeated: Boolean = false,
-    isSittingOut: Boolean = false,
     isFundingOwner: Boolean = false,
     canManageFloor: Boolean = false,
     isPaused: Boolean = false,
     canTogglePause: Boolean = true,
-    onOpenTopUp: () -> Unit = {},
-    onToggleSitOut: () -> Unit = {},
-    onStandUp: () -> Unit = {},
     onOpenRefill: () -> Unit = {},
     onTogglePause: () -> Unit = {},
     onOpenGameSettings: () -> Unit = {},
@@ -4608,33 +4613,6 @@ private fun TableSettingsBottomSheet(
                         color = PokerColors.Gold,
                     )
                 }
-            }
-
-            if (isSeated) {
-                Text(
-                    text = "SEAT ACTIONS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp,
-                )
-                TableMenuActionRow(
-                    title = "Add Chips / Top Up",
-                    icon = Icons.Default.AddCircleOutline,
-                    tint = PokerColors.Gold,
-                    onClick = onOpenTopUp,
-                )
-                TableMenuActionRow(
-                    title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
-                    icon = Icons.Default.PauseCircleOutline,
-                    onClick = onToggleSitOut,
-                )
-                TableMenuActionRow(
-                    title = "Stand Up",
-                    icon = Icons.Default.DirectionsWalk,
-                    onClick = onStandUp,
-                )
-                HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
             }
 
             // 1. Controls Mode
@@ -5054,6 +5032,100 @@ private fun ManagerSeatActionSheet(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HeroSeatActionSheet(
+    seat: SeatView,
+    displayName: String,
+    avatarId: String?,
+    onDismiss: () -> Unit,
+    onTopUp: () -> Unit,
+    onToggleSitOut: () -> Unit,
+    onStandUp: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isSittingOut = seat.status == SeatStatus.SITTING_OUT
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = PokerColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PokerAvatarBadge(
+                    avatarId = avatarId,
+                    displayName = displayName,
+                    size = 42.dp,
+                    borderColor = PokerColors.Gold,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.TextPrimary,
+                        )
+                        if (isSittingOut) {
+                            Text(
+                                text = "SITTING OUT",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PokerColors.Gold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PokerColors.Gold.copy(alpha = 0.16f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Seat ${seat.seat + 1} • Stack: ${seat.stack} chips",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.Gold,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+
+            TableMenuActionRow(
+                title = if (seat.stack == 0L) "Rebuy Chips" else "Add Chips / Top Up",
+                icon = Icons.Default.AddCircleOutline,
+                tint = PokerColors.Gold,
+                onClick = onTopUp,
+            )
+            TableMenuActionRow(
+                title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
+                icon = Icons.Default.PauseCircleOutline,
+                tint = if (isSittingOut) PokerColors.Gold else PokerColors.TextPrimary,
+                onClick = onToggleSitOut,
+            )
+            TableMenuActionRow(
+                title = "Stand Up",
+                icon = Icons.Default.DirectionsWalk,
+                onClick = onStandUp,
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }
