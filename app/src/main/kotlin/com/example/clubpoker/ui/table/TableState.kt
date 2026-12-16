@@ -10,6 +10,8 @@ import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.proto.PotView
 import com.example.clubpoker.proto.PreActionKind
+import com.example.clubpoker.proto.RitChoiceKind
+import com.example.clubpoker.proto.RitDecisionKind
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.proto.ServerEnvelope
@@ -112,6 +114,8 @@ data class TableUiState(
     val ritOffered: Boolean = false,
     val ritRemainingMs: Int = 0,
     val ritEligibleSeats: List<Int> = emptyList(),
+    val ritChoices: Map<Int, RitChoiceKind> = emptyMap(),
+    val ritDecision: RitDecisionKind = RitDecisionKind.NONE,
     val rabbitHuntAvailable: Boolean = false,
     val rabbitHuntCards: List<PokerCard> = emptyList(),
     val allowUtgStraddle: Boolean = false,
@@ -338,7 +342,9 @@ object TableStateReducer {
                     minRaiseTo = s.minRaiseTo,
                     ritOffered = s.ritOffered,
                     ritRemainingMs = s.ritRemainingMs,
-                    ritEligibleSeats = if (!s.ritOffered) emptyList() else state.ritEligibleSeats,
+                    ritEligibleSeats = if (!s.ritOffered) emptyList() else if (s.ritChoices.isNotEmpty()) s.ritChoices.map { it.seat } else state.ritEligibleSeats,
+                    ritChoices = if (s.ritOffered) s.ritChoices.associate { it.seat to it.choice } else emptyMap(),
+                    ritDecision = s.ritDecision,
                     rabbitHuntAvailable = s.rabbitHuntAvailable,
                     allowUtgStraddle = s.allowUtgStraddle,
                     allowMississippiStraddle = s.allowMississippiStraddle,
@@ -496,6 +502,8 @@ object TableStateReducer {
             ritOffered = false,
             ritRemainingMs = 0,
             ritEligibleSeats = emptyList(),
+            ritChoices = emptyMap(),
+            ritDecision = RitDecisionKind.NONE,
             rabbitHuntAvailable = false,
             rabbitHuntCards = emptyList(),
             lastAwards = emptyList(),
@@ -589,6 +597,8 @@ object TableStateReducer {
                     postHandTotalMs = 0,
                     ritOffered = false,
                     ritEligibleSeats = emptyList(),
+                    ritChoices = emptyMap(),
+                    ritDecision = if (isNewHand) RitDecisionKind.NONE else state.ritDecision,
                     lastActionBanner = if (d.isBombPot) "Bomb Pot!" else "${d.street.label} dealt",
                 )
             }
@@ -677,11 +687,19 @@ object TableStateReducer {
                 state.copy(
                     ritOffered = !r.isResolved,
                     ritRemainingMs = r.timeoutMs,
-                    ritEligibleSeats = r.eligibleSeats,
-                    lastActionBanner = if (r.isResolved) {
-                        if (r.accepted) "Run It Twice accepted!" else "Running it once"
+                    ritEligibleSeats = if (r.isResolved) emptyList() else r.eligibleSeats,
+                    ritChoices = if (r.isResolved) emptyMap() else r.choices.associate { it.seat to it.choice },
+                    ritDecision = if (r.isResolved) {
+                        if (r.accepted) RitDecisionKind.TWICE else RitDecisionKind.ONCE
                     } else {
+                        RitDecisionKind.NONE
+                    },
+                    lastActionBanner = if (r.isResolved) {
+                        if (r.accepted) "Running It Twice!" else "Running It Once"
+                    } else if (r.choices.all { it.choice == RitChoiceKind.PENDING }) {
                         "Run It Twice offered"
+                    } else {
+                        state.lastActionBanner
                     },
                 )
             }

@@ -1030,6 +1030,18 @@ fun RealWorldSplitTableLayout(
                             if (state.ritOffered && isRitEligible) {
                                 val ritSecs = formatCountdownSeconds(state.ritRemainingMs)
                                 val ritProgress = (state.ritRemainingMs.toFloat() / 8000f).coerceIn(0f, 1f)
+                                val heroChoice = hero?.let { state.ritChoices[it.seat] }
+                                val hasHeroVoted = heroChoice != null && heroChoice != com.example.clubpoker.proto.RitChoiceKind.PENDING
+                                val voteSummary = state.ritEligibleSeats.map { seatIdx ->
+                                    val seatName = state.seats.firstOrNull { it.seat == seatIdx }?.displayName?.ifBlank { null } ?: "Seat ${seatIdx + 1}"
+                                    val firstName = seatName.substringBefore(' ')
+                                    val tag = when (state.ritChoices[seatIdx]) {
+                                        com.example.clubpoker.proto.RitChoiceKind.TWICE -> "2x"
+                                        com.example.clubpoker.proto.RitChoiceKind.ONCE -> "1x"
+                                        else -> "…"
+                                    }
+                                    "$firstName: $tag"
+                                }.joinToString(" • ")
                                 Column(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
@@ -1039,12 +1051,22 @@ fun RealWorldSplitTableLayout(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(
-                                        text = if (ritSecs > 0) "Run It Twice? • ${ritSecs}s" else "Run It Twice?",
-                                        color = PokerColors.Gold,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
+                                    if (hasHeroVoted && heroChoice != null) {
+                                        val choiceLabel = if (heroChoice == com.example.clubpoker.proto.RitChoiceKind.TWICE) "Twice (2x)" else "Once (1x)"
+                                        Text(
+                                            text = "You chose $choiceLabel • Waiting…",
+                                            color = PokerColors.Gold,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = if (ritSecs > 0) "Run It Twice? • ${ritSecs}s" else "Run It Twice?",
+                                            color = PokerColors.Gold,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
                                     if (state.ritRemainingMs > 0) {
                                         LinearProgressIndicator(
                                             progress = { ritProgress },
@@ -1056,18 +1078,28 @@ fun RealWorldSplitTableLayout(
                                                 .clip(RoundedCornerShape(999.dp)),
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = { onRit(true) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp),
-                                        ) { Text("YES", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                                        OutlinedButton(
-                                            onClick = { onRit(false) },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp),
-                                        ) { Text("Once", color = Color.White, fontSize = 11.5.sp, maxLines = 1) }
+                                    if (!hasHeroVoted) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = { onRit(true) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp),
+                                            ) { Text("YES (2x)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                            OutlinedButton(
+                                                onClick = { onRit(false) },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp),
+                                            ) { Text("Once (1x)", color = Color.White, fontSize = 11.5.sp, maxLines = 1) }
+                                        }
+                                    }
+                                    if (voteSummary.isNotBlank()) {
+                                        Text(
+                                            text = voteSummary,
+                                            color = PokerColors.TextMuted,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }

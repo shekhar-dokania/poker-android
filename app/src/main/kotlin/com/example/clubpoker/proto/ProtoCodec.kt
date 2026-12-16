@@ -612,6 +612,8 @@ object ProtoCodec {
         var viewerRatholeMinBuyin = 0L
         var viewerRatholeExpiresAtMs = 0L
         var tableCreatedAtMs = 0L
+        val ritChoices = mutableListOf<RitSeatChoice>()
+        var ritDecision = RitDecisionKind.NONE
 
         r.forEachField { field, wire ->
             when (field) {
@@ -657,6 +659,8 @@ object ProtoCodec {
                 40 -> { viewerRatholeMinBuyin = r.readVarint(); true }
                 41 -> { viewerRatholeExpiresAtMs = r.readVarint(); true }
                 42 -> { tableCreatedAtMs = r.readVarint(); true }
+                43 -> { ritChoices.add(decodeRitSeatChoice(r.readSubReader())); true }
+                44 -> { ritDecision = RitDecisionKind.fromWire(r.readVarint().toInt()); true }
                 else -> false
             }
         }
@@ -703,6 +707,8 @@ object ProtoCodec {
             viewerRatholeMinBuyin = viewerRatholeMinBuyin,
             viewerRatholeExpiresAtMs = viewerRatholeExpiresAtMs,
             tableCreatedAtMs = tableCreatedAtMs,
+            ritChoices = ritChoices,
+            ritDecision = ritDecision,
         )
     }
 
@@ -855,21 +861,36 @@ object ProtoCodec {
         )
     }
 
+    private fun decodeRitSeatChoice(r: Reader): RitSeatChoice {
+        var seat = 0
+        var choice = RitChoiceKind.PENDING
+        r.forEachField { field, _ ->
+            when (field) {
+                1 -> { seat = r.readVarint().toInt(); true }
+                2 -> { choice = RitChoiceKind.fromWire(r.readVarint().toInt()); true }
+                else -> false
+            }
+        }
+        return RitSeatChoice(seat, choice)
+    }
+
     private fun decodeRitOffer(r: Reader): RitOfferEvent {
         var timeoutMs = 0
         val seats = mutableListOf<Int>()
         var isResolved = false
         var accepted = false
+        val choices = mutableListOf<RitSeatChoice>()
         r.forEachField { field, wire ->
             when (field) {
                 1 -> { timeoutMs = r.readVarint().toInt(); true }
                 2 -> { r.readRepeatedU32(wire, seats); true }
                 3 -> { isResolved = r.readVarint() != 0L; true }
                 4 -> { accepted = r.readVarint() != 0L; true }
+                5 -> { choices.add(decodeRitSeatChoice(r.readSubReader())); true }
                 else -> false
             }
         }
-        return RitOfferEvent(timeoutMs, seats, isResolved, accepted)
+        return RitOfferEvent(timeoutMs, seats, isResolved, accepted, choices)
     }
 
     private fun decodeDoubleBoardAward(r: Reader): DoubleBoardAwardEvent {

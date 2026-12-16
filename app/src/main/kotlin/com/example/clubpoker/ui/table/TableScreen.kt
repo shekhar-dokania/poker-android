@@ -2405,6 +2405,28 @@ private fun PortraitPokerFelt(
             } else {
                 PokerColors.GoldSoft
             }
+            if (!state.ritOffered && state.ritDecision != com.example.clubpoker.proto.RitDecisionKind.NONE) {
+                val isTwice = state.ritDecision == com.example.clubpoker.proto.RitDecisionKind.TWICE
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isTwice) Color(0x591B7F4C) else Color(0x8C000000))
+                        .border(
+                            width = 1.dp,
+                            color = if (isTwice) PokerColors.GoldSoft else Color(0x38FFFFFF),
+                            shape = RoundedCornerShape(999.dp),
+                        )
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = if (isTwice) "RUNNING IT TWICE" else "RUNNING IT ONCE",
+                        color = if (isTwice) PokerColors.Gold else PokerColors.TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.6.sp,
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .scale(potScale)
@@ -2547,7 +2569,7 @@ private fun PortraitPokerFelt(
             if (hasDualBoard) {
                 val winCardsB = state.winningCardsBoardB
                 val hasWinComboB = winCardsB.isNotEmpty()
-                val boardBOffset = if (state.boardB.size >= 3 || state.isDoubleBoard) {
+                val boardBOffset = if (state.boardB.size >= 3 || (state.isDoubleBoard && state.ritDecision != com.example.clubpoker.proto.RitDecisionKind.TWICE)) {
                     0
                 } else {
                     (5 - state.boardB.size).coerceAtLeast(0)
@@ -2802,6 +2824,7 @@ private fun PortraitPokerFelt(
                     displayPrefs = displayPrefs,
                     reactionText = state.seatReactions[seat.seat],
                     actionBadge = state.seatActionBadges[seat.seat],
+                    ritChoice = if (state.ritOffered) state.ritChoices[seat.seat] else null,
                     compact = geom.compact,
                     onTapEmpty = { onTapEmptySeat(seat.seat) },
                     onTapHero = onTapHeroSeat,
@@ -2884,6 +2907,7 @@ private fun SeatNode(
     displayPrefs: GameplayDisplayPrefs,
     reactionText: String?,
     actionBadge: SeatActionBadge?,
+    ritChoice: com.example.clubpoker.proto.RitChoiceKind? = null,
     compact: Boolean = false,
     onTapEmpty: () -> Unit,
     onTapHero: () -> Unit = {},
@@ -3257,6 +3281,9 @@ private fun SeatNode(
                     )
                 }
             })
+            ritChoice != null -> ({
+                RitChoiceSeatPill(choice = ritChoice)
+            })
             seat.equityBps != null -> ({
                 SeatEquityPill(equityBps = seat.equityBps)
             })
@@ -3443,6 +3470,33 @@ internal fun actingSeatAlpha(
     hasActiveActor: Boolean,
     wonAmount: Long,
 ): Float = if (isActing || isHero || wonAmount > 0L || !hasActiveActor || isFolded) 1f else 0.80f
+
+@Composable
+private fun RitChoiceSeatPill(choice: com.example.clubpoker.proto.RitChoiceKind) {
+    val (label, bg, border, fg) = when (choice) {
+        com.example.clubpoker.proto.RitChoiceKind.TWICE -> Quadruple("2x", Color(0xEB1B7F4C), PokerColors.Gold, Color.White)
+        com.example.clubpoker.proto.RitChoiceKind.ONCE -> Quadruple("1x", Color(0xEB8A5A12), PokerColors.GoldSoft, Color.White)
+        com.example.clubpoker.proto.RitChoiceKind.PENDING -> Quadruple("...", Color(0xB8000000), Color(0x59FFFFFF), PokerColors.TextMuted)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun SeatEquityPill(equityBps: Int) {

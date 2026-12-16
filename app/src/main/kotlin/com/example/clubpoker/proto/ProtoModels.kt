@@ -305,6 +305,8 @@ data class TableSnapshot(
     val viewerRatholeMinBuyin: Long = 0L,
     val viewerRatholeExpiresAtMs: Long = 0L,
     val tableCreatedAtMs: Long = 0L,
+    val ritChoices: List<RitSeatChoice> = emptyList(),
+    val ritDecision: RitDecisionKind = RitDecisionKind.NONE,
 )
 
 data class PotView(
@@ -369,11 +371,37 @@ data class DealEvent(
     val fairnessHash: String = "",
 )
 
+enum class RitChoiceKind(val wireValue: Int) {
+    PENDING(0),
+    TWICE(1),
+    ONCE(2);
+
+    companion object {
+        fun fromWire(value: Int): RitChoiceKind = entries.firstOrNull { it.wireValue == value } ?: PENDING
+    }
+}
+
+enum class RitDecisionKind(val wireValue: Int) {
+    NONE(0),
+    ONCE(1),
+    TWICE(2);
+
+    companion object {
+        fun fromWire(value: Int): RitDecisionKind = entries.firstOrNull { it.wireValue == value } ?: NONE
+    }
+}
+
+data class RitSeatChoice(
+    val seat: Int = 0,
+    val choice: RitChoiceKind = RitChoiceKind.PENDING,
+)
+
 data class RitOfferEvent(
     val timeoutMs: Int = 0,
     val eligibleSeats: List<Int> = emptyList(),
     val isResolved: Boolean = false,
     val accepted: Boolean = false,
+    val choices: List<RitSeatChoice> = emptyList(),
 )
 
 data class DoubleBoardAwardEvent(
