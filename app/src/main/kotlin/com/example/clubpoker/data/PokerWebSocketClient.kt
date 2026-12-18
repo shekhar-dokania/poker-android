@@ -357,8 +357,12 @@ class PokerWebSocketClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (!isCurrentSocket(webSocket)) return
                 logWarn("WS failure: ${t.message}")
+                DiagnosticBreadcrumbBuffer.shared.record(
+                    "ws",
+                    "failure code=${response?.code ?: -1} msg=${t.message ?: "unknown"}",
+                )
                 heartbeatJob?.cancel()
-                if (response?.code == 401 || response?.code == 403 || !receivedFrameSinceOpen) {
+                if (response?.code == 401 || response?.code == 403) {
                     lastDisconnectMayBeAuth = true
                 }
                 if (response?.code in listOf(502, 503, 504)) {

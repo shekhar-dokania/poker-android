@@ -314,6 +314,14 @@ fun GrievanceScreen(
                                             ).onSuccess { receipt ->
                                                 submitting = false
                                                 submittedTicketId = receipt.ticketId
+                                                scope.launch {
+                                                    api.submitDiagnosticReport(
+                                                        serverUrl = session.serverUrl,
+                                                        token = session.accessToken,
+                                                        summary = "[$selectedCategory] $cleanSubject (#${receipt.ticketId})",
+                                                        appVersion = BuildConfig.VERSION_NAME,
+                                                    )
+                                                }
                                             }.onFailure { err ->
                                                 submitting = false
                                                 errorMessage = err.message ?: "Failed to submit grievance"

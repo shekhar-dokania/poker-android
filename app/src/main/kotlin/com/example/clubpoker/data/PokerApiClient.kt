@@ -234,6 +234,11 @@ class PokerApiClient(
                     null
                 } else {
                     if (!resp.isSuccessful) {
+                        val reqId = resp.header("X-Request-Id") ?: "-"
+                        DiagnosticBreadcrumbBuffer.shared.record(
+                            "http",
+                            "${resp.request.method} ${resp.request.url.encodedPath} -> ${resp.code} req_id=$reqId",
+                        )
                         val errBody = resp.body?.string().orEmpty()
                         throw parseHttpError(resp.code, errBody)
                     }
@@ -247,6 +252,11 @@ class PokerApiClient(
             val retryReq = buildRequest(root, refreshed.accessToken.trim())
             httpClient.newCall(retryReq).execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    val reqId = resp.header("X-Request-Id") ?: "-"
+                    DiagnosticBreadcrumbBuffer.shared.record(
+                        "http",
+                        "${resp.request.method} ${resp.request.url.encodedPath} -> ${resp.code} req_id=$reqId",
+                    )
                     val errBody = resp.body?.string().orEmpty()
                     throw parseHttpError(resp.code, errBody)
                 }
@@ -2388,6 +2398,40 @@ class PokerApiClient(
         parseResponse = { _, body ->
             val obj = MiniJson.parseObject(body)
             GrievanceReceipt(ticketId = obj.reqLong("ticket_id"))
+        },
+    )
+
+    suspend fun submitDiagnosticReport(
+        serverUrl: String,
+        token: String,
+        summary: String,
+        platform: String = "android",
+        appVersion: String,
+        tableId: Long? = null,
+        handId: Long? = null,
+        recentEvents: List<String> = DiagnosticBreadcrumbBuffer.shared.snapshot(),
+    ): Result<String> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val fields = mutableListOf<Pair<String, Any?>>(
+                "summary" to summary.trim().take(500),
+                "platform" to platform,
+                "app_version" to appVersion,
+                "recent_events" to recentEvents.takeLast(100),
+            )
+            if (tableId != null) fields += "table_id" to tableId
+            if (handId != null) fields += "hand_id" to handId
+            val payload = MiniJson.stringify(MiniJson.objOf(*fields.toTypedArray()))
+            Request.Builder()
+                .url("$root/v1/diagnostics/report")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            (obj["report_id"] as? String).orEmpty()
         },
     )
 }
