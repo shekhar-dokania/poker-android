@@ -1,5 +1,7 @@
 package com.example.clubpoker.data
 
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -7,7 +9,8 @@ import java.util.TimeZone
 
 /**
  * Thread-safe in-memory rolling ring buffer of sanitized diagnostic breadcrumbs
- * attached to user-submitted issue reports (`POST /v1/diagnostics/report`).
+ * attached to user-submitted issue reports (`POST /v1/diagnostics/report`)
+ * and forwarded to the native Sentry SDK.
  * Never stores hole cards, JWTs, or secret tokens.
  */
 class DiagnosticBreadcrumbBuffer(
@@ -28,6 +31,13 @@ class DiagnosticBreadcrumbBuffer(
                 entries.removeFirst()
             }
             entries.addLast(line)
+        }
+        runCatching {
+            Sentry.addBreadcrumb(
+                Breadcrumb(sanitized.take(256)).apply {
+                    this.category = category
+                },
+            )
         }
     }
 

@@ -25,6 +25,12 @@ android {
     buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://127.0.0.1:8443\"")
     buildConfigField("boolean", "ALLOW_ENV_SWITCH", "true")
+    buildConfigField(
+      "String",
+      "SENTRY_DSN",
+      "\"https://b2d8beb1a26daec55d976f72908d91ed@o4512620892979200.ingest.us.sentry.io/4512621804847104\"",
+    )
+    buildConfigField("String", "SENTRY_ENVIRONMENT", "\"debug\"")
 
     val gsFile = file("google-services.json")
     if (gsFile.exists()) {
@@ -90,6 +96,7 @@ android {
       isMinifyEnabled = false
       buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://api.acekicker.app\"")
       buildConfigField("boolean", "ALLOW_ENV_SWITCH", "false")
+      buildConfigField("String", "SENTRY_ENVIRONMENT", "\"production\"")
       signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
@@ -97,6 +104,7 @@ android {
       initWith(getByName("release"))
       buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://staging-api.acekicker.app\"")
       buildConfigField("boolean", "ALLOW_ENV_SWITCH", "true")
+      buildConfigField("String", "SENTRY_ENVIRONMENT", "\"sandbox\"")
       matchingFallbacks += listOf("release")
     }
   }
@@ -179,4 +187,7 @@ dependencies {
 
   // EncryptedSharedPreferences
   implementation(libs.androidx.security.crypto)
+
+  // Sentry crash, error, and breadcrumb telemetry
+  implementation("io.sentry:sentry-android:7.20.1")
 }
