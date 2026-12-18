@@ -228,6 +228,10 @@ class PokerWebSocketClient(
                 healthProbeJob?.cancel()
                 _disconnectKind.value = WsDisconnectKind.NONE
                 _connectionState.value = WsConnectionState.CONNECTED
+                DiagnosticBreadcrumbBuffer.shared.record(
+                    "ws",
+                    "connected table=$targetTableId seq=$lastSeenSeq",
+                )
                 val frame = ProtoCodec.encodeJoinOrResume(
                     clientMsgId = msgIdCounter.getAndIncrement(),
                     tableId = targetTableId,
@@ -334,6 +338,10 @@ class PokerWebSocketClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrentSocket(webSocket)) return
+                DiagnosticBreadcrumbBuffer.shared.record(
+                    "ws",
+                    "closed code=$code reason=$reason table=$targetTableId",
+                )
                 heartbeatJob?.cancel()
                 if (!receivedFrameSinceOpen || isAuthCloseReason(code, reason)) {
                     lastDisconnectMayBeAuth = true
@@ -565,11 +573,18 @@ class PokerWebSocketClient(
             }.getOrDefault(false)
 
             if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@launch
-            _disconnectKind.value = if (internetUp) {
+            val kind = if (internetUp) {
                 WsDisconnectKind.SERVER_OUTAGE
             } else {
                 WsDisconnectKind.LOCAL_NETWORK
             }
+            if (_disconnectKind.value != kind) {
+                DiagnosticBreadcrumbBuffer.shared.record(
+                    "ws",
+                    "disconnectKind=$kind table=$targetTableId",
+                )
+            }
+            _disconnectKind.value = kind
         }
     }
 
