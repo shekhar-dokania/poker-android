@@ -68,6 +68,7 @@ class PokerWebSocketClient(
     @Volatile private var socket: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
+    private var healthProbeJob: Job? = null
     private var tokenResolveJob: Job? = null
     private val msgIdCounter = AtomicLong(1L)
     private val openAttemptCounter = AtomicLong(0L)
@@ -211,6 +212,7 @@ class PokerWebSocketClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrentSocket(webSocket)) return
                 lastInboundFrameMs = System.currentTimeMillis()
+                healthProbeJob?.cancel()
                 _disconnectKind.value = WsDisconnectKind.NONE
                 _connectionState.value = WsConnectionState.CONNECTED
                 val frame = ProtoCodec.encodeJoinOrResume(
@@ -332,6 +334,9 @@ class PokerWebSocketClient(
                     if (socket === webSocket) socket = null
                 }
                 if (!closedByUser) {
+                    if (_disconnectKind.value != WsDisconnectKind.SERVER_OUTAGE) {
+                        probeHealthzForDisconnectKind()
+                    }
                     scheduleReconnect()
                 } else {
                     _connectionState.value = WsConnectionState.DISCONNECTED
@@ -354,6 +359,9 @@ class PokerWebSocketClient(
                     if (socket === webSocket) socket = null
                 }
                 if (!closedByUser) {
+                    if (_disconnectKind.value != WsDisconnectKind.SERVER_OUTAGE) {
+                        probeHealthzForDisconnectKind()
+                    }
                     scheduleReconnect()
                 } else {
                     _connectionState.value = WsConnectionState.DISCONNECTED
@@ -513,14 +521,52 @@ class PokerWebSocketClient(
             socket = null
             prev
         }
+        healthProbeJob?.cancel()
         oldSocket?.close(1000, "User left table")
         _connectionState.value = WsConnectionState.DISCONNECTED
+    }
+
+    private fun probeHealthzForDisconnectKind() {
+        val healthUrl = toHealthzUrl(targetBaseUrl) ?: return
+        healthProbeJob?.cancel()
+        healthProbeJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                val client = okHttp.newBuilder()
+                    .callTimeout(2_500L, TimeUnit.MILLISECONDS)
+                    .build()
+                val req = Request.Builder().url(healthUrl).get().build()
+                client.newCall(req).execute().use { resp ->
+                    if (!closedByUser && _connectionState.value != WsConnectionState.CONNECTED) {
+                        if (resp.code in 500..599) {
+                            _disconnectKind.value = WsDisconnectKind.SERVER_OUTAGE
+                        }
+                    }
+                }
+            }.onFailure {
+                if (!closedByUser && _connectionState.value != WsConnectionState.CONNECTED) {
+                    _disconnectKind.value = WsDisconnectKind.LOCAL_NETWORK
+                }
+            }
+        }
     }
 
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 5_000L
         const val STALE_SOCKET_TIMEOUT_MS = 25_000L
         const val MAX_CONSECUTIVE_AUTH_FAILURES = 4
+
+        fun toHealthzUrl(baseUrl: String): String? {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return null
+            val httpBase = when {
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                    trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("wss://", ignoreCase = true) -> "https://" + trimmed.substring(6)
+                trimmed.startsWith("ws://", ignoreCase = true) -> "http://" + trimmed.substring(5)
+                else -> "https://$trimmed"
+            }
+            return "$httpBase/healthz"
+        }
 
         fun isJwtExpiringSoon(
             jwt: String,
