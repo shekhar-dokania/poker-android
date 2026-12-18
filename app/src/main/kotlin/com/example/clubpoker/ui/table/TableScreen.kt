@@ -2578,7 +2578,6 @@ private fun PortraitPokerFelt(
 
             // Connection Lost / Server Unavailable Banner
             if ((state.connectionState == WsConnectionState.RECONNECTING || state.connectionState == WsConnectionState.DISCONNECTED) &&
-                (state.handId > 0L || state.heroSeat != null) &&
                 !state.tableTerminated
             ) {
                 val isServerOutage = state.disconnectKind == WsDisconnectKind.SERVER_OUTAGE

@@ -328,16 +328,14 @@ class PokerWebSocketClient(
                 }
                 if (code == 1001 || reason.contains("restart", ignoreCase = true) || reason.contains("maintenance", ignoreCase = true)) {
                     _disconnectKind.value = WsDisconnectKind.SERVER_OUTAGE
-                } else if (!closedByUser) {
+                } else if (!closedByUser && _disconnectKind.value == WsDisconnectKind.NONE) {
                     _disconnectKind.value = WsDisconnectKind.LOCAL_NETWORK
                 }
                 synchronized(socketLock) {
                     if (socket === webSocket) socket = null
                 }
                 if (!closedByUser) {
-                    if (_disconnectKind.value != WsDisconnectKind.SERVER_OUTAGE) {
-                        probeHealthzForDisconnectKind()
-                    }
+                    probeHealthzForDisconnectKind()
                     scheduleReconnect()
                 } else {
                     _connectionState.value = WsConnectionState.DISCONNECTED
@@ -353,16 +351,14 @@ class PokerWebSocketClient(
                 }
                 if (response?.code in listOf(502, 503, 504)) {
                     _disconnectKind.value = WsDisconnectKind.SERVER_OUTAGE
-                } else if (!closedByUser) {
+                } else if (!closedByUser && _disconnectKind.value == WsDisconnectKind.NONE) {
                     _disconnectKind.value = WsDisconnectKind.LOCAL_NETWORK
                 }
                 synchronized(socketLock) {
                     if (socket === webSocket) socket = null
                 }
                 if (!closedByUser) {
-                    if (_disconnectKind.value != WsDisconnectKind.SERVER_OUTAGE) {
-                        probeHealthzForDisconnectKind()
-                    }
+                    probeHealthzForDisconnectKind()
                     scheduleReconnect()
                 } else {
                     _connectionState.value = WsConnectionState.DISCONNECTED
