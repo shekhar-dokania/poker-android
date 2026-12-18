@@ -290,7 +290,13 @@ class TableViewModel(
         timerJob = viewModelScope.launch {
             while (isActive) {
                 delay(250L)
-                _uiState.update { st -> TableStateReducer.advanceTimersTick(st, 250) }
+                _uiState.update { st ->
+                    if (st.connectionState != WsConnectionState.CONNECTED) {
+                        st
+                    } else {
+                        TableStateReducer.advanceTimersTick(st, 250)
+                    }
+                }
             }
         }
     }

@@ -172,8 +172,11 @@ class PokerWebSocketClient(
             tokenResolveJob = scope.launch(Dispatchers.IO) {
                 val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
                 if (resolved.isNullOrEmpty()) {
-                    // Session was invalidated (e.g. refresh rejected with 401/403) — stop reconnect loop.
+                    // Session was invalidated or backend unreachable during refresh.
                     if (!closedByUser && openAttemptCounter.get() == attemptId) {
+                        if (isReconnect) {
+                            probeHealthzForDisconnectKind()
+                        }
                         _connectionState.value = WsConnectionState.DISCONNECTED
                     }
                     return@launch
@@ -526,7 +529,7 @@ class PokerWebSocketClient(
     private fun probeHealthzForDisconnectKind() {
         val healthUrl = toHealthzUrl(targetBaseUrl) ?: return
         val now = System.currentTimeMillis()
-        if (_disconnectKind.value != WsDisconnectKind.NONE && (now - lastHealthProbeMs) < 5_000L) {
+        if (_disconnectKind.value == WsDisconnectKind.SERVER_OUTAGE && (now - lastHealthProbeMs) < 5_000L) {
             return
         }
         lastHealthProbeMs = now
