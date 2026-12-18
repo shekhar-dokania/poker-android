@@ -102,7 +102,7 @@ def main():
     parser = argparse.ArgumentParser(description="Upload an .aab to Google Play Console.")
     parser.add_argument("aab", help="Path to signed .aab file")
     parser.add_argument("--package", default=PACKAGE_NAME, help="Android applicationId")
-    parser.add_argument("--track", default="internal", help="Play track: internal, alpha, beta, production")
+    parser.add_argument("--track", default="alpha", help="Play track: alpha (Closed Testing), internal, beta, production")
     parser.add_argument("--status", default="completed", help="Release status: completed or draft")
     parser.add_argument("--key", default=os.environ.get("PLAY_SERVICE_ACCOUNT_JSON", DEFAULT_KEY_PATH))
     args = parser.parse_args()
