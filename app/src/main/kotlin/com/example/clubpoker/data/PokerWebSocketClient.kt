@@ -172,23 +172,32 @@ class PokerWebSocketClient(
             tokenResolveJob = scope.launch(Dispatchers.IO) {
                 val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
                 if (resolved.isNullOrEmpty()) {
-                    // Session was invalidated or backend unreachable during refresh.
+                    // Session was invalidated or backend/network unreachable during refresh.
                     if (!closedByUser && openAttemptCounter.get() == attemptId) {
                         if (isReconnect) {
                             probeHealthzForDisconnectKind()
+                            if (lastDisconnectMayBeAuth) {
+                                consecutiveAuthFailures++
+                            }
+                            if (!lastDisconnectMayBeAuth || consecutiveAuthFailures < MAX_CONSECUTIVE_AUTH_FAILURES) {
+                                scheduleReconnect()
+                                return@launch
+                            }
                         }
                         _connectionState.value = WsConnectionState.DISCONNECTED
                     }
                     return@launch
                 }
                 if (failedArg != null && resolved == failedArg) {
-                    consecutiveAuthFailures++
-                    if (consecutiveAuthFailures >= MAX_CONSECUTIVE_AUTH_FAILURES) {
-                        logWarn("Stopping WS reconnect after $consecutiveAuthFailures consecutive auth failures")
-                        if (!closedByUser && openAttemptCounter.get() == attemptId) {
-                            _connectionState.value = WsConnectionState.DISCONNECTED
+                    if (lastDisconnectMayBeAuth) {
+                        consecutiveAuthFailures++
+                        if (consecutiveAuthFailures >= MAX_CONSECUTIVE_AUTH_FAILURES) {
+                            logWarn("Stopping WS reconnect after $consecutiveAuthFailures consecutive auth failures")
+                            if (!closedByUser && openAttemptCounter.get() == attemptId) {
+                                _connectionState.value = WsConnectionState.DISCONNECTED
+                            }
+                            return@launch
                         }
-                        return@launch
                     }
                 } else {
                     consecutiveAuthFailures = 0
