@@ -185,6 +185,7 @@ fun resolveNotificationDeepLink(
 ): NotificationDeepLinkTarget = when (kind) {
     "CLUB_TABLE_STARTED",
     "TABLE_RESUMED",
+    "TABLE_RECOVERED",
     "TABLE_BUYIN_REQUEST",
     "TABLE_BUYIN_DECISION", -> if (tableId != null && tableId > 0L) {
         NotificationDeepLinkTarget.OpenTable(tableId)

@@ -426,7 +426,7 @@ private fun PrefToggleRow(
 }
 
 private fun iconForNotificationKind(kind: String): ImageVector = when (kind) {
-    "CLUB_TABLE_STARTED", "TABLE_RESUMED" -> Icons.Default.Casino
+    "CLUB_TABLE_STARTED", "TABLE_RESUMED", "TABLE_RECOVERED" -> Icons.Default.Casino
     "CLUB_JOIN_REQUEST", "CLUB_JOIN_DECISION", "TABLE_BUYIN_REQUEST", "TABLE_BUYIN_DECISION" -> Icons.Default.GroupAdd
     "CLUB_ROLE_CHANGED" -> Icons.Default.ManageAccounts
     "CLUB_LEDGER_CLOSED" -> Icons.AutoMirrored.Filled.ReceiptLong
