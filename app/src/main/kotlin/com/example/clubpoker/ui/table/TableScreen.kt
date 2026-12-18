@@ -161,6 +161,7 @@ import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.TableControlMode
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.WsConnectionState
+import com.example.clubpoker.data.WsDisconnectKind
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.SeatStatus
@@ -2573,6 +2574,45 @@ private fun PortraitPokerFelt(
                     displayInBigBlinds = displayPrefs.displayInBigBlinds,
                     fallbackBanner = state.lastActionBanner,
                 )
+            }
+
+            // Connection Lost / Server Unavailable Banner
+            if ((state.connectionState == WsConnectionState.RECONNECTING || state.connectionState == WsConnectionState.DISCONNECTED) &&
+                (state.handId > 0L || state.heroSeat != null) &&
+                !state.tableTerminated
+            ) {
+                val isServerOutage = state.disconnectKind == WsDisconnectKind.SERVER_OUTAGE
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xEB0B1C16))
+                        .border(
+                            1.dp,
+                            if (isServerOutage) PokerColors.GoldSoft else Color(0xA6EF4444),
+                            RoundedCornerShape(12.dp),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (isServerOutage) "Server Temporarily Unavailable" else "Poor or Lost Connection",
+                        color = if (isServerOutage) PokerColors.Gold else Color(0xFFFCA5A5),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = if (isServerOutage) {
+                            "Your seat and hand are safe. We'll notify you as soon as the table is back."
+                        } else {
+                            "Check your Wi-Fi or cellular connection. Reconnecting automatically — your seat is protected."
+                        },
+                        color = PokerColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
 
             // Paused Table overlay card OR Deal Next Hand CTA

@@ -3,6 +3,7 @@ package com.example.clubpoker.ui.table
 import com.example.clubpoker.data.BuyinRequestItem
 import com.example.clubpoker.data.CreditCatalogResponse
 import com.example.clubpoker.data.WsConnectionState
+import com.example.clubpoker.data.WsDisconnectKind
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.BoardPotAward
 import com.example.clubpoker.proto.ChatContent
@@ -211,6 +212,7 @@ data class TableUiState(
     val takenOverByOtherDevice: Boolean = false,
     val pendingActionMsgId: Long? = null,
     val connectionState: WsConnectionState = WsConnectionState.DISCONNECTED,
+    val disconnectKind: WsDisconnectKind = WsDisconnectKind.NONE,
     val rttMs: Int = 0,
     val lastServerSeq: Long = 0L,
     val heroUserId: Long = 0L,

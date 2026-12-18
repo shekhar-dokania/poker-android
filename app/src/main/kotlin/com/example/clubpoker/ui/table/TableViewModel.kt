@@ -119,6 +119,11 @@ class TableViewModel(
             }
         }
         viewModelScope.launch {
+            ws.disconnectKind.collect { kind ->
+                _uiState.update { it.copy(disconnectKind = kind) }
+            }
+        }
+        viewModelScope.launch {
             ws.rttMs.collect { rtt ->
                 _uiState.update { it.copy(rttMs = rtt) }
             }

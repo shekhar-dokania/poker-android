@@ -38,6 +38,12 @@ enum class WsConnectionState {
     RECONNECTING,
 }
 
+enum class WsDisconnectKind {
+    NONE,
+    LOCAL_NETWORK,
+    SERVER_OUTAGE,
+}
+
 class PokerWebSocketClient(
     private val scope: CoroutineScope,
     private val okHttp: OkHttpClient = OkHttpClient.Builder()
@@ -48,6 +54,9 @@ class PokerWebSocketClient(
 ) {
     private val _connectionState = MutableStateFlow(WsConnectionState.DISCONNECTED)
     val connectionState: StateFlow<WsConnectionState> = _connectionState.asStateFlow()
+
+    private val _disconnectKind = MutableStateFlow(WsDisconnectKind.NONE)
+    val disconnectKind: StateFlow<WsDisconnectKind> = _disconnectKind.asStateFlow()
 
     private val _rttMs = MutableStateFlow(0)
     val rttMs: StateFlow<Int> = _rttMs.asStateFlow()
@@ -202,6 +211,7 @@ class PokerWebSocketClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrentSocket(webSocket)) return
                 lastInboundFrameMs = System.currentTimeMillis()
+                _disconnectKind.value = WsDisconnectKind.NONE
                 _connectionState.value = WsConnectionState.CONNECTED
                 val frame = ProtoCodec.encodeJoinOrResume(
                     clientMsgId = msgIdCounter.getAndIncrement(),
@@ -313,6 +323,11 @@ class PokerWebSocketClient(
                 if (!receivedFrameSinceOpen || isAuthCloseReason(code, reason)) {
                     lastDisconnectMayBeAuth = true
                 }
+                if (code == 1001 || reason.contains("restart", ignoreCase = true) || reason.contains("maintenance", ignoreCase = true)) {
+                    _disconnectKind.value = WsDisconnectKind.SERVER_OUTAGE
+                } else if (!closedByUser) {
+                    _disconnectKind.value = WsDisconnectKind.LOCAL_NETWORK
+                }
                 synchronized(socketLock) {
                     if (socket === webSocket) socket = null
                 }
@@ -329,6 +344,11 @@ class PokerWebSocketClient(
                 heartbeatJob?.cancel()
                 if (response?.code == 401 || response?.code == 403 || !receivedFrameSinceOpen) {
                     lastDisconnectMayBeAuth = true
+                }
+                if (response?.code in listOf(502, 503, 504)) {
+                    _disconnectKind.value = WsDisconnectKind.SERVER_OUTAGE
+                } else if (!closedByUser) {
+                    _disconnectKind.value = WsDisconnectKind.LOCAL_NETWORK
                 }
                 synchronized(socketLock) {
                     if (socket === webSocket) socket = null
