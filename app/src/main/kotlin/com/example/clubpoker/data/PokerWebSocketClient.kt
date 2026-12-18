@@ -83,6 +83,7 @@ class PokerWebSocketClient(
     @Volatile private var activeTokenProvider: (suspend (failedJwt: String?) -> String?)? = defaultTokenProvider
     @Volatile private var receivedFrameSinceOpen = false
     @Volatile private var lastDisconnectMayBeAuth = false
+    @Volatile private var lastHealthProbeMs = 0L
     @Volatile private var lastInboundFrameMs = 0L
 
     fun connect(baseUrl: String, tableIdOrCode: String, authJwt: String) {
@@ -528,24 +529,34 @@ class PokerWebSocketClient(
 
     private fun probeHealthzForDisconnectKind() {
         val healthUrl = toHealthzUrl(targetBaseUrl) ?: return
+        val now = System.currentTimeMillis()
+        if (_disconnectKind.value != WsDisconnectKind.NONE && (now - lastHealthProbeMs) < 5_000L) {
+            return
+        }
+        lastHealthProbeMs = now
         healthProbeJob?.cancel()
         healthProbeJob = scope.launch(Dispatchers.IO) {
-            runCatching {
-                val client = okHttp.newBuilder()
-                    .callTimeout(2_500L, TimeUnit.MILLISECONDS)
-                    .build()
+            val probeClient = okHttp.newBuilder()
+                .callTimeout(2_500L, TimeUnit.MILLISECONDS)
+                .build()
+            val healthOk = runCatching {
                 val req = Request.Builder().url(healthUrl).get().build()
-                client.newCall(req).execute().use { resp ->
-                    if (!closedByUser && _connectionState.value != WsConnectionState.CONNECTED) {
-                        if (resp.code in 500..599) {
-                            _disconnectKind.value = WsDisconnectKind.SERVER_OUTAGE
-                        }
-                    }
-                }
-            }.onFailure {
-                if (!closedByUser && _connectionState.value != WsConnectionState.CONNECTED) {
-                    _disconnectKind.value = WsDisconnectKind.LOCAL_NETWORK
-                }
+                probeClient.newCall(req).execute().use { resp -> resp.code in 200..399 }
+            }.getOrDefault(false)
+
+            if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@launch
+            if (healthOk) return@launch
+
+            val internetUp = runCatching {
+                val netReq = Request.Builder().url("https://cp.cloudflare.com/generate_204").get().build()
+                probeClient.newCall(netReq).execute().use { resp -> resp.code in 200..399 }
+            }.getOrDefault(false)
+
+            if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@launch
+            _disconnectKind.value = if (internetUp) {
+                WsDisconnectKind.SERVER_OUTAGE
+            } else {
+                WsDisconnectKind.LOCAL_NETWORK
             }
         }
     }
