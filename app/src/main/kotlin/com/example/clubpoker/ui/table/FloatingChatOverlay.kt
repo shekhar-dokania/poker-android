@@ -872,7 +872,7 @@ internal fun OneHandedChatSheet(
                 )
             }
 
-            // Bottom Compose Bar
+            // Bottom Compose Bar (right-thumb layout: text field -> stickers/reactions -> send)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -880,27 +880,6 @@ internal fun OneHandedChatSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (pickerOpen) PokerColors.Gold else Color(0xFF173026))
-                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), CircleShape)
-                        .clickable {
-                            if (hapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            pickerOpen = !pickerOpen
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (pickerOpen) Icons.Default.Keyboard else Icons.Default.EmojiEmotions,
-                        contentDescription = "Stickers and trolling reactions",
-                        tint = if (pickerOpen) Color(0xFF1A1304) else PokerColors.Gold,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(120) },
@@ -928,6 +907,27 @@ internal fun OneHandedChatSheet(
                     ),
                     modifier = Modifier.weight(1f),
                 )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (pickerOpen) PokerColors.Gold else Color(0xFF173026))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), CircleShape)
+                        .clickable {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            pickerOpen = !pickerOpen
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (pickerOpen) Icons.Default.Keyboard else Icons.Default.EmojiEmotions,
+                        contentDescription = "Stickers and trolling reactions",
+                        tint = if (pickerOpen) Color(0xFF1A1304) else PokerColors.Gold,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 val canSend = draft.isNotBlank()
                 Box(
                     modifier = Modifier

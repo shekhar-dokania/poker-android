@@ -836,6 +836,14 @@ fun TableScreen(
             seat = heroForSeatActions,
             displayName = heroForSeatActions.displayName.ifBlank { heroDisplayName.ifBlank { "You" } },
             avatarId = currentAvatarId ?: heroForSeatActions.avatarId,
+            straddleEnabled = state.straddleEnabled,
+            straddleSubtitle = when {
+                state.allowUtgStraddle && state.allowMississippiStraddle -> "Auto-post 2×BB on UTG or Button (3+ players)"
+                state.allowMississippiStraddle -> "Auto-post 2×BB on the Button (3+ players)"
+                else -> "Auto-post 2×BB on UTG (3+ players)"
+            },
+            heroStraddleOptIn = state.heroStraddleOptIn,
+            onToggleStraddle = { enabled -> viewModel.toggleStraddle(enabled) },
             onDismiss = { heroSeatActionsOpen = false },
             onTopUp = {
                 heroSeatActionsOpen = false
@@ -1709,32 +1717,6 @@ private fun TableTopBar(
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     softWrap = false,
-                )
-            }
-        }
-
-        if (state.straddleEnabled && state.heroSeat != null) {
-            val active = state.heroStraddleOptIn
-            Box(
-                modifier = Modifier
-                    .padding(end = 4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (active) Color(0xFF7C3AED) else Color(0xFF13261F))
-                    .border(
-                        width = 1.dp,
-                        color = if (active) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(999.dp),
-                    )
-                    .clickable { onToggleStraddle() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "STR",
-                    color = if (active) Color.White else PokerColors.TextMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
                 )
             }
         }
@@ -5219,6 +5201,10 @@ private fun HeroSeatActionSheet(
     seat: SeatView,
     displayName: String,
     avatarId: String?,
+    straddleEnabled: Boolean = false,
+    straddleSubtitle: String = "Auto-post 2×BB when eligible",
+    heroStraddleOptIn: Boolean = false,
+    onToggleStraddle: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onTopUp: () -> Unit,
     onToggleSitOut: () -> Unit,
@@ -5296,6 +5282,14 @@ private fun HeroSeatActionSheet(
                 tint = if (isSittingOut) PokerColors.Gold else PokerColors.TextPrimary,
                 onClick = onToggleSitOut,
             )
+            if (straddleEnabled) {
+                TableSettingSwitchRow(
+                    title = "Auto-Straddle (2×BB)",
+                    subtitle = straddleSubtitle,
+                    checked = heroStraddleOptIn,
+                    onCheckedChange = onToggleStraddle,
+                )
+            }
             TableMenuActionRow(
                 title = "Stand Up",
                 icon = Icons.Default.DirectionsWalk,
