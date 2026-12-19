@@ -32,7 +32,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -55,6 +58,9 @@ class TableViewModel(
 
     private val _blockedUserIds = MutableStateFlow<Set<Long>>(emptySet())
     val blockedUserIds: StateFlow<Set<Long>> = _blockedUserIds.asStateFlow()
+
+    private val _actionEffectEvents = MutableSharedFlow<Pair<Int, ActionKind>>(extraBufferCapacity = 32)
+    val actionEffectEvents: SharedFlow<Pair<Int, ActionKind>> = _actionEffectEvents.asSharedFlow()
 
     private val wsTokenProvider: suspend (String?) -> String? = { failedJwt ->
         val mgr = api.sessionManagerOrNull()
@@ -169,6 +175,7 @@ class TableViewModel(
                 val actionKindDelta = (env.payload as? ServerPayload.Delta)?.delta?.kind as? TableDeltaKind.Action
                 if (actionKindDelta != null) {
                     val actSeat = actionKindDelta.event.seat
+                    _actionEffectEvents.tryEmit(actSeat to actionKindDelta.event.actionKind)
                     val badgeSeq = _uiState.value.seatActionBadges[actSeat]?.seq
                     if (badgeSeq != null) {
                         actionBadgeJobs.remove(actSeat)?.cancel()
@@ -492,10 +499,13 @@ class TableViewModel(
             else -> ShowMask.CUSTOM
         }
         val suffix = if (currentState.isTerminating) "Table closing..." else "Next hand dealing..."
-        val banner = if (mask == ShowMask.MUCK) {
-            "You mucked • $suffix"
-        } else {
-            "Cards shown • $suffix"
+        val shownLabels = (currentState.heroSeat?.holeCards ?: emptyList()).mapIndexedNotNull { idx, card ->
+            if ((nextMask and (1 shl idx)) != 0) "${card.rankText}${card.suitSymbol}" else null
+        }
+        val banner = when {
+            mask == ShowMask.MUCK -> "You mucked • $suffix"
+            shownLabels.isNotEmpty() -> "Shown: ${shownLabels.joinToString(" ")} • $suffix"
+            else -> "Cards shown • $suffix"
         }
         _uiState.update {
             it.copy(

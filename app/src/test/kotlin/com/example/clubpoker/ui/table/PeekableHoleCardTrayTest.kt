@@ -155,4 +155,46 @@ class PeekableHoleCardTrayTest {
             ),
         )
     }
+
+    @Test
+    fun orderHoleCardsKeepsPairsAndSuitsAdjacent() {
+        val aS = com.example.clubpoker.proto.PokerCard(3 * 13 + 12)
+        val aH = com.example.clubpoker.proto.PokerCard(2 * 13 + 12)
+        val aD = com.example.clubpoker.proto.PokerCard(1 * 13 + 12)
+        val aC = com.example.clubpoker.proto.PokerCard(0 * 13 + 12)
+        val kS = com.example.clubpoker.proto.PokerCard(3 * 13 + 11)
+        val kH = com.example.clubpoker.proto.PokerCard(2 * 13 + 11)
+        val kD = com.example.clubpoker.proto.PokerCard(1 * 13 + 11)
+        val qS = com.example.clubpoker.proto.PokerCard(3 * 13 + 10)
+        val qH = com.example.clubpoker.proto.PokerCard(2 * 13 + 10)
+        val nineD = com.example.clubpoker.proto.PokerCard(1 * 13 + 7)
+
+        val singleSuited = orderHoleCardsForDisplay(listOf(aS, aH, qS, nineD))
+        assertEquals(listOf(aH, aS, qS, nineD), singleSuited.map { it.card })
+        assertEquals(listOf(1, 0, 2, 3), singleSuited.map { it.originalIndex })
+
+        val doubleSuitedPair = orderHoleCardsForDisplay(listOf(aS, aH, kS, qH))
+        assertEquals(listOf(kS, aS, aH, qH), doubleSuitedPair.map { it.card })
+
+        val doubleSuitedTwoPair = orderHoleCardsForDisplay(listOf(aS, aH, kS, kH))
+        assertEquals(listOf(aH, aS, kS, kH), doubleSuitedTwoPair.map { it.card })
+
+        val singleSuitedTwoPair = orderHoleCardsForDisplay(listOf(aS, aC, kS, kD))
+        assertEquals(listOf(aC, aS, kS, kD), singleSuitedTwoPair.map { it.card })
+
+        val tripsSuited = orderHoleCardsForDisplay(listOf(aS, aH, aD, kS))
+        assertEquals(listOf(aH, aD, aS, kS), tripsSuited.map { it.card })
+
+        // Connected rundown stays in straight order even when single-suited: J♠ T♥ 9♦ 8♠
+        val jS = com.example.clubpoker.proto.PokerCard(3 * 13 + 9)
+        val tH = com.example.clubpoker.proto.PokerCard(2 * 13 + 8)
+        val eightS = com.example.clubpoker.proto.PokerCard(3 * 13 + 6)
+        val rundown = orderHoleCardsForDisplay(listOf(eightS, jS, nineD, tH))
+        assertEquals(listOf(jS, tH, nineD, eightS), rundown.map { it.card })
+
+        // Non-rundown double-suited unpaired groups by suit: A♠ 8♠ K♥ 4♥
+        val fourH = com.example.clubpoker.proto.PokerCard(2 * 13 + 2)
+        val dsUnpaired = orderHoleCardsForDisplay(listOf(aS, kH, eightS, fourH))
+        assertEquals(listOf(aS, eightS, kH, fourH), dsUnpaired.map { it.card })
+    }
 }

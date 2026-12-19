@@ -158,10 +158,13 @@ internal data class OrderedHoleCard(
 )
 
 /**
- * Arranges PLO hole cards (> 2 cards) for instant comprehension:
- * - If any pairs/trips/quads exist: groups matching ranks together (multiplicity desc, rank desc).
- * - If all ranks are distinct (no pairs/trips): groups suited cards together (suit count desc,
- *   strongest card in suit desc, then rank desc), which also orders rainbow hands by sequence.
+ * Arranges PLO hole cards (> 2 cards) holistically for instant comprehension:
+ * - Paired / trips / quads: keeps every rank group contiguous while maximizing adjacent
+ *   same-suit cards (e.g., A♥ A♠ Q♠ 9♦, K♠ A♠ A♥ Q♥, A♥ A♠ K♠ K♥, A♥ A♦ A♠ K♠).
+ * - Unpaired connected rundowns (4 distinct ranks spanning <= 4 ranks, or wheel A-5-4-3):
+ *   preserves descending rank sequence (e.g., J♠ T♥ 9♦ 8♠) instead of scrambling the wrap.
+ * - Other unpaired hands: groups suited cards together (suit count desc, strongest card
+ *   in suit desc, then rank desc), e.g., A♠ 8♠ K♥ 4♥, A♠ 9♠ K♦ 4♣.
  * Always preserves [OrderedHoleCard.originalIndex] for ShowMask bitmasks.
  */
 internal fun orderHoleCardsForDisplay(cards: List<PokerCard>): List<OrderedHoleCard> {
@@ -170,13 +173,19 @@ internal fun orderHoleCardsForDisplay(cards: List<PokerCard>): List<OrderedHoleC
     val rankCounts = cards.groupingBy { it.rankIndex }.eachCount()
     val hasPairs = rankCounts.values.any { it >= 2 }
     if (hasPairs) {
+        return orderPairedHoleCardsWithSuits(indexed, rankCounts)
+    }
+
+    // Preserve tight connected rundowns (e.g. J-T-9-8, Q-J-T-8, A-5-4-3) in rank order
+    // so suit grouping does not scramble straight wraps.
+    if (isConnectedRundown(cards)) {
         return indexed.sortedWith(
-            compareByDescending<OrderedHoleCard> { rankCounts[it.card.rankIndex] ?: 0 }
-                .thenByDescending { it.card.rankIndex }
+            compareByDescending<OrderedHoleCard> { it.card.rankIndex }
                 .thenByDescending { it.card.suitIndex }
                 .thenBy { it.originalIndex },
         )
     }
+
     val suitCounts = cards.groupingBy { it.suitIndex }.eachCount()
     val suitMaxRank = cards.groupBy { it.suitIndex }
         .mapValues { (_, list) -> list.maxOf { it.rankIndex } }
@@ -187,6 +196,99 @@ internal fun orderHoleCardsForDisplay(cards: List<PokerCard>): List<OrderedHoleC
             .thenByDescending { it.card.rankIndex }
             .thenBy { it.originalIndex },
     )
+}
+
+private fun isConnectedRundown(cards: List<PokerCard>): Boolean {
+    if (cards.size != 4) return false
+    val ranks = cards.map { it.rankIndex }.sortedDescending()
+    if (ranks.distinct().size != 4) return false
+    if (ranks[0] - ranks[3] <= 4) return true
+    // Wheel rundown: Ace (12) + 3 cards within 2..5 (indices 0..3)
+    if (ranks[0] == 12 && ranks[1] <= 3) return true
+    return false
+}
+
+private fun orderPairedHoleCardsWithSuits(
+    indexed: List<OrderedHoleCard>,
+    rankCounts: Map<Int, Int>,
+): List<OrderedHoleCard> {
+    if (indexed.size > 6) {
+        return indexed.sortedWith(
+            compareByDescending<OrderedHoleCard> { rankCounts[it.card.rankIndex] ?: 0 }
+                .thenByDescending { it.card.rankIndex }
+                .thenByDescending { it.card.suitIndex }
+                .thenBy { it.originalIndex },
+        )
+    }
+
+    val distinctRanks = rankCounts.size
+    var best: List<OrderedHoleCard>? = null
+    val working = indexed.toMutableList()
+
+    fun isBetter(lhs: List<OrderedHoleCard>, rhs: List<OrderedHoleCard>): Boolean {
+        var lhsAdjSuit = 0
+        var rhsAdjSuit = 0
+        var lhsBridge = 0
+        var rhsBridge = 0
+        for (i in 0 until lhs.size - 1) {
+            if (lhs[i].card.suitIndex == lhs[i + 1].card.suitIndex) {
+                lhsAdjSuit++
+                lhsBridge += (lhs[i].card.rankIndex + lhs[i + 1].card.rankIndex) * 4 + lhs[i].card.suitIndex
+            }
+            if (rhs[i].card.suitIndex == rhs[i + 1].card.suitIndex) {
+                rhsAdjSuit++
+                rhsBridge += (rhs[i].card.rankIndex + rhs[i + 1].card.rankIndex) * 4 + rhs[i].card.suitIndex
+            }
+        }
+        if (lhsAdjSuit != rhsAdjSuit) return lhsAdjSuit > rhsAdjSuit
+        if (lhsBridge != rhsBridge) return lhsBridge > rhsBridge
+
+        for (i in lhs.indices) {
+            val lc = rankCounts[lhs[i].card.rankIndex] ?: 0
+            val rc = rankCounts[rhs[i].card.rankIndex] ?: 0
+            if (lc != rc) return lc > rc
+            if (lhs[i].card.rankIndex != rhs[i].card.rankIndex) {
+                return lhs[i].card.rankIndex > rhs[i].card.rankIndex
+            }
+        }
+        for (i in lhs.indices) {
+            if (lhs[i].card.suitIndex != rhs[i].card.suitIndex) {
+                return lhs[i].card.suitIndex > rhs[i].card.suitIndex
+            }
+        }
+        for (i in lhs.indices) {
+            if (lhs[i].originalIndex != rhs[i].originalIndex) {
+                return lhs[i].originalIndex < rhs[i].originalIndex
+            }
+        }
+        return false
+    }
+
+    fun permute(start: Int) {
+        if (start == working.size) {
+            var runs = 1
+            for (i in 1 until working.size) {
+                if (working[i].card.rankIndex != working[i - 1].card.rankIndex) runs++
+            }
+            if (runs != distinctRanks) return
+            val currentBest = best
+            if (currentBest == null || isBetter(working, currentBest)) {
+                best = working.toList()
+            }
+            return
+        }
+        for (i in start until working.size) {
+            val tmp = working[start]
+            working[start] = working[i]
+            working[i] = tmp
+            permute(start + 1)
+            working[i] = working[start]
+            working[start] = tmp
+        }
+    }
+
+    permute(0)
+    return best ?: indexed
 }
 
 internal fun resolveHeroShowdownCardVisibility(
@@ -590,7 +692,7 @@ fun PeekableHoleCardTray(
                         val comboDimmed = hasHighlight && !inCombo
                         val isForcedRevealed = idx in forcedRevealedIndices
                         val isSelectedToShow = selectableForShow && ((selectedShowMask and (1 shl idx)) != 0)
-                        val isAlreadyShown = selectableForShow && ((alreadyShownMask and (1 shl idx)) != 0)
+                        val isAlreadyShown = (alreadyShownMask and (1 shl idx)) != 0
                         val cardPeekProvider: () -> Float = if (isForcedRevealed || isSelectedToShow || isAlreadyShown) {
                             { 1f }
                         } else {

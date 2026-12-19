@@ -361,39 +361,37 @@ fun TableScreen(
         }
     }
 
-    // Table-wide on-felt action animations & opponent audio cues
+    // Table-wide on-felt action animations & opponent audio cues (one-shot stream so rapid street Deal never swallows the closing action)
     val heroSeatIdx = state.heroSeat?.seat
-    var prevBadges by remember(state.handId) { mutableStateOf<Map<Int, SeatActionBadge>>(emptyMap()) }
-    androidx.compose.runtime.LaunchedEffect(state.handId, state.seatActionBadges) {
-        state.seatActionBadges.forEach { (seatIdx, badge) ->
-            if (prevBadges[seatIdx] != badge) {
-                val isOpponent = seatIdx != heroSeatIdx
-                when (badge.kind) {
-                    ActionKind.CHECK -> {
-                        pushFeltEffect(FeltEffectKind.CheckKnock(seatIdx))
-                        if (isOpponent) feedback.play(PokerCue.CHECK_KNOCK, displayPrefs.soundEffectsEnabled, false)
-                    }
-                    ActionKind.FOLD -> {
-                        pushFeltEffect(FeltEffectKind.CardMuck(seatIdx))
-                        if (isOpponent) feedback.play(PokerCue.FOLD_MUCK, displayPrefs.soundEffectsEnabled, false)
-                    }
-                    ActionKind.ALL_IN -> {
-                        pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = true))
-                        if (isOpponent) feedback.play(PokerCue.ALL_IN, displayPrefs.soundEffectsEnabled, false)
-                    }
-                    ActionKind.CALL -> {
-                        pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = false))
-                        if (isOpponent) feedback.play(PokerCue.CHIP_CALL, displayPrefs.soundEffectsEnabled, false)
-                    }
-                    ActionKind.BET, ActionKind.RAISE_TO -> {
-                        pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = false))
-                        if (isOpponent) feedback.play(PokerCue.CHIP_BET, displayPrefs.soundEffectsEnabled, false)
-                    }
-                    else -> {}
+    val currentHeroSeatIdx by androidx.compose.runtime.rememberUpdatedState(heroSeatIdx)
+    val currentPlaySound by androidx.compose.runtime.rememberUpdatedState(displayPrefs.soundEffectsEnabled)
+    androidx.compose.runtime.LaunchedEffect(viewModel) {
+        viewModel.actionEffectEvents.collect { (seatIdx, kind) ->
+            val isOpponent = seatIdx != currentHeroSeatIdx
+            when (kind) {
+                ActionKind.CHECK -> {
+                    pushFeltEffect(FeltEffectKind.CheckKnock(seatIdx))
+                    if (isOpponent) feedback.play(PokerCue.CHECK_KNOCK, currentPlaySound, false)
                 }
+                ActionKind.FOLD -> {
+                    pushFeltEffect(FeltEffectKind.CardMuck(seatIdx))
+                    if (isOpponent) feedback.play(PokerCue.FOLD_MUCK, currentPlaySound, false)
+                }
+                ActionKind.ALL_IN -> {
+                    pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = true))
+                    if (isOpponent) feedback.play(PokerCue.ALL_IN, currentPlaySound, false)
+                }
+                ActionKind.CALL -> {
+                    pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = false))
+                    if (isOpponent) feedback.play(PokerCue.CHIP_CALL, currentPlaySound, false)
+                }
+                ActionKind.BET, ActionKind.RAISE_TO -> {
+                    pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = false))
+                    if (isOpponent) feedback.play(PokerCue.CHIP_BET, currentPlaySound, false)
+                }
+                else -> {}
             }
         }
-        prevBadges = state.seatActionBadges
     }
 
     // Pot sweep animation + chip rake celebration when a hand awards chips
@@ -1652,7 +1650,7 @@ private fun TableTopBar(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 6.dp),
+                .padding(end = 4.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
@@ -1664,7 +1662,7 @@ private fun TableTopBar(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val sigColor = when {
                     state.connectionState != WsConnectionState.CONNECTED -> PokerColors.SignalPoor
@@ -1673,29 +1671,43 @@ private fun TableTopBar(
                     else -> PokerColors.SignalPoor
                 }
                 Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(sigColor))
-                val connSuffix = when (state.connectionState) {
-                    WsConnectionState.CONNECTED -> ""
-                    WsConnectionState.RECONNECTING -> " • Reconnecting..."
-                    else -> " • Offline"
-                }
-                val handSuffix = if (state.handId > 0L) " • #${state.handId}" else ""
-                val elapsedSuffix = if (state.tableCreatedAtMs > 0L) {
-                    val diffSec = ((System.currentTimeMillis() - state.tableCreatedAtMs) / 1000L).coerceAtLeast(0L)
-                    val hours = diffSec / 3600L
-                    val mins = (diffSec % 3600L) / 60L
-                    if (hours > 0L) " • ${hours}h ${mins}m" else " • ${mins.coerceAtLeast(1L)}m"
-                } else {
-                    ""
-                }
-                val variantText = formatTableHeaderVariant(state.isRoe, state.variant)
+                val compactVariant = formatTableHeaderVariant(state.isRoe, state.variant).replace(" • ", "/")
                 Text(
-                    text = "$variantText • ${state.smallBlind}/${state.bigBlind}$handSuffix$elapsedSuffix$connSuffix",
+                    text = "$compactVariant · ${state.smallBlind}/${state.bigBlind}",
                     style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     color = PokerColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                val handPart = if (state.handId > 0L) "· #${state.handId}" else ""
+                val elapsedPart = if (state.tableCreatedAtMs > 0L) {
+                    val diffSec = ((System.currentTimeMillis() - state.tableCreatedAtMs) / 1000L).coerceAtLeast(0L)
+                    val hours = diffSec / 3600L
+                    val mins = (diffSec % 3600L) / 60L
+                    if (hours > 0L) "· ${hours}h${mins}m" else "· ${mins.coerceAtLeast(1L)}m"
+                } else {
+                    ""
+                }
+                val connPart = when (state.connectionState) {
+                    WsConnectionState.CONNECTED -> ""
+                    WsConnectionState.RECONNECTING -> "· Reconnecting..."
+                    else -> "· Offline"
+                }
+                val trailingMeta = listOf(handPart, elapsedPart, connPart)
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ")
+                if (trailingMeta.isNotEmpty()) {
+                    Text(
+                        text = trailingMeta,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.5.sp,
+                        color = PokerColors.TextMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
 
@@ -1722,7 +1734,7 @@ private fun TableTopBar(
         }
 
         if (state.fairnessHash.isNotBlank()) {
-            IconButton(onClick = onOpenFairness, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onOpenFairness, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
                 Icon(
                     Icons.Default.VerifiedUser,
                     contentDescription = "Provably Fair Hash",
@@ -1732,7 +1744,7 @@ private fun TableTopBar(
             }
         }
 
-        IconButton(onClick = onShareCode, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onShareCode, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
             Icon(
                 Icons.Default.Share,
                 contentDescription = "Share Table",
@@ -1741,7 +1753,7 @@ private fun TableTopBar(
             )
         }
 
-        IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
             Icon(
                 Icons.Default.ReceiptLong,
                 contentDescription = "Table Ledger",
@@ -1750,11 +1762,11 @@ private fun TableTopBar(
             )
         }
 
-        IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
             Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(19.dp))
         }
 
-        IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onOpenSettings, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
             Icon(Icons.Default.Settings, contentDescription = "Table Settings", tint = PokerColors.TextPrimary, modifier = Modifier.size(19.dp))
         }
     }
@@ -2441,12 +2453,13 @@ private fun PortraitPokerFelt(
                         null
                     }
                     if (card != null) {
+                        val chipBeatMs = 340L
                         val stagger = if (state.isAllInRunout && i < 3) {
-                            i * 170L
+                            chipBeatMs + i * 170L
                         } else if (i < 3) {
-                            i * 60L
+                            chipBeatMs + i * 60L
                         } else {
-                            0L
+                            chipBeatMs
                         }
                         val inCombo = hasWinComboA && card.raw in winCardsA
                         val comboDimmed = hasWinComboA && !inCombo
@@ -2776,6 +2789,16 @@ private fun PortraitPokerFelt(
                     reactionText = state.seatReactions[seat.seat],
                     actionBadge = state.seatActionBadges[seat.seat],
                     ritChoice = if (state.ritOffered) state.ritChoices[seat.seat] else null,
+                    heroShownCards = if (state.heroSeat?.seat == seat.seat) {
+                        val mask = computeShowMuckRevealedMask(state)
+                        if (mask != 0) {
+                            seat.holeCards.filterIndexed { idx, _ -> (mask and (1 shl idx)) != 0 }
+                        } else {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    },
                     compact = geom.compact,
                     onTapEmpty = { onTapEmptySeat(seat.seat) },
                     onTapHero = onTapHeroSeat,
@@ -2863,6 +2886,7 @@ private fun SeatNode(
     onTapEmpty: () -> Unit,
     onTapHero: () -> Unit = {},
     onTapOpponent: () -> Unit = {},
+    heroShownCards: List<com.example.clubpoker.proto.PokerCard> = emptyList(),
 ) {
     val isEmpty = seat.status == SeatStatus.EMPTY || seat.userId == 0L
     val avatarSize = if (compact) 42.dp else 54.dp
@@ -3265,10 +3289,12 @@ private fun SeatNode(
             else -> null
         }
 
-        // 2. Opponent hole cards rendered ON TOP of avatar, clamped within arena bounds; folded seats only show cards if voluntarily revealed
-        val hasOpponentCards = !isHero && (seat.holeCards.isNotEmpty() || (seat.status != SeatStatus.FOLDED && seat.holeCardCount > 0))
-        val hasRevealedOpponentCards = !isHero && seat.holeCards.isNotEmpty()
-        val visibleCardCount = if (hasRevealedOpponentCards) seat.holeCards.size else seat.holeCardCount.coerceIn(0, 4)
+        // 2. Opponent hole cards (and voluntarily shown hero cards) rendered ON TOP of avatar, clamped within arena bounds
+        val cardsToShow = if (isHero) heroShownCards else seat.holeCards
+        val hasShownHeroCards = isHero && heroShownCards.isNotEmpty()
+        val hasOpponentCards = (!isHero && (seat.holeCards.isNotEmpty() || (seat.status != SeatStatus.FOLDED && seat.holeCardCount > 0))) || hasShownHeroCards
+        val hasRevealedOpponentCards = (!isHero && seat.holeCards.isNotEmpty()) || hasShownHeroCards
+        val visibleCardCount = if (hasRevealedOpponentCards) cardsToShow.size else seat.holeCardCount.coerceIn(0, 4)
         val cardLayout = computeOpponentCardOverlayLayout(
             seatCenterX = seatCenterX,
             seatTopY = seatTopY,
@@ -3294,7 +3320,7 @@ private fun SeatNode(
             ) {
                 if (hasRevealedOpponentCards) {
                     val hasWinHighlight = wonAmount > 0L && winningCards.isNotEmpty()
-                    seat.holeCards.forEach { c ->
+                    cardsToShow.forEach { c ->
                         val inCombo = hasWinHighlight && c.raw in winningCards
                         val comboDimmed = hasWinHighlight && !inCombo
                         Box(
