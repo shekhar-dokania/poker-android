@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -83,8 +84,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1340,14 +1343,21 @@ private fun CreateTableBottomSheet(
     onCreated: (com.example.clubpoker.data.CreatedTable, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
+    val blindPresets = remember { listOf(10L to 20L, 25L to 50L, 50L to 100L) }
     var selectedClubId by remember { mutableStateOf<Long?>(null) }
     var variant by remember { mutableStateOf(saved.variant) }
     var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
     var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
     var bigBlind by remember { mutableLongStateOf(saved.bigBlind) }
+    var customBlindsExpanded by remember {
+        mutableStateOf(blindPresets.none { (sb, bb) -> sb == saved.smallBlind && bb == saved.bigBlind })
+    }
+    var smallBlindText by remember { mutableStateOf(saved.smallBlind.toString()) }
+    var bigBlindText by remember { mutableStateOf(saved.bigBlind.toString()) }
     var minBuyinText by remember { mutableStateOf(saved.minBuyin.toString()) }
     var maxBuyinText by remember { mutableStateOf(saved.maxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
@@ -1370,6 +1380,10 @@ private fun CreateTableBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { focusManager.clearFocus() }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1391,13 +1405,19 @@ private fun CreateTableBottomSheet(
                     ) {
                         FilterChip(
                             selected = selectedClubId == null,
-                            onClick = { selectedClubId = null },
+                            onClick = {
+                                focusManager.clearFocus()
+                                selectedClubId = null
+                            },
                             label = { Text("Personal Table", maxLines = 1, softWrap = false) },
                         )
                         hostableClubs.forEach { club ->
                             FilterChip(
                                 selected = selectedClubId == club.clubId,
-                                onClick = { selectedClubId = club.clubId },
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    selectedClubId = club.clubId
+                                },
                                 label = { Text(club.name, maxLines = 1, softWrap = false) },
                             )
                         }
@@ -1415,7 +1435,10 @@ private fun CreateTableBottomSheet(
                 TableVariantOption.entries.forEach { v ->
                     FilterChip(
                         selected = variant == v,
-                        onClick = { variant = v },
+                        onClick = {
+                            focusManager.clearFocus()
+                            variant = v
+                        },
                         label = {
                             Text(
                                 text = v.displayLabel,
@@ -1439,60 +1462,151 @@ private fun CreateTableBottomSheet(
                 listOf(2, 6, 9).forEach { seats ->
                     FilterChip(
                         selected = maxSeats == seats,
-                        onClick = { maxSeats = seats },
+                        onClick = {
+                            focusManager.clearFocus()
+                            maxSeats = seats
+                        },
                         label = { Text("$seats-Max", maxLines = 1, softWrap = false) },
                     )
                 }
             }
 
-            // Blinds presets
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
-                listOf(10L to 20L, 25L to 50L, 50L to 100L).forEach { (sb, bb) ->
+            // Blinds presets + custom option
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                    blindPresets.forEach { (sb, bb) ->
+                        FilterChip(
+                            selected = !customBlindsExpanded && smallBlind == sb && bigBlind == bb,
+                            onClick = {
+                                focusManager.clearFocus()
+                                customBlindsExpanded = false
+                                smallBlind = sb
+                                bigBlind = bb
+                                smallBlindText = sb.toString()
+                                bigBlindText = bb.toString()
+                                minBuyinText = (bb * 20).toString()
+                                maxBuyinText = (bb * 100).toString()
+                                error = null
+                            },
+                            label = { Text("$sb/$bb", maxLines = 1, softWrap = false) },
+                        )
+                    }
                     FilterChip(
-                        selected = smallBlind == sb && bigBlind == bb,
+                        selected = customBlindsExpanded || blindPresets.none { (sb, bb) -> sb == smallBlind && bb == bigBlind },
                         onClick = {
-                            smallBlind = sb
-                            bigBlind = bb
-                            minBuyinText = (bb * 20).toString()
-                            maxBuyinText = (bb * 100).toString()
-                            error = null
+                            focusManager.clearFocus()
+                            customBlindsExpanded = !customBlindsExpanded
+                            if (customBlindsExpanded) {
+                                smallBlindText = smallBlind.toString()
+                                bigBlindText = bigBlind.toString()
+                            }
                         },
-                        label = { Text("$sb/$bb", maxLines = 1, softWrap = false) },
+                        label = { Text("Custom", maxLines = 1, softWrap = false) },
                     )
+                }
+
+                if (customBlindsExpanded) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = smallBlindText,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { ch -> ch.isDigit() }
+                                smallBlindText = filtered
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { smallBlind = it }
+                                error = null
+                            },
+                            label = { Text("Small Blind") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = bigBlindText,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { ch -> ch.isDigit() }
+                                bigBlindText = filtered
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { bigBlind = it }
+                                error = null
+                            },
+                            label = { Text("Big Blind") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
-            // Buy-in bounds
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = minBuyinText,
-                    onValueChange = {
-                        minBuyinText = it.filter { ch -> ch.isDigit() }
-                        error = null
-                    },
-                    label = { Text("Min Buy-in") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = maxBuyinText,
-                    onValueChange = {
-                        maxBuyinText = it.filter { ch -> ch.isDigit() }
-                        error = null
-                    },
-                    label = { Text("Max Buy-in") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
+            // Buy-in presets & bounds
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Buy-in:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                    listOf(20L to 100L, 40L to 100L, 50L to 200L).forEach { (minMult, maxMult) ->
+                        val minVal = bigBlind * minMult
+                        val maxVal = bigBlind * maxMult
+                        FilterChip(
+                            selected = minBuyinText.toLongOrNull() == minVal && maxBuyinText.toLongOrNull() == maxVal,
+                            onClick = {
+                                focusManager.clearFocus()
+                                minBuyinText = minVal.toString()
+                                maxBuyinText = maxVal.toString()
+                                error = null
+                            },
+                            label = { Text("$minMult–$maxMult BB", maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = minBuyinText,
+                        onValueChange = {
+                            minBuyinText = it.filter { ch -> ch.isDigit() }
+                            error = null
+                        },
+                        label = { Text("Min Buy-in") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = maxBuyinText,
+                        onValueChange = {
+                            maxBuyinText = it.filter { ch -> ch.isDigit() }
+                            error = null
+                        },
+                        label = { Text("Max Buy-in") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             // Action Timer presets
@@ -1507,7 +1621,10 @@ private fun CreateTableBottomSheet(
                 listOf(15_000L to "15s", 20_000L to "20s", 30_000L to "30s", null to "Off").forEach { (ms, label) ->
                     FilterChip(
                         selected = actionClockMs == ms,
-                        onClick = { actionClockMs = ms },
+                        onClick = {
+                            focusManager.clearFocus()
+                            actionClockMs = ms
+                        },
                         label = { Text(label, maxLines = 1, softWrap = false) },
                     )
                 }
@@ -1626,10 +1743,15 @@ private fun CreateTableBottomSheet(
 
             Button(
                 onClick = {
+                    focusManager.clearFocus()
+                    val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() ?: 0L else smallBlind
+                    val resolvedBb = if (customBlindsExpanded) bigBlindText.toLongOrNull() ?: 0L else bigBlind
+                    smallBlind = resolvedSb
+                    bigBlind = resolvedBb
                     val minBuyin = minBuyinText.toLongOrNull()
                     val maxBuyin = maxBuyinText.toLongOrNull()
                     when {
-                        smallBlind <= 0L || smallBlind >= bigBlind -> {
+                        resolvedSb <= 0L || resolvedSb >= resolvedBb -> {
                             error = "Small blind must be positive and less than big blind"
                             return@Button
                         }
@@ -1637,8 +1759,8 @@ private fun CreateTableBottomSheet(
                             error = "Enter valid positive min and max buy-in values"
                             return@Button
                         }
-                        minBuyin < bigBlind -> {
-                            error = "Min buy-in must be at least 1 big blind ($bigBlind)"
+                        minBuyin < resolvedBb -> {
+                            error = "Min buy-in must be at least 1 big blind ($resolvedBb)"
                             return@Button
                         }
                         minBuyin > maxBuyin -> {

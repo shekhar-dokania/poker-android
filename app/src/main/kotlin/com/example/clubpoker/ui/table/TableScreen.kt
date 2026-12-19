@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -118,6 +119,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -136,6 +138,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
@@ -147,6 +150,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -4244,15 +4248,33 @@ private fun BuyInBottomSheet(
     onConfirm: (Long, BuyInPreference?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = LocalFocusManager.current
     val safeMin = minBuyin.coerceAtLeast(1L)
     val safeMax = maxBuyin.coerceAtLeast(safeMin)
     val halfBuyIn = safeMin + (safeMax - safeMin) / 2L
+    val initialClamped = initialBuyIn.coerceIn(safeMin, safeMax)
     var sliderVal by remember(safeMin, safeMax, initialBuyIn) {
-        mutableFloatStateOf(initialBuyIn.coerceIn(safeMin, safeMax).toFloat())
+        mutableFloatStateOf(initialClamped.toFloat())
+    }
+    var buyInText by remember(safeMin, safeMax, initialBuyIn) {
+        mutableStateOf(initialClamped.toString())
     }
     var selectedPref by remember(initialPref) { mutableStateOf<BuyInPreference?>(initialPref) }
     val amount = sliderVal.roundToInt().toLong().coerceIn(safeMin, safeMax)
     val bbEquiv = formatChipAmount(amount, bigBlind, displayInBigBlinds = true)
+
+    fun commitBuyInText() {
+        val parsed = buyInText.toLongOrNull() ?: amount
+        val clamped = parsed.coerceIn(safeMin, safeMax)
+        sliderVal = clamped.toFloat()
+        buyInText = clamped.toString()
+        selectedPref = when (clamped) {
+            safeMin -> BuyInPreference.MIN
+            safeMax -> BuyInPreference.MAX
+            halfBuyIn -> BuyInPreference.HALF
+            else -> null
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -4262,6 +4284,13 @@ private fun BuyInBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    commitBuyInText()
+                    focusManager.clearFocus()
+                }
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -4271,20 +4300,57 @@ private fun BuyInBottomSheet(
                 fontWeight = FontWeight.Bold,
             )
             Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "$amount chips",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.ExtraBold,
+                OutlinedTextField(
+                    value = buyInText,
+                    onValueChange = { raw ->
+                        val filtered = raw.filter { it.isDigit() }
+                        buyInText = filtered
+                        filtered.toLongOrNull()?.let { parsed ->
+                            val clamped = parsed.coerceIn(safeMin, safeMax)
+                            sliderVal = clamped.toFloat()
+                            selectedPref = when (clamped) {
+                                safeMin -> BuyInPreference.MIN
+                                safeMax -> BuyInPreference.MAX
+                                halfBuyIn -> BuyInPreference.HALF
+                                else -> null
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    enabled = safeMax > safeMin,
+                    label = { Text("Buy-in chips") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            commitBuyInText()
+                            focusManager.clearFocus()
+                        },
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PokerColors.Gold,
+                        unfocusedBorderColor = PokerColors.TextMuted.copy(alpha = 0.4f),
+                        focusedLabelColor = PokerColors.Gold,
+                        unfocusedLabelColor = PokerColors.TextMuted,
+                        focusedTextColor = PokerColors.Gold,
+                        unfocusedTextColor = PokerColors.Gold,
+                    ),
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { if (!it.isFocused) commitBuyInText() },
                 )
                 Text(
                     text = "($bbEquiv)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = PokerColors.TextMuted,
-                    modifier = Modifier.padding(bottom = 2.dp),
                 )
             }
             if (ratholeRemainingMinutes != null) {
@@ -4323,7 +4389,9 @@ private fun BuyInBottomSheet(
                         FilterChip(
                             selected = amount == target,
                             onClick = {
+                                focusManager.clearFocus()
                                 sliderVal = target.toFloat()
+                                buyInText = target.toString()
                                 selectedPref = pref
                             },
                             label = { Text("$label ($target)", fontSize = 11.sp, maxLines = 1) },
@@ -4335,7 +4403,9 @@ private fun BuyInBottomSheet(
                     value = sliderVal.coerceIn(safeMin.toFloat(), safeMax.toFloat()),
                     onValueChange = {
                         sliderVal = it
-                        selectedPref = when (it.roundToInt().toLong()) {
+                        val snapped = it.roundToInt().toLong().coerceIn(safeMin, safeMax)
+                        buyInText = snapped.toString()
+                        selectedPref = when (snapped) {
                             safeMin -> BuyInPreference.MIN
                             safeMax -> BuyInPreference.MAX
                             halfBuyIn -> BuyInPreference.HALF
@@ -4350,7 +4420,12 @@ private fun BuyInBottomSheet(
                 )
             }
             Button(
-                onClick = { onConfirm(amount, selectedPref) },
+                onClick = {
+                    commitBuyInText()
+                    focusManager.clearFocus()
+                    val finalAmount = (buyInText.toLongOrNull() ?: amount).coerceIn(safeMin, safeMax)
+                    onConfirm(finalAmount, selectedPref)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
