@@ -4279,7 +4279,11 @@ private fun BuyInBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
-    val dismissInput: () -> Unit = { focusManager.clearFocus() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissInput: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val safeMin = minBuyin.coerceAtLeast(1L)
     val safeMax = maxBuyin.coerceAtLeast(safeMin)
     val halfBuyIn = safeMin + (safeMax - safeMin) / 2L

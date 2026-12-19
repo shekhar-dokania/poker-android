@@ -978,7 +978,11 @@ internal fun LaunchClubTableSheet(
         containerColor = PokerColors.SurfaceDark,
     ) {
         val focusManager = LocalFocusManager.current
-        val dismissInput: () -> Unit = { focusManager.clearFocus() }
+        val keyboardController = LocalSoftwareKeyboardController.current
+        val dismissInput: () -> Unit = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()

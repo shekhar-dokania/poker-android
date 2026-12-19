@@ -1356,7 +1356,11 @@ private fun CreateTableBottomSheet(
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val dismissInput: () -> Unit = { focusManager.clearFocus() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissInput: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
@@ -1634,7 +1638,10 @@ private fun CreateTableBottomSheet(
                         listOf(0L to "Off", 15_000L to "15s", 30_000L to "30s", 60_000L to "60s").forEach { (ms, label) ->
                             FilterChip(
                                 selected = timebankInitialMs == ms,
-                                onClick = { timebankInitialMs = ms },
+                                onClick = {
+                                    dismissInput()
+                                    timebankInitialMs = ms
+                                },
                                 label = { Text(label, maxLines = 1, softWrap = false) },
                             )
                         }
@@ -1651,7 +1658,10 @@ private fun CreateTableBottomSheet(
                             listOf(1, 2, 3, 5).forEach { chips ->
                                 FilterChip(
                                     selected = timebankMaxChips == chips,
-                                    onClick = { timebankMaxChips = chips },
+                                    onClick = {
+                                        dismissInput()
+                                        timebankMaxChips = chips
+                                    },
                                     label = { Text("$chips×", maxLines = 1, softWrap = false) },
                                 )
                             }

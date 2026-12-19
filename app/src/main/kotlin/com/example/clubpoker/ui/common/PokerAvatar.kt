@@ -193,7 +193,11 @@ fun AvatarPickerBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val dismissInput: () -> Unit = { focusManager.clearFocus() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissInput: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     var editedName by remember(displayName) { mutableStateOf(displayName) }
     var selectedId by remember(currentAvatarId) {
         mutableStateOf(PokerAvatarCatalog.find(currentAvatarId)?.id)
