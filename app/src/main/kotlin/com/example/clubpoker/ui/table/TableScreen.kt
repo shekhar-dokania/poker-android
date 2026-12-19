@@ -4278,12 +4278,6 @@ private fun BuyInBottomSheet(
     onConfirm: (Long, BuyInPreference?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val dismissInput: () -> Unit = {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-    }
     val safeMin = minBuyin.coerceAtLeast(1L)
     val safeMax = maxBuyin.coerceAtLeast(safeMin)
     val halfBuyIn = safeMin + (safeMax - safeMin) / 2L
@@ -4316,10 +4310,24 @@ private fun BuyInBottomSheet(
         sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
     ) {
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        val dismissInput: () -> Unit = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            commitBuyInText()
+                            dismissInput()
+                        },
+                    )
+                }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

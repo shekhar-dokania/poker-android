@@ -987,6 +987,7 @@ internal fun LaunchClubTableSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
+                .pointerInput(Unit) { detectTapGestures(onTap = { dismissInput() }) }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

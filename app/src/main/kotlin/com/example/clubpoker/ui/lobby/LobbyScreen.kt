@@ -1355,12 +1355,6 @@ private fun CreateTableBottomSheet(
     onCreated: (com.example.clubpoker.data.CreatedTable, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val dismissInput: () -> Unit = {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
@@ -1394,10 +1388,17 @@ private fun CreateTableBottomSheet(
         sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
     ) {
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        val dismissInput: () -> Unit = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
+                .pointerInput(Unit) { detectTapGestures(onTap = { dismissInput() }) }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
