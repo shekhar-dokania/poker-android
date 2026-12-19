@@ -167,6 +167,8 @@ import com.example.clubpoker.data.CreditPackItem
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.TableControlMode
+import com.example.clubpoker.ui.common.dismissKeyboardOnTap
+import com.example.clubpoker.ui.common.rememberKeyboardDismisser
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.WsDisconnectKind
@@ -4278,8 +4280,7 @@ private fun BuyInBottomSheet(
     onConfirm: (Long, BuyInPreference?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissInput = rememberKeyboardDismisser()
     val safeMin = minBuyin.coerceAtLeast(1L)
     val safeMax = maxBuyin.coerceAtLeast(safeMin)
     val halfBuyIn = safeMin + (safeMax - safeMin) / 2L
@@ -4316,14 +4317,9 @@ private fun BuyInBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = {
-                            commitBuyInText()
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                        },
-                    )
+                .dismissKeyboardOnTap {
+                    commitBuyInText()
+                    dismissInput()
                 }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
@@ -4364,8 +4360,7 @@ private fun BuyInBottomSheet(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             commitBuyInText()
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
+                            dismissInput()
                         },
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -4425,8 +4420,7 @@ private fun BuyInBottomSheet(
                         FilterChip(
                             selected = amount == target,
                             onClick = {
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
+                                dismissInput()
                                 sliderVal = target.toFloat()
                                 buyInText = target.toString()
                                 selectedPref = pref
@@ -4459,8 +4453,7 @@ private fun BuyInBottomSheet(
             Button(
                 onClick = {
                     commitBuyInText()
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
+                    dismissInput()
                     val finalAmount = (buyInText.toLongOrNull() ?: amount).coerceIn(safeMin, safeMax)
                     onConfirm(finalAmount, selectedPref)
                 },

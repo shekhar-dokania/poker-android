@@ -104,6 +104,8 @@ import com.example.clubpoker.data.RecentTableEntry
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.SessionStore
+import com.example.clubpoker.ui.common.dismissKeyboardOnTap
+import com.example.clubpoker.ui.common.rememberKeyboardDismisser
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.TerminatedTableSummary
@@ -1354,13 +1356,8 @@ private fun CreateTableBottomSheet(
     onCreated: (com.example.clubpoker.data.CreatedTable, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissInput = rememberKeyboardDismisser()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val dismissInput: () -> Unit = {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-    }
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
     val blindPresets = remember { listOf(10L to 20L, 25L to 50L, 50L to 100L) }
@@ -1397,9 +1394,7 @@ private fun CreateTableBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { dismissInput() })
-                }
+                .dismissKeyboardOnTap(dismissInput)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1702,7 +1697,10 @@ private fun CreateTableBottomSheet(
                 listOf(30_000L to "30s", 60_000L to "60s", 90_000L to "90s").forEach { (ms, label) ->
                     FilterChip(
                         selected = disconnectGraceMs == ms,
-                        onClick = { disconnectGraceMs = ms },
+                        onClick = {
+                            dismissInput()
+                            disconnectGraceMs = ms
+                        },
                         label = { Text(label, maxLines = 1, softWrap = false) },
                     )
                 }
@@ -1714,7 +1712,7 @@ private fun CreateTableBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowRit, onCheckedChange = { allowRit = it })
+                Switch(checked = allowRit, onCheckedChange = { dismissInput(); allowRit = it })
             }
 
             Row(
@@ -1723,7 +1721,7 @@ private fun CreateTableBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowRabbit, onCheckedChange = { allowRabbit = it })
+                Switch(checked = allowRabbit, onCheckedChange = { dismissInput(); allowRabbit = it })
             }
 
             Row(
@@ -1732,7 +1730,7 @@ private fun CreateTableBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowUtgStraddle, onCheckedChange = { allowUtgStraddle = it })
+                Switch(checked = allowUtgStraddle, onCheckedChange = { dismissInput(); allowUtgStraddle = it })
             }
 
             Row(
@@ -1741,7 +1739,7 @@ private fun CreateTableBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowMissStraddle, onCheckedChange = { allowMissStraddle = it })
+                Switch(checked = allowMissStraddle, onCheckedChange = { dismissInput(); allowMissStraddle = it })
             }
 
             Row(
@@ -1750,7 +1748,7 @@ private fun CreateTableBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = requireBuyinApproval, onCheckedChange = { requireBuyinApproval = it })
+                Switch(checked = requireBuyinApproval, onCheckedChange = { dismissInput(); requireBuyinApproval = it })
             }
 
             if (error != null) {

@@ -98,6 +98,8 @@ import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.ui.common.dismissKeyboardOnTap
+import com.example.clubpoker.ui.common.rememberKeyboardDismisser
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.formatAutoTableName
@@ -976,19 +978,12 @@ internal fun LaunchClubTableSheet(
         sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
     ) {
-        val focusManager = LocalFocusManager.current
-        val keyboardController = LocalSoftwareKeyboardController.current
-        val dismissInput: () -> Unit = {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-        }
+        val dismissInput = rememberKeyboardDismisser()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { dismissInput() })
-                }
+                .dismissKeyboardOnTap(dismissInput)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

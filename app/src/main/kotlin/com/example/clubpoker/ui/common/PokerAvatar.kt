@@ -192,12 +192,7 @@ fun AvatarPickerBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val dismissInput: () -> Unit = {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-    }
+    val dismissInput = rememberKeyboardDismisser()
     var editedName by remember(displayName) { mutableStateOf(displayName) }
     var selectedId by remember(currentAvatarId) {
         mutableStateOf(PokerAvatarCatalog.find(currentAvatarId)?.id)
@@ -220,9 +215,7 @@ fun AvatarPickerBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { dismissInput() })
-                }
+                .dismissKeyboardOnTap(dismissInput)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -329,7 +322,10 @@ fun AvatarPickerBottomSheet(
                                         color = if (isSelected) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.18f),
                                         shape = RoundedCornerShape(12.dp),
                                     )
-                                    .clickable(enabled = !saving) { selectedId = preset.id }
+                                    .clickable(enabled = !saving) {
+                                        dismissInput()
+                                        selectedId = preset.id
+                                    }
                                     .padding(vertical = 8.dp, horizontal = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -379,7 +375,10 @@ fun AvatarPickerBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
-                    onClick = { selectedId = null },
+                    onClick = {
+                        dismissInput()
+                        selectedId = null
+                    },
                     enabled = !saving && selectedId != null,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
