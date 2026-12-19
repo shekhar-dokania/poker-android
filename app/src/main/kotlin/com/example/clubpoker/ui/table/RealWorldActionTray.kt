@@ -37,13 +37,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.input.KeyboardType
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -580,6 +588,307 @@ internal fun buildRadialPresetWedges(
     }
 }
 
+// -----------------------------------------------------------------------------
+// Poker-Pro Non-Linear Wheel Sizing Math
+// -----------------------------------------------------------------------------
+
+internal data class ArcLandmark(
+    val label: String,
+    val amount: Long,
+    val fraction: Float,
+    val isPrimary: Boolean = false,
+)
+
+internal fun computePotRaiseAmount(
+    currentBet: Long,
+    potTotal: Long,
+    playerStreetBet: Long,
+    bigBlind: Long,
+): Long {
+    val safeBb = maxOf(1L, bigBlind)
+    val callAmt = maxOf(0L, currentBet - playerStreetBet)
+    val potAfterCall = maxOf(safeBb, potTotal + callAmt)
+    return currentBet + potAfterCall
+}
+
+private fun roundToStep(value: Long, step: Long): Long {
+    if (step <= 1L) return value
+    return ((value + step / 2L) / step) * step
+}
+
+private data class ArcBreakpoints(
+    val usePiecewise: Boolean,
+    val p1: Long,
+    val p25: Long,
+    val f1: Float,
+    val f2: Float,
+)
+
+private fun arcBreakpoints(
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    bigBlind: Long,
+    isPlo4: Boolean,
+): ArcBreakpoints {
+    if (isPlo4 || maxTotal <= minRaise || potRaiseAmount <= minRaise || maxTotal <= potRaiseAmount) {
+        return ArcBreakpoints(false, maxTotal, maxTotal, 1.0f, 1.0f)
+    }
+    val potUnit = maxOf(maxOf(1L, bigBlind), potRaiseAmount - currentBet)
+    val p25 = currentBet + (potUnit * 2.5).roundToInt().toLong()
+    return if (maxTotal <= p25) {
+        ArcBreakpoints(true, potRaiseAmount, maxTotal, 0.60f, 1.0f)
+    } else {
+        ArcBreakpoints(true, potRaiseAmount, p25, 0.45f, 0.82f)
+    }
+}
+
+internal fun computeArcFractionFromAmount(
+    amount: Long,
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    bigBlind: Long,
+    isPlo4: Boolean,
+): Float {
+    if (maxTotal <= minRaise) return 0f
+    val clamped = amount.coerceIn(minRaise, maxTotal)
+    val bp = arcBreakpoints(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, isPlo4)
+    if (!bp.usePiecewise) {
+        return ((clamped - minRaise).toFloat() / (maxTotal - minRaise).toFloat()).coerceIn(0f, 1f)
+    }
+    if (clamped <= bp.p1) {
+        val denom = maxOf(1L, bp.p1 - minRaise)
+        return ((clamped - minRaise).toFloat() / denom.toFloat()) * bp.f1
+    }
+    if (clamped <= bp.p25 || bp.f2 >= 1.0f) {
+        val denom = maxOf(1L, bp.p25 - bp.p1)
+        return bp.f1 + ((clamped - bp.p1).toFloat() / denom.toFloat()) * (bp.f2 - bp.f1)
+    }
+    val denom = maxOf(1L, maxTotal - bp.p25)
+    return bp.f2 + ((clamped - bp.p25).toFloat() / denom.toFloat()) * (1.0f - bp.f2)
+}
+
+internal fun computeArcLandmarks(
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    bigBlind: Long,
+    street: Street,
+    isPlo4: Boolean,
+): List<ArcLandmark> {
+    if (maxTotal <= minRaise) return emptyList()
+    val safeBb = maxOf(1L, bigBlind)
+    val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
+    val candidates: List<Triple<String, Long, Boolean>> = if (street == Street.PREFLOP && !isPlo4) {
+        if (currentBet <= safeBb) {
+            listOf(
+                Triple("2.2x", roundToStep((safeBb * 22L) / 10L, maxOf(1L, safeBb / 10L)), false),
+                Triple("2.5x", roundToStep((safeBb * 25L) / 10L, maxOf(1L, safeBb / 10L)), false),
+                Triple("3x", safeBb * 3L, false),
+                Triple("4x", safeBb * 4L, true),
+                Triple("1.5x Pot", currentBet + (potUnit * 1.5).roundToInt().toLong(), false),
+                Triple("2x Pot", currentBet + potUnit * 2L, false),
+            )
+        } else {
+            listOf(
+                Triple("2.5x", (currentBet * 25L) / 10L, false),
+                Triple("3x", currentBet * 3L, false),
+                Triple("Pot", potRaiseAmount, true),
+                Triple("1.5x", currentBet + (potUnit * 1.5).roundToInt().toLong(), false),
+                Triple("2x", currentBet + potUnit * 2L, false),
+            )
+        }
+    } else {
+        buildList {
+            add(Triple("1/3", currentBet + potUnit / 3L, false))
+            add(Triple("1/2", currentBet + potUnit / 2L, false))
+            add(Triple("2/3", currentBet + (potUnit * 2L) / 3L, false))
+            add(Triple("3/4", currentBet + (potUnit * 3L) / 4L, false))
+            add(Triple("Pot", potRaiseAmount, true))
+            if (!isPlo4) {
+                add(Triple("1.25x", currentBet + (potUnit * 1.25).roundToInt().toLong(), false))
+                add(Triple("1.5x", currentBet + (potUnit * 1.5).roundToInt().toLong(), false))
+                add(Triple("2x", currentBet + potUnit * 2L, false))
+            }
+        }
+    }
+
+    val seen = HashSet<Long>()
+    return candidates.mapNotNull { (label, rawAmt, isPrimary) ->
+        if (rawAmt <= minRaise || rawAmt >= maxTotal || !seen.add(rawAmt)) {
+            null
+        } else {
+            ArcLandmark(
+                label = label,
+                amount = rawAmt,
+                fraction = computeArcFractionFromAmount(rawAmt, minRaise, maxTotal, potRaiseAmount, currentBet, safeBb, isPlo4),
+                isPrimary = isPrimary,
+            )
+        }
+    }.sortedBy { it.fraction }
+}
+
+internal fun computeArcAmountFromFraction(
+    fraction: Float,
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    bigBlind: Long,
+    isPlo4: Boolean,
+    street: Street,
+    enableMagneticSnap: Boolean = true,
+): Long {
+    if (maxTotal <= minRaise) return minRaise
+    val f = fraction.coerceIn(0f, 1f)
+    if (f <= 0.002f) return minRaise
+    if (f >= 0.998f) return maxTotal
+
+    if (enableMagneticSnap) {
+        val landmarks = computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, street, isPlo4)
+        val nearest = landmarks.minByOrNull { abs(it.fraction - f) }
+        if (nearest != null && abs(nearest.fraction - f) <= 0.015f) {
+            return nearest.amount.coerceIn(minRaise, maxTotal)
+        }
+    }
+
+    val safeBb = maxOf(1L, bigBlind)
+    val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
+    val bp = arcBreakpoints(minRaise, maxTotal, potRaiseAmount, currentBet, safeBb, isPlo4)
+    val raw: Long
+    val step: Long
+    when {
+        !bp.usePiecewise -> {
+            raw = minRaise + ((maxTotal - minRaise) * f.toDouble()).roundToInt().toLong()
+            step = safeBb
+        }
+        f <= bp.f1 -> {
+            val localF = (f / bp.f1).toDouble()
+            raw = minRaise + ((bp.p1 - minRaise) * localF).roundToInt().toLong()
+            step = safeBb
+        }
+        f <= bp.f2 || bp.f2 >= 1.0f -> {
+            val localF = ((f - bp.f1) / maxOf(0.001f, bp.f2 - bp.f1)).toDouble()
+            raw = bp.p1 + ((bp.p25 - bp.p1) * localF).roundToInt().toLong()
+            val fivePctPot = (potUnit * 0.05).roundToInt().toLong()
+            step = maxOf(safeBb, roundToStep(fivePctPot, safeBb))
+        }
+        else -> {
+            val localF = ((f - bp.f2) / maxOf(0.001f, 1.0f - bp.f2)).toDouble()
+            raw = bp.p25 + ((maxTotal - bp.p25) * localF).roundToInt().toLong()
+            val fifteenPctPot = (potUnit * 0.15).roundToInt().toLong()
+            step = maxOf(safeBb, roundToStep(fifteenPctPot, safeBb))
+        }
+    }
+
+    if (raw >= maxTotal - step / 2L) return maxTotal
+    val snapped = minRaise + ((raw - minRaise + step / 2L) / step) * step
+    return snapped.coerceIn(minRaise, maxTotal)
+}
+
+internal fun computeAdaptiveStepAmount(
+    currentAmount: Long,
+    direction: Int,
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    bigBlind: Long,
+    isPlo4: Boolean,
+): Long {
+    if (maxTotal <= minRaise) return minRaise
+    val safeBb = maxOf(1L, bigBlind)
+    val clamped = currentAmount.coerceIn(minRaise, maxTotal)
+    if (isPlo4 || maxTotal <= potRaiseAmount) {
+        return (clamped + direction.toLong() * safeBb).coerceIn(minRaise, maxTotal)
+    }
+    val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
+    val overbetStops = listOf(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0)
+        .map { mult -> minOf(maxTotal, currentBet + (potUnit * mult).roundToInt().toLong()) } + maxTotal
+
+    return if (direction > 0) {
+        if (clamped < potRaiseAmount) {
+            minOf(potRaiseAmount, clamped + safeBb)
+        } else {
+            overbetStops.firstOrNull { it > clamped } ?: maxTotal
+        }
+    } else {
+        if (clamped <= potRaiseAmount) {
+            maxOf(minRaise, clamped - safeBb)
+        } else {
+            overbetStops.reversed().firstOrNull { it < clamped } ?: maxOf(minRaise, potRaiseAmount)
+        }
+    }
+}
+
+internal fun buildOverbetPresetWedges(
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    bigBlind: Long,
+    isPlo4: Boolean,
+): List<RadialPresetWedge> {
+    if (isPlo4 || maxTotal <= potRaiseAmount) return emptyList()
+    val safeBb = maxOf(1L, bigBlind)
+    val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
+    val candidates = listOf(
+        "1.25x" to (currentBet + (potUnit * 1.25).roundToInt().toLong()),
+        "1.5x" to (currentBet + (potUnit * 1.5).roundToInt().toLong()),
+        "2x" to (currentBet + potUnit * 2L),
+    )
+    val seen = HashSet<Long>()
+    return buildList {
+        candidates.forEach { (label, amt) ->
+            if (amt > minRaise && amt < maxTotal && seen.add(amt)) {
+                add(RadialPresetWedge(label = label, isCall = false, amount = amt))
+            }
+        }
+        add(RadialPresetWedge(label = "All", isCall = false, amount = maxTotal))
+    }
+}
+
+internal fun formatLiveSizingBadge(
+    amount: Long,
+    currentBet: Long,
+    potTotal: Long,
+    playerStreetBet: Long,
+    bigBlind: Long,
+    street: Street,
+    maxTotal: Long,
+    isPlo4: Boolean,
+): String {
+    if (amount >= maxTotal && !isPlo4) return "ALL-IN"
+    val safeBb = maxOf(1L, bigBlind)
+    val callAmt = maxOf(0L, currentBet - playerStreetBet)
+    val potAfterCall = maxOf(safeBb, potTotal + callAmt)
+
+    if (street == Street.PREFLOP && !isPlo4) {
+        return if (currentBet <= safeBb) {
+            val mult = amount.toDouble() / safeBb.toDouble()
+            String.format(Locale.US, "%.1fx BB", mult).replace(".0x", "x")
+        } else {
+            val mult = amount.toDouble() / maxOf(1L, currentBet).toDouble()
+            val potPct = ((amount - currentBet).toDouble() / potAfterCall.toDouble() * 100.0).roundToInt().coerceAtLeast(0)
+            String.format(Locale.US, "%.1fx • %d%% Pot", mult, potPct).replace(".0x", "x")
+        }
+    }
+
+    val ratio = maxOf(0L, amount - currentBet).toDouble() / potAfterCall.toDouble()
+    if (ratio >= 0.99) {
+        if (abs(ratio - 1.0) <= 0.02) return "Pot"
+        return String.format(Locale.US, "%.2fx Pot", ratio)
+            .replace(".00x", "x")
+            .replace("0x", "x")
+    }
+    val pct = (ratio * 100.0).roundToInt().coerceAtLeast(0)
+    return "$pct% Pot"
+}
+
 /**
  * Pokerrrr-style Split-Screen Real-World Felt container:
  * - Top ~56%: Live poker table arena ([tableContent]).
@@ -638,7 +947,23 @@ fun RealWorldSplitTableLayout(
     var sliderValue by remember(state.handId, state.turnToken, minRaise, maxTotal) {
         mutableFloatStateOf(minRaise.toFloat())
     }
+    var showOverbetBank by remember(state.handId, state.turnToken) {
+        mutableStateOf(false)
+    }
+    var isScrubbingArc by remember(state.handId, state.turnToken) {
+        mutableStateOf(false)
+    }
+    var customKeypadOpen by remember(state.handId, state.turnToken) {
+        mutableStateOf(false)
+    }
     val selectedRaise = sliderValue.roundToInt().toLong().coerceIn(minRaise, maxTotal)
+    val isPlo4 = state.variant == com.example.clubpoker.proto.GameVariant.PLO4
+    val potRaiseAmount = computePotRaiseAmount(
+        currentBet = state.currentBet,
+        potTotal = state.potTotal,
+        playerStreetBet = hero?.streetBet ?: 0L,
+        bigBlind = bbStep,
+    )
     val presets = remember(
         state.variant,
         state.street,
@@ -667,9 +992,35 @@ fun RealWorldSplitTableLayout(
         }
     }
     val preActionActive = state.canShowPreActions() && hero != null && enabled
-    val wedges = remember(toCall, presets, state.isHeroTurn) {
+    val standardWedges = remember(toCall, presets, state.isHeroTurn) {
         if (state.isHeroTurn) buildRadialPresetWedges(toCall, presets) else emptyList()
     }
+    val overbetWedges = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, isPlo4, state.isHeroTurn) {
+        if (state.isHeroTurn) {
+            buildOverbetPresetWedges(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, isPlo4)
+        } else {
+            emptyList()
+        }
+    }
+    val hasOverbetBank = overbetWedges.isNotEmpty()
+    val wedges = if (showOverbetBank && hasOverbetBank) overbetWedges else standardWedges
+    val arcLandmarks = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4, canRaise) {
+        if (canRaise) {
+            computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4)
+        } else {
+            emptyList()
+        }
+    }
+    val liveSizingBadge = formatLiveSizingBadge(
+        amount = selectedRaise,
+        currentBet = state.currentBet,
+        potTotal = state.potTotal,
+        playerStreetBet = hero?.streetBet ?: 0L,
+        bigBlind = bbStep,
+        street = state.street,
+        maxTotal = maxTotal,
+        isPlo4 = isPlo4,
+    )
 
     val chipSpec = when {
         hero != null && state.isHeroTurn -> computeRealWorldChipSpec(
@@ -1341,12 +1692,16 @@ fun RealWorldSplitTableLayout(
         ) {
             val spec = chipSpec
             if (spec != null) {
-                val sliderFraction = if (canRaise && maxTotal > minRaise) {
-                    if (raiseMode) {
-                        ((selectedRaise - minRaise).toFloat() / (maxTotal - minRaise).toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
+                val sliderFraction = if (canRaise && maxTotal > minRaise && raiseMode) {
+                    computeArcFractionFromAmount(
+                        amount = selectedRaise,
+                        minRaise = minRaise,
+                        maxTotal = maxTotal,
+                        potRaiseAmount = potRaiseAmount,
+                        currentBet = state.currentBet,
+                        bigBlind = bbStep,
+                        isPlo4 = isPlo4,
+                    )
                 } else {
                     0f
                 }
@@ -1358,19 +1713,25 @@ fun RealWorldSplitTableLayout(
                     selectedRaise = selectedRaise,
                     canRaise = canRaise,
                     sliderFraction = sliderFraction,
+                    landmarks = arcLandmarks,
                     enabled = enabled && wheelFadeAlpha > 0.5f,
                     hapticsEnabled = displayPrefs.hapticsEnabled,
                     feedback = feedback,
+                    onArcDragStateChange = { dragging -> isScrubbingArc = dragging },
                     onSliderFractionChange = { frac ->
                         if (canRaise && maxTotal > minRaise) {
                             raiseMode = true
-                            val raw = minRaise + ((maxTotal - minRaise) * frac).roundToInt().toLong()
-                            val snapped = if (raw >= maxTotal - bbStep / 2) {
-                                maxTotal
-                            } else {
-                                ((raw - minRaise) / bbStep) * bbStep + minRaise
-                            }
-                            sliderValue = snapped.coerceIn(minRaise, maxTotal).toFloat()
+                            val amount = computeArcAmountFromFraction(
+                                fraction = frac,
+                                minRaise = minRaise,
+                                maxTotal = maxTotal,
+                                potRaiseAmount = potRaiseAmount,
+                                currentBet = state.currentBet,
+                                bigBlind = bbStep,
+                                isPlo4 = isPlo4,
+                                street = state.street,
+                            )
+                            sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
                         }
                     },
                     onStepDown = {
@@ -1378,7 +1739,16 @@ fun RealWorldSplitTableLayout(
                             raiseMode = false
                         } else if (canRaise) {
                             raiseMode = true
-                            sliderValue = (selectedRaise - bbStep).coerceIn(minRaise, maxTotal).toFloat()
+                            sliderValue = computeAdaptiveStepAmount(
+                                currentAmount = selectedRaise,
+                                direction = -1,
+                                minRaise = minRaise,
+                                maxTotal = maxTotal,
+                                potRaiseAmount = potRaiseAmount,
+                                currentBet = state.currentBet,
+                                bigBlind = bbStep,
+                                isPlo4 = isPlo4,
+                            ).toFloat()
                         }
                         if (displayPrefs.hapticsEnabled) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1390,7 +1760,16 @@ fun RealWorldSplitTableLayout(
                                 raiseMode = true
                                 sliderValue = minRaise.toFloat()
                             } else {
-                                sliderValue = (selectedRaise + bbStep).coerceIn(minRaise, maxTotal).toFloat()
+                                sliderValue = computeAdaptiveStepAmount(
+                                    currentAmount = selectedRaise,
+                                    direction = 1,
+                                    minRaise = minRaise,
+                                    maxTotal = maxTotal,
+                                    potRaiseAmount = potRaiseAmount,
+                                    currentBet = state.currentBet,
+                                    bigBlind = bbStep,
+                                    isPlo4 = isPlo4,
+                                ).toFloat()
                             }
                             if (displayPrefs.hapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1525,6 +1904,121 @@ fun RealWorldSplitTableLayout(
             }
         }
 
+        // Live % Pot / xBB scrub readout pill (only visible while dragging arc)
+        if (isScrubbingArc && canRaise && wheelFadeAlpha > 0.5f) {
+            val amountStr = formatChipAmount(selectedRaise, bbStep, displayPrefs.displayInBigBlinds)
+            val pillX = (restingWheelX + wheelSizePx / 2f + wheelDragX.value - with(density) { 64.dp.toPx() })
+                .coerceIn(with(density) { 8.dp.toPx() }, (totalWidthPx - with(density) { 140.dp.toPx() }).coerceAtLeast(with(density) { 8.dp.toPx() }))
+            val pillY = (restingWheelY + wheelDragY.value - with(density) { 26.dp.toPx() }).coerceAtLeast(with(density) { 8.dp.toPx() })
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(pillX.roundToInt(), pillY.roundToInt()) }
+                    .zIndex(42f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xF20B1813))
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "$amountStr • $liveSizingBadge",
+                    color = PokerColors.Gold,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // Compact Overbet Bank toggle (1x+/Std) & Exact Custom Keypad button tucked under wheel
+        if (state.isHeroTurn && canRaise && wheelFadeAlpha > 0.5f && wheelDragBanner == null) {
+            val controlsY = (restingWheelY + wheelSizePx + with(density) { 2.dp.toPx() })
+                .coerceAtMost((totalHeightPx - with(density) { 28.dp.toPx() }).coerceAtLeast(0f))
+            val controlsCenterX = (restingWheelX + wheelSizePx / 2f)
+                .coerceIn(with(density) { 68.dp.toPx() }, (totalWidthPx - with(density) { 68.dp.toPx() }).coerceAtLeast(with(density) { 68.dp.toPx() }))
+            Row(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (controlsCenterX - with(density) { (if (hasOverbetBank) 54.dp else 28.dp).toPx() }).roundToInt(),
+                            controlsY.roundToInt(),
+                        )
+                    }
+                    .zIndex(32f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasOverbetBank) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (showOverbetBank) PokerColors.Gold else Color(0xEB0B1A14))
+                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                            .clickable {
+                                showOverbetBank = !showOverbetBank
+                                if (displayPrefs.hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (showOverbetBank) "Std" else "1x+",
+                            color = if (showOverbetBank) Color(0xFF1A1304) else PokerColors.Gold,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xEB0B1A14))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                        .clickable {
+                            customKeypadOpen = true
+                            if (displayPrefs.hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "# Exact",
+                        color = PokerColors.TextPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        if (customKeypadOpen) {
+            CustomBetKeypadModal(
+                initialAmount = selectedRaise,
+                minRaise = minRaise,
+                maxTotal = maxTotal,
+                potRaiseAmount = potRaiseAmount,
+                currentBet = state.currentBet,
+                potTotal = state.potTotal,
+                playerStreetBet = hero?.streetBet ?: 0L,
+                bigBlind = bbStep,
+                street = state.street,
+                isPlo4 = isPlo4,
+                displayInBigBlinds = displayPrefs.displayInBigBlinds,
+                onDismiss = { customKeypadOpen = false },
+                onApply = { amount ->
+                    raiseMode = true
+                    sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
+                    customKeypadOpen = false
+                    if (displayPrefs.hapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+            )
+        }
+
         // Floating Betting-Line Drop Indicator
         val wheelCenterX = restingWheelX + wheelSizePx / 2f + wheelDragX.value
         val wheelCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
@@ -1645,9 +2139,11 @@ internal fun RadialBettingWheel(
     selectedRaise: Long,
     canRaise: Boolean,
     sliderFraction: Float,
+    landmarks: List<ArcLandmark> = emptyList(),
     enabled: Boolean,
     hapticsEnabled: Boolean,
     feedback: PokerFeedbackEngine?,
+    onArcDragStateChange: (Boolean) -> Unit = {},
     onSliderFractionChange: (Float) -> Unit,
     onStepDown: () -> Unit,
     onStepUp: () -> Unit,
@@ -1666,9 +2162,11 @@ internal fun RadialBettingWheel(
     val knobHitRadiusPx = with(density) { 28.dp.toPx() }
 
     val currentWedges by rememberUpdatedState(wedges)
+    val currentLandmarks by rememberUpdatedState(landmarks)
     val currentSliderFraction by rememberUpdatedState(sliderFraction)
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val currentFeedback by rememberUpdatedState(feedback)
+    val currentOnArcDragStateChange by rememberUpdatedState(onArcDragStateChange)
     val currentOnSliderFractionChange by rememberUpdatedState(onSliderFractionChange)
     val currentOnStepDown by rememberUpdatedState(onStepDown)
     val currentOnStepUp by rememberUpdatedState(onStepUp)
@@ -1750,8 +2248,10 @@ internal fun RadialBettingWheel(
                         // Top curved arc slider drag (continuous across endpoints + 28dp knob grab priority)
                         val initFrac = if (hitKnob) baseFrac else computeContinuousArcDragFraction(angle0)
                         activeDragFraction = initFrac
+                        currentOnArcDragStateChange(true)
                         currentOnSliderFractionChange(initFrac)
-                        lastHapticBucket = (initFrac * 12).roundToInt()
+                        val initLandmark = currentLandmarks.indexOfFirst { abs(it.fraction - initFrac) <= 0.015f }
+                        lastHapticBucket = if (initLandmark >= 0) 100 + initLandmark else (initFrac * 12).roundToInt()
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -1765,7 +2265,8 @@ internal fun RadialBettingWheel(
                                 val frac = computeContinuousArcDragFraction(a)
                                 activeDragFraction = frac
                                 currentOnSliderFractionChange(frac)
-                                val bucket = (frac * 12).roundToInt()
+                                val lmIdx = currentLandmarks.indexOfFirst { abs(it.fraction - frac) <= 0.015f }
+                                val bucket = if (lmIdx >= 0) 100 + lmIdx else (frac * 12).roundToInt()
                                 if (bucket != lastHapticBucket) {
                                     lastHapticBucket = bucket
                                     currentFeedback?.play(PokerCue.DRAG_THRESHOLD, false, currentHapticsEnabled)
@@ -1773,6 +2274,7 @@ internal fun RadialBettingWheel(
                             }
                         } finally {
                             activeDragFraction = null
+                            currentOnArcDragStateChange(false)
                         }
                     } else {
                         // Side (− / +) or Bottom preset wedges (commit on release inside ring)
@@ -1898,6 +2400,19 @@ internal fun RadialBettingWheel(
                 size = trackSize,
                 style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round),
             )
+            // Subtle poker landmark tick dots along the arc (Pot highlighted in gold)
+            if (canRaise) {
+                landmarks.forEach { mark ->
+                    val mRad = Math.toRadians((RADIAL_ARC_START_DEG + RADIAL_ARC_SWEEP_DEG * mark.fraction).toDouble())
+                    val mx = cx + (cos(mRad) * trackR).toFloat()
+                    val my = cy + (sin(mRad) * trackR).toFloat()
+                    drawCircle(
+                        color = if (mark.isPrimary) PokerColors.Gold.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.38f),
+                        radius = (if (mark.isPrimary) 2.6.dp else 1.5.dp).toPx(),
+                        center = Offset(mx, my),
+                    )
+                }
+            }
             if (canRaise && displayFraction > 0.01f) {
                 drawArc(
                     color = PokerColors.Gold,
@@ -2224,6 +2739,224 @@ internal fun PreActionToggleBar(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomBetKeypadModal(
+    initialAmount: Long,
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    currentBet: Long,
+    potTotal: Long,
+    playerStreetBet: Long,
+    bigBlind: Long,
+    street: Street,
+    isPlo4: Boolean,
+    displayInBigBlinds: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (Long) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var bbMode by remember { mutableStateOf(displayInBigBlinds) }
+    var inputText by remember {
+        mutableStateOf(
+            if (displayInBigBlinds) {
+                val bb = initialAmount.toDouble() / maxOf(1L, bigBlind).toDouble()
+                if (bb % 1.0 == 0.0) bb.toLong().toString() else String.format(Locale.US, "%.1f", bb)
+            } else {
+                initialAmount.toString()
+            },
+        )
+    }
+
+    val parsedChips = inputText.trim().let { t ->
+        if (t.isEmpty()) {
+            null
+        } else if (bbMode) {
+            t.toDoubleOrNull()?.let { (it * maxOf(1L, bigBlind)).roundToInt().toLong() }
+        } else {
+            t.toLongOrNull()
+        }
+    }
+    val clampedPreview = (parsedChips ?: initialAmount).coerceIn(minRaise, maxTotal)
+    val liveBadge = formatLiveSizingBadge(
+        amount = clampedPreview,
+        currentBet = currentBet,
+        potTotal = potTotal,
+        playerStreetBet = playerStreetBet,
+        bigBlind = bigBlind,
+        street = street,
+        maxTotal = maxTotal,
+        isPlo4 = isPlo4,
+    )
+    val quickOverbets = remember(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, isPlo4) {
+        buildOverbetPresetWedges(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, isPlo4)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0E1F18),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Custom Bet Size",
+                    color = PokerColors.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF163126))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                        .clickable {
+                            bbMode = !bbMode
+                            inputText = if (bbMode) {
+                                val bb = clampedPreview.toDouble() / maxOf(1L, bigBlind).toDouble()
+                                if (bb % 1.0 == 0.0) bb.toLong().toString() else String.format(Locale.US, "%.1f", bb)
+                            } else {
+                                clampedPreview.toString()
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = if (bbMode) "BB" else "Chips",
+                        color = PokerColors.Gold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it.filter { ch -> ch.isDigit() || (bbMode && ch == '.') } },
+                    singleLine = true,
+                    placeholder = {
+                        Text(if (bbMode) "Amount in BB" else "Exact chips", color = PokerColors.TextMuted)
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = if (bbMode) KeyboardType.Decimal else KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xFF0B1813),
+                        unfocusedContainerColor = Color(0xFF0B1813),
+                        focusedBorderColor = PokerColors.Gold,
+                        unfocusedBorderColor = PokerColors.Gold.copy(alpha = 0.5f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF163126))
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = liveBadge,
+                        color = PokerColors.Gold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Min: ${formatChipAmount(minRaise, bigBlind, bbMode)}",
+                    color = PokerColors.TextMuted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Max: ${formatChipAmount(maxTotal, bigBlind, bbMode)}",
+                    color = PokerColors.TextMuted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            if (quickOverbets.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickOverbets.forEach { w ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF142C22))
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .clickable { onApply(w.amount) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = w.label,
+                                color = PokerColors.Gold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("Cancel", color = PokerColors.TextPrimary)
+                }
+                Button(
+                    onClick = { onApply(clampedPreview) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    Text(
+                        text = "Set ${formatChipAmount(clampedPreview, bigBlind, displayInBigBlinds)}",
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
             }
         }
     }

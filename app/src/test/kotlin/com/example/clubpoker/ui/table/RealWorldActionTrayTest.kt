@@ -856,4 +856,60 @@ class RealWorldActionTrayTest {
             ),
         )
     }
+
+    @Test
+    fun piecewiseWheelSizingMonotonicDeepStackAndPlo4Limits() {
+        val bb = 100L
+        val pot = 600L
+        val minRaise = 100L
+        val maxTotal = 20_000L
+        val potRaise = computePotRaiseAmount(currentBet = 0L, potTotal = pot, playerStreetBet = 0L, bigBlind = bb)
+        assertEquals(600L, potRaise)
+
+        // 1. Monotonicity across 0.0 -> 1.0
+        var prev = 0L
+        for (step in 0..100) {
+            val frac = step / 100f
+            val amt = computeArcAmountFromFraction(
+                fraction = frac,
+                minRaise = minRaise,
+                maxTotal = maxTotal,
+                potRaiseAmount = potRaise,
+                currentBet = 0L,
+                bigBlind = bb,
+                isPlo4 = false,
+                street = Street.FLOP,
+                enableMagneticSnap = false,
+            )
+            assertTrue("must be monotonic at step $step: $amt >= $prev", amt >= prev)
+            prev = amt
+        }
+
+        // 2. Deep-stack precision: 0.45 hits Pot (600), 0.65 lands inside overbet zone
+        val atPot = computeArcAmountFromFraction(0.45f, minRaise, maxTotal, potRaise, 0L, bb, false, Street.FLOP)
+        assertEquals(600L, atPot)
+
+        val atOverbet = computeArcAmountFromFraction(0.65f, minRaise, maxTotal, potRaise, 0L, bb, false, Street.FLOP)
+        assertTrue(atOverbet in 601L..1_999L)
+
+        // 3. Round-trip inverse accuracy
+        val frac15x = computeArcFractionFromAmount(900L, minRaise, maxTotal, potRaise, 0L, bb, false)
+        val roundTrip = computeArcAmountFromFraction(frac15x, minRaise, maxTotal, potRaise, 0L, bb, false, Street.FLOP)
+        assertEquals(900L, roundTrip)
+
+        // 4. Adaptive +/- stepping above Pot hops cleanly across landmarks
+        val s1 = computeAdaptiveStepAmount(600L, 1, minRaise, maxTotal, potRaise, 0L, bb, false)
+        val s2 = computeAdaptiveStepAmount(s1, 1, minRaise, maxTotal, potRaise, 0L, bb, false)
+        val s3 = computeAdaptiveStepAmount(s2, 1, minRaise, maxTotal, potRaise, 0L, bb, false)
+        assertEquals(750L, s1)  // 1.25x
+        assertEquals(900L, s2)  // 1.5x
+        assertEquals(1050L, s3) // 1.75x
+
+        // 5. Overbet wedges emitted for NLH deep stack, empty for PLO4
+        val nlhOverbets = buildOverbetPresetWedges(minRaise, maxTotal, potRaise, 0L, bb, false)
+        assertEquals(listOf("1.25x", "1.5x", "2x", "All"), nlhOverbets.map { it.label })
+
+        val ploOverbets = buildOverbetPresetWedges(minRaise, potRaise, potRaise, 0L, bb, true)
+        assertTrue(ploOverbets.isEmpty())
+    }
 }

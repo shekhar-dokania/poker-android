@@ -1968,15 +1968,17 @@ internal fun computeBetChipCenter(
                     (pos.bottom + pillHalfH + 2f).coerceAtMost(keepOutTop - pillHalfH - 2f)
                 }
             } else {
-                val seatVisualBottom = pos.bottom + (if (geom.compact) 8f else 10f)
-                val minClearY = seatVisualBottom + pillHalfH + 2f
+                // Account for full rendered nameplate + stack pill height below the avatar
+                val seatVisualBottom = pos.bottom + (if (geom.compact) 16f else 14f)
+                val minClearY = seatVisualBottom + pillHalfH + 4f
                 val maxClearY = keepOutTop - pillHalfH - 2f
                 if (minClearY <= maxClearY) {
                     bx = pos.centerX
-                    by = minClearY + (maxClearY - minClearY) * 0.35f
+                    by = minClearY + (maxClearY - minClearY) * 0.45f
                 } else {
-                    bx = (pos.right + pillHalfW + 2f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
-                    by = (keepOutTop - pillHalfH - 6f).coerceIn(pillHalfH + 4f, seatVisualBottom)
+                    // Not enough vertical gap between top seat's stack and board: place cleanly to the right of the avatar
+                    bx = (pos.right + pillHalfW + 6f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
+                    by = (pos.centerY + 8f).coerceIn(pillHalfH + 4f, (keepOutTop - pillHalfH - 2f).coerceAtLeast(pillHalfH + 4f))
                 }
             }
         }
