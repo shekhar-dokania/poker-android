@@ -98,8 +98,7 @@ import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
-import com.example.clubpoker.ui.common.dismissKeyboardOnTap
-import com.example.clubpoker.ui.common.rememberKeyboardDismisser
+import com.example.clubpoker.ui.common.NumericOutlinedTextField
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.formatAutoTableName
@@ -978,12 +977,12 @@ internal fun LaunchClubTableSheet(
         sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
     ) {
-        val dismissInput = rememberKeyboardDismisser()
+        val focusManager = LocalFocusManager.current
+        val dismissInput: () -> Unit = { focusManager.clearFocus() }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .dismissKeyboardOnTap(dismissInput)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1046,27 +1045,21 @@ internal fun LaunchClubTableSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                NumericOutlinedTextField(
                     value = minBuyinInput,
-                    onValueChange = { v -> minBuyinInput = v.filter { it.isDigit() }.take(7) },
-                    label = { Text("Min Buy-In (chips)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Next,
-                    ),
+                    onValueChange = { minBuyinInput = it },
+                    label = "Min Buy-In (chips)",
+                    imeAction = ImeAction.Next,
+                    maxLength = 7,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                NumericOutlinedTextField(
                     value = maxBuyinInput,
-                    onValueChange = { v -> maxBuyinInput = v.filter { it.isDigit() }.take(7) },
-                    label = { Text("Max Buy-In (chips)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { dismissInput() }),
+                    onValueChange = { maxBuyinInput = it },
+                    label = "Max Buy-In (chips)",
+                    imeAction = ImeAction.Done,
+                    onDone = dismissInput,
+                    maxLength = 7,
                     modifier = Modifier.weight(1f),
                 )
             }

@@ -167,8 +167,6 @@ import com.example.clubpoker.data.CreditPackItem
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.TableControlMode
-import com.example.clubpoker.ui.common.dismissKeyboardOnTap
-import com.example.clubpoker.ui.common.rememberKeyboardDismisser
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.WsDisconnectKind
@@ -4280,7 +4278,8 @@ private fun BuyInBottomSheet(
     onConfirm: (Long, BuyInPreference?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val dismissInput = rememberKeyboardDismisser()
+    val focusManager = LocalFocusManager.current
+    val dismissInput: () -> Unit = { focusManager.clearFocus() }
     val safeMin = minBuyin.coerceAtLeast(1L)
     val safeMax = maxBuyin.coerceAtLeast(safeMin)
     val halfBuyIn = safeMin + (safeMax - safeMin) / 2L
@@ -4317,10 +4316,6 @@ private fun BuyInBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .dismissKeyboardOnTap {
-                    commitBuyInText()
-                    dismissInput()
-                }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

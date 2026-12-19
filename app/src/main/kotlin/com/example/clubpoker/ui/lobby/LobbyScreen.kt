@@ -104,8 +104,7 @@ import com.example.clubpoker.data.RecentTableEntry
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.SessionStore
-import com.example.clubpoker.ui.common.dismissKeyboardOnTap
-import com.example.clubpoker.ui.common.rememberKeyboardDismisser
+import com.example.clubpoker.ui.common.NumericOutlinedTextField
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.TerminatedTableSummary
@@ -1356,7 +1355,8 @@ private fun CreateTableBottomSheet(
     onCreated: (com.example.clubpoker.data.CreatedTable, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val dismissInput = rememberKeyboardDismisser()
+    val focusManager = LocalFocusManager.current
+    val dismissInput: () -> Unit = { focusManager.clearFocus() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
@@ -1394,7 +1394,6 @@ private fun CreateTableBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .dismissKeyboardOnTap(dismissInput)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1525,37 +1524,26 @@ private fun CreateTableBottomSheet(
 
                 if (customBlindsExpanded) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        NumericOutlinedTextField(
                             value = smallBlindText,
-                            onValueChange = { raw ->
-                                val filtered = raw.filter { ch -> ch.isDigit() }
+                            onValueChange = { filtered ->
                                 smallBlindText = filtered
                                 filtered.toLongOrNull()?.takeIf { it > 0L }?.let { smallBlind = it }
                                 error = null
                             },
-                            label = { Text("Small Blind") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Next,
-                            ),
+                            label = "Small Blind",
+                            imeAction = ImeAction.Next,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedTextField(
+                        NumericOutlinedTextField(
                             value = bigBlindText,
-                            onValueChange = { raw ->
-                                val filtered = raw.filter { ch -> ch.isDigit() }
+                            onValueChange = { filtered ->
                                 bigBlindText = filtered
                                 filtered.toLongOrNull()?.takeIf { it > 0L }?.let { bigBlind = it }
                                 error = null
                             },
-                            label = { Text("Big Blind") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { dismissInput() }),
+                            label = "Big Blind",
+                            imeAction = ImeAction.Next,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1588,33 +1576,25 @@ private fun CreateTableBottomSheet(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    NumericOutlinedTextField(
                         value = minBuyinText,
                         onValueChange = {
-                            minBuyinText = it.filter { ch -> ch.isDigit() }
+                            minBuyinText = it
                             error = null
                         },
-                        label = { Text("Min Buy-in") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Next,
-                        ),
+                        label = "Min Buy-in",
+                        imeAction = ImeAction.Next,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedTextField(
+                    NumericOutlinedTextField(
                         value = maxBuyinText,
                         onValueChange = {
-                            maxBuyinText = it.filter { ch -> ch.isDigit() }
+                            maxBuyinText = it
                             error = null
                         },
-                        label = { Text("Max Buy-in") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { dismissInput() }),
+                        label = "Max Buy-in",
+                        imeAction = ImeAction.Done,
+                        onDone = dismissInput,
                         modifier = Modifier.weight(1f),
                     )
                 }
