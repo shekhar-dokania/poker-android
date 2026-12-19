@@ -1528,27 +1528,32 @@ private fun CreateTableBottomSheet(
                 }
 
                 if (customBlindsExpanded) {
+                    val activeSb = smallBlindText.toLongOrNull()?.takeIf { it > 0L }
+                    val computedBbText = activeSb?.let { (it * 2L).toString() } ?: "—"
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NumericOutlinedTextField(
                             value = smallBlindText,
                             onValueChange = { filtered ->
                                 smallBlindText = filtered
-                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { smallBlind = it }
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { sb ->
+                                    smallBlind = sb
+                                    bigBlind = sb * 2L
+                                    bigBlindText = (sb * 2L).toString()
+                                }
                                 error = null
                             },
                             label = "Small Blind",
-                            imeAction = ImeAction.Next,
+                            imeAction = ImeAction.Done,
+                            onDone = dismissInput,
                             modifier = Modifier.weight(1f),
                         )
-                        NumericOutlinedTextField(
-                            value = bigBlindText,
-                            onValueChange = { filtered ->
-                                bigBlindText = filtered
-                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { bigBlind = it }
-                                error = null
-                            },
-                            label = "Big Blind",
-                            imeAction = ImeAction.Next,
+                        OutlinedTextField(
+                            value = computedBbText,
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = false,
+                            label = { Text("Big Blind (2× SB)") },
+                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1750,7 +1755,7 @@ private fun CreateTableBottomSheet(
                 onClick = {
                     dismissInput()
                     val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() ?: 0L else smallBlind
-                    val resolvedBb = if (customBlindsExpanded) bigBlindText.toLongOrNull() ?: 0L else bigBlind
+                    val resolvedBb = if (customBlindsExpanded) resolvedSb * 2L else bigBlind
                     smallBlind = resolvedSb
                     bigBlind = resolvedBb
                     val minBuyin = minBuyinText.toLongOrNull()

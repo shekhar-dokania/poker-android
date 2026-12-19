@@ -947,7 +947,12 @@ internal fun LaunchClubTableSheet(
     var variant by remember { mutableStateOf(saved.variant) }
     var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
     var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
+    val blindPresets = remember { listOf(10L to 20L, 25L to 50L, 50L to 100L) }
     var bigBlind by remember { mutableLongStateOf(saved.bigBlind) }
+    var customBlindsExpanded by remember {
+        mutableStateOf(blindPresets.none { (sb, bb) -> sb == saved.smallBlind && bb == saved.bigBlind })
+    }
+    var smallBlindText by remember { mutableStateOf(saved.smallBlind.toString()) }
     var minBuyinInput by remember { mutableStateOf(saved.minBuyin.toString()) }
     var maxBuyinInput by remember { mutableStateOf(saved.maxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
@@ -1017,47 +1022,129 @@ internal fun LaunchClubTableSheet(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
-                listOf(10L to 20L, 25L to 50L, 50L to 100L).forEach { (sb, bb) ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                    blindPresets.forEach { (sb, bb) ->
+                        FilterChip(
+                            selected = !customBlindsExpanded && smallBlind == sb && bigBlind == bb,
+                            onClick = {
+                                dismissInput()
+                                customBlindsExpanded = false
+                                smallBlind = sb
+                                bigBlind = bb
+                                smallBlindText = sb.toString()
+                                minBuyinInput = (bb * 20).toString()
+                                maxBuyinInput = (bb * 100).toString()
+                                error = null
+                            },
+                            label = { Text("$sb/$bb", maxLines = 1, softWrap = false) },
+                        )
+                    }
                     FilterChip(
-                        selected = smallBlind == sb && bigBlind == bb,
+                        selected = customBlindsExpanded || blindPresets.none { (sb, bb) -> sb == smallBlind && bb == bigBlind },
                         onClick = {
                             dismissInput()
-                            smallBlind = sb
-                            bigBlind = bb
-                            minBuyinInput = (bb * 20).toString()
-                            maxBuyinInput = (bb * 100).toString()
+                            customBlindsExpanded = !customBlindsExpanded
+                            if (customBlindsExpanded) {
+                                smallBlindText = smallBlind.toString()
+                            }
                         },
-                        label = { Text("$sb/$bb") },
+                        label = { Text("Custom", maxLines = 1, softWrap = false) },
                     )
+                }
+
+                if (customBlindsExpanded) {
+                    val activeSb = smallBlindText.toLongOrNull()?.takeIf { it > 0L }
+                    val computedBbText = activeSb?.let { (it * 2L).toString() } ?: "—"
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NumericOutlinedTextField(
+                            value = smallBlindText,
+                            onValueChange = { filtered ->
+                                smallBlindText = filtered
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { sb ->
+                                    smallBlind = sb
+                                    bigBlind = sb * 2L
+                                }
+                                error = null
+                            },
+                            label = "Small Blind",
+                            imeAction = ImeAction.Done,
+                            onDone = dismissInput,
+                            maxLength = 6,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = computedBbText,
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = false,
+                            label = { Text("Big Blind (2× SB)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                NumericOutlinedTextField(
-                    value = minBuyinInput,
-                    onValueChange = { minBuyinInput = it },
-                    label = "Min Buy-In (chips)",
-                    imeAction = ImeAction.Next,
-                    maxLength = 7,
-                    modifier = Modifier.weight(1f),
-                )
-                NumericOutlinedTextField(
-                    value = maxBuyinInput,
-                    onValueChange = { maxBuyinInput = it },
-                    label = "Max Buy-In (chips)",
-                    imeAction = ImeAction.Done,
-                    onDone = dismissInput,
-                    maxLength = 7,
-                    modifier = Modifier.weight(1f),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Buy-in:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                    listOf(20L to 100L, 40L to 100L, 50L to 200L).forEach { (minMult, maxMult) ->
+                        val minVal = bigBlind * minMult
+                        val maxVal = bigBlind * maxMult
+                        FilterChip(
+                            selected = minBuyinInput.toLongOrNull() == minVal && maxBuyinInput.toLongOrNull() == maxVal,
+                            onClick = {
+                                dismissInput()
+                                minBuyinInput = minVal.toString()
+                                maxBuyinInput = maxVal.toString()
+                                error = null
+                            },
+                            label = { Text("$minMult–$maxMult BB", maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    NumericOutlinedTextField(
+                        value = minBuyinInput,
+                        onValueChange = {
+                            minBuyinInput = it
+                            error = null
+                        },
+                        label = "Min Buy-In (chips)",
+                        imeAction = ImeAction.Next,
+                        maxLength = 7,
+                        modifier = Modifier.weight(1f),
+                    )
+                    NumericOutlinedTextField(
+                        value = maxBuyinInput,
+                        onValueChange = {
+                            maxBuyinInput = it
+                            error = null
+                        },
+                        label = "Max Buy-In (chips)",
+                        imeAction = ImeAction.Done,
+                        onDone = dismissInput,
+                        maxLength = 7,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             Text(
                 text = "Guardrails: virtual chip buy-in range $CLUB_MIN_BUYIN_FLOOR .. $CLUB_MAX_BUYIN_CEILING",
@@ -1201,9 +1288,16 @@ internal fun LaunchClubTableSheet(
 
             Button(
                 onClick = {
+                    dismissInput()
+                    val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() ?: 0L else smallBlind
+                    val resolvedBb = if (customBlindsExpanded) resolvedSb * 2L else bigBlind
+                    smallBlind = resolvedSb
+                    bigBlind = resolvedBb
                     val minBuyin = minBuyinInput.toLongOrNull()
                     val maxBuyin = maxBuyinInput.toLongOrNull()
                     when {
+                        resolvedSb <= 0L ->
+                            error = "Small blind must be a positive number."
                         minBuyin == null || maxBuyin == null ->
                             error = "Enter valid numeric min and max buy-in chip amounts."
                         minBuyin < CLUB_MIN_BUYIN_FLOOR ->
