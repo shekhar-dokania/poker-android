@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,9 +18,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -83,8 +86,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -376,9 +381,14 @@ fun LobbyScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -974,6 +984,7 @@ fun LobbyScreen(
             item { Spacer(modifier = Modifier.height(24.dp)) }
         }
         }
+        }
     }
 
     if (showJoinDialog) {
@@ -1344,7 +1355,12 @@ private fun CreateTableBottomSheet(
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val dismissInput: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val saved = remember { userPrefs.loadTableCreationDefaults() }
 
     val blindPresets = remember { listOf(10L to 20L, 25L to 50L, 50L to 100L) }
@@ -1380,10 +1396,10 @@ private fun CreateTableBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { focusManager.clearFocus() }
+                .imePadding()
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { dismissInput() })
+                }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1406,7 +1422,7 @@ private fun CreateTableBottomSheet(
                         FilterChip(
                             selected = selectedClubId == null,
                             onClick = {
-                                focusManager.clearFocus()
+                                dismissInput()
                                 selectedClubId = null
                             },
                             label = { Text("Personal Table", maxLines = 1, softWrap = false) },
@@ -1415,7 +1431,7 @@ private fun CreateTableBottomSheet(
                             FilterChip(
                                 selected = selectedClubId == club.clubId,
                                 onClick = {
-                                    focusManager.clearFocus()
+                                    dismissInput()
                                     selectedClubId = club.clubId
                                 },
                                 label = { Text(club.name, maxLines = 1, softWrap = false) },
@@ -1436,7 +1452,7 @@ private fun CreateTableBottomSheet(
                     FilterChip(
                         selected = variant == v,
                         onClick = {
-                            focusManager.clearFocus()
+                            dismissInput()
                             variant = v
                         },
                         label = {
@@ -1463,7 +1479,7 @@ private fun CreateTableBottomSheet(
                     FilterChip(
                         selected = maxSeats == seats,
                         onClick = {
-                            focusManager.clearFocus()
+                            dismissInput()
                             maxSeats = seats
                         },
                         label = { Text("$seats-Max", maxLines = 1, softWrap = false) },
@@ -1485,7 +1501,7 @@ private fun CreateTableBottomSheet(
                         FilterChip(
                             selected = !customBlindsExpanded && smallBlind == sb && bigBlind == bb,
                             onClick = {
-                                focusManager.clearFocus()
+                                dismissInput()
                                 customBlindsExpanded = false
                                 smallBlind = sb
                                 bigBlind = bb
@@ -1501,7 +1517,7 @@ private fun CreateTableBottomSheet(
                     FilterChip(
                         selected = customBlindsExpanded || blindPresets.none { (sb, bb) -> sb == smallBlind && bb == bigBlind },
                         onClick = {
-                            focusManager.clearFocus()
+                            dismissInput()
                             customBlindsExpanded = !customBlindsExpanded
                             if (customBlindsExpanded) {
                                 smallBlindText = smallBlind.toString()
@@ -1544,7 +1560,7 @@ private fun CreateTableBottomSheet(
                                 keyboardType = KeyboardType.Number,
                                 imeAction = ImeAction.Done,
                             ),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            keyboardActions = KeyboardActions(onDone = { dismissInput() }),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1567,7 +1583,7 @@ private fun CreateTableBottomSheet(
                         FilterChip(
                             selected = minBuyinText.toLongOrNull() == minVal && maxBuyinText.toLongOrNull() == maxVal,
                             onClick = {
-                                focusManager.clearFocus()
+                                dismissInput()
                                 minBuyinText = minVal.toString()
                                 maxBuyinText = maxVal.toString()
                                 error = null
@@ -1603,7 +1619,7 @@ private fun CreateTableBottomSheet(
                             keyboardType = KeyboardType.Number,
                             imeAction = ImeAction.Done,
                         ),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        keyboardActions = KeyboardActions(onDone = { dismissInput() }),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1622,7 +1638,7 @@ private fun CreateTableBottomSheet(
                     FilterChip(
                         selected = actionClockMs == ms,
                         onClick = {
-                            focusManager.clearFocus()
+                            dismissInput()
                             actionClockMs = ms
                         },
                         label = { Text(label, maxLines = 1, softWrap = false) },
@@ -1743,7 +1759,7 @@ private fun CreateTableBottomSheet(
 
             Button(
                 onClick = {
-                    focusManager.clearFocus()
+                    dismissInput()
                     val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() ?: 0L else smallBlind
                     val resolvedBb = if (customBlindsExpanded) bigBlindText.toLongOrNull() ?: 0L else bigBlind
                     smallBlind = resolvedSb

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -279,6 +280,7 @@ fun HandHistoryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // TOP SECTION (~46% height): Bounded interactive Real-Table Preview (zero overlap into list below)
             if (hands.isNotEmpty()) {
@@ -292,11 +294,13 @@ fun HandHistoryScreen(
                         .clipToBounds()
                         .background(Color(0xFF07130E))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .widthIn(max = 720.dp)
                             .weight(1f)
                             .clipToBounds(),
                         contentAlignment = Alignment.Center,
@@ -409,6 +413,7 @@ fun HandHistoryScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 720.dp)
                     .weight(if (hands.isNotEmpty()) 0.54f else 1f)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),

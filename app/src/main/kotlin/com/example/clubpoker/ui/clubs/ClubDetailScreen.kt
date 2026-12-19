@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -235,10 +237,16 @@ fun ClubDetailScreen(
                 .padding(padding),
         ) {
             // 3-Tab Club Workspace Bar
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(PokerColors.SurfaceDark),
+                contentAlignment = Alignment.Center,
+            ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
             ) {
                 ClubWorkspaceTab(
                     title = "Tables",
@@ -278,6 +286,7 @@ fun ClubDetailScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
             }
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
@@ -332,9 +341,14 @@ fun ClubDetailScreen(
                     onRefresh = { refreshClubTables() },
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                 LazyColumn(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -695,6 +709,7 @@ fun ClubDetailScreen(
         }
         }
         }
+        }
     }
 
     if (showLaunchSheet) {
@@ -933,6 +948,7 @@ private fun ClubSettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1089,9 +1105,14 @@ private fun ClubLeaderboardContent(
         onRefresh = { loadLeaderboard(selectedWindow) },
         modifier = Modifier.fillMaxSize(),
     ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1390,6 +1411,7 @@ private fun ClubLeaderboardContent(
                     )
                 }
             }
+        }
         }
     }
 }

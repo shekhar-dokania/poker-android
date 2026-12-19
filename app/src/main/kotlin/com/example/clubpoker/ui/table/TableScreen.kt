@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -133,6 +135,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -140,6 +143,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -516,28 +520,35 @@ fun TableScreen(
                 // Reusable Poker Felt Arena
                 val tableArenaContent: @Composable () -> Unit = {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        PortraitPokerFelt(
-                            state = state,
-                            displayPrefs = displayPrefs,
-                            feltEffects = feltEffects,
-                            canManage = canManage,
-                            onEffectFinished = { id -> feltEffects = feltEffects.filterNot { it.id == id } },
-                            onToggleBigBlinds = {
-                                val next = !displayPrefs.displayInBigBlinds
-                                effectivePrefs.setDisplayInBigBlinds(next)
-                                displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
-                            },
-                            onTapEmptySeat = { seatIdx -> buyInSeatTarget = seatIdx },
-                            onTapHeroSeat = { heroSeatActionsOpen = true },
-                            onTapOpponentSeat = { seat -> selectedManageSeat = seat },
-                            onDealNextHand = { viewModel.startHand() },
-                            onResumeTable = { viewModel.pauseTable(false) },
-                            onOpenRefill = { viewModel.openRefillSheet() },
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                        ) {
+                            PortraitPokerFelt(
+                                state = state,
+                                displayPrefs = displayPrefs,
+                                feltEffects = feltEffects,
+                                canManage = canManage,
+                                onEffectFinished = { id -> feltEffects = feltEffects.filterNot { it.id == id } },
+                                onToggleBigBlinds = {
+                                    val next = !displayPrefs.displayInBigBlinds
+                                    effectivePrefs.setDisplayInBigBlinds(next)
+                                    displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
+                                },
+                                onTapEmptySeat = { seatIdx -> buyInSeatTarget = seatIdx },
+                                onTapHeroSeat = { heroSeatActionsOpen = true },
+                                onTapOpponentSeat = { seat -> selectedManageSeat = seat },
+                                onDealNextHand = { viewModel.startHand() },
+                                onResumeTable = { viewModel.pauseTable(false) },
+                                onOpenRefill = { viewModel.openRefillSheet() },
+                            )
+                        }
                     }
                 }
 
@@ -581,7 +592,13 @@ fun TableScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .onSizeChanged { bottomControlsHeightPx = it.height },
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 600.dp),
+                        ) {
                         HeroZone(
                             state = state,
                             displayPrefs = displayPrefs,
@@ -593,6 +610,7 @@ fun TableScreen(
                             onToggleSitOut = { sittingOut -> viewModel.toggleSitOut(sittingOut) },
                             onOpenTopUp = { topUpOpen = true },
                         )
+                        }
 
                         Box(
                             modifier = Modifier
@@ -605,15 +623,22 @@ fun TableScreen(
                                 enter = fadeIn(tween(140)),
                                 exit = fadeOut(tween(110)),
                             ) {
-                                OneHandedActionBar(
-                                    state = state,
-                                    displayPrefs = displayPrefs,
-                                    onActivateTimebank = { viewModel.activateTimebank() },
-                                    onAction = { kind, amt ->
-                                        playQuickButtonFeedback(kind)
-                                        viewModel.sendAction(kind, amt)
-                                    },
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(PokerColors.SurfaceDark),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    OneHandedActionBar(
+                                        state = state,
+                                        displayPrefs = displayPrefs,
+                                        onActivateTimebank = { viewModel.activateTimebank() },
+                                        onAction = { kind, amt ->
+                                            playQuickButtonFeedback(kind)
+                                            viewModel.sendAction(kind, amt)
+                                        },
+                                    )
+                                }
                             }
 
                             androidx.compose.animation.AnimatedVisibility(
@@ -625,7 +650,9 @@ fun TableScreen(
                                     computePreActionOptions(state, displayPrefs.displayInBigBlinds)
                                 }
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 600.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
@@ -699,6 +726,7 @@ fun TableScreen(
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .widthIn(max = 420.dp)
                             .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(20.dp)),
                     ) {
                         Column(
@@ -2250,7 +2278,7 @@ private fun PortraitPokerFelt(
 
         // Center Pot + Community Board + Action/Deal Banner
         val hasDualBoard = state.boardB.isNotEmpty()
-        val isCompactW = state.maxSeats >= 7 || wDp < 400f
+        val isCompactW = (state.maxSeats >= 7 && wDp < 560f) || wDp < 400f
         val isCompactH = hDp < 370f
         Column(
             modifier = Modifier.align(Alignment.Center),
@@ -3980,7 +4008,9 @@ private fun OneHandedActionBar(
     Card(
         colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 600.dp),
     ) {
         Column(
             modifier = Modifier
@@ -4249,6 +4279,7 @@ private fun BuyInBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val safeMin = minBuyin.coerceAtLeast(1L)
     val safeMax = maxBuyin.coerceAtLeast(safeMin)
     val halfBuyIn = safeMin + (safeMax - safeMin) / 2L
@@ -4284,13 +4315,17 @@ private fun BuyInBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) {
-                    commitBuyInText()
-                    focusManager.clearFocus()
+                .imePadding()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            commitBuyInText()
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        },
+                    )
                 }
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -4329,7 +4364,8 @@ private fun BuyInBottomSheet(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             commitBuyInText()
-                            focusManager.clearFocus()
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
                         },
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -4389,7 +4425,8 @@ private fun BuyInBottomSheet(
                         FilterChip(
                             selected = amount == target,
                             onClick = {
-                                focusManager.clearFocus()
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
                                 sliderVal = target.toFloat()
                                 buyInText = target.toString()
                                 selectedPref = pref
@@ -4422,7 +4459,8 @@ private fun BuyInBottomSheet(
             Button(
                 onClick = {
                     commitBuyInText()
-                    focusManager.clearFocus()
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
                     val finalAmount = (buyInText.toLongOrNull() ?: amount).coerceIn(safeMin, safeMax)
                     onConfirm(finalAmount, selectedPref)
                 },
@@ -5747,6 +5785,7 @@ private fun TableGameSettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 28.dp),

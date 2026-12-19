@@ -786,7 +786,7 @@ fun RealWorldSplitTableLayout(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val totalWidthPx = with(density) { maxWidth.toPx() }
         val totalHeightPx = with(density) { maxHeight.toPx() }
-        val tableFraction = 0.55f
+        val tableFraction = if (maxWidth > maxHeight) 0.62f else 0.55f
         val dividerYPx = totalHeightPx * tableFraction
         val matHeightDp = maxHeight * (1f - tableFraction)
         val minTier1Dp = if (hasPrompt) 44f else 12f
@@ -796,8 +796,11 @@ fun RealWorldSplitTableLayout(
         val middlePlayHeightDp = (matHeightDp.value - tier1ReservedDp - tier3HeightDp).coerceAtLeast(72f)
         val cardCount = hero?.holeCards?.size ?: 2
         val avoidWheelOverlap = !displayPrefs.hideHoleCardsByDefault
+        val effectiveMatWidthDp = maxWidth.value.coerceAtMost(720f)
+        val effectiveMatWidthPx = with(density) { effectiveMatWidthDp.dp.toPx() }
+        val matSideInsetPx = ((totalWidthPx - effectiveMatWidthPx) * 0.5f).coerceAtLeast(0f)
         val wheelSizeDp = computeRadialWheelSizeDp(
-            matWidthDp = maxWidth.value,
+            matWidthDp = effectiveMatWidthDp,
             playHeightDp = middlePlayHeightDp,
             cardCount = cardCount,
             avoidWheelOverlap = avoidWheelOverlap,
@@ -808,8 +811,8 @@ fun RealWorldSplitTableLayout(
         val padXPx = with(density) { 8.dp.toPx() }
         val padTopPx = with(density) { (tier1ReservedDp + 4f).dp.toPx() }
         val padBottomPx = with(density) { (tier3HeightDp + 4f).dp.toPx() }
-        val minWheelX = padXPx
-        val maxWheelX = (totalWidthPx - wheelSizePx - padXPx).coerceAtLeast(minWheelX)
+        val minWheelX = matSideInsetPx + padXPx
+        val maxWheelX = (matSideInsetPx + effectiveMatWidthPx - wheelSizePx - padXPx).coerceAtLeast(minWheelX)
         val minWheelY = (dividerYPx + padTopPx).coerceAtMost(totalHeightPx - wheelSizePx - padBottomPx)
         val maxWheelY = (totalHeightPx - wheelSizePx - padBottomPx).coerceAtLeast(minWheelY)
 
@@ -824,7 +827,7 @@ fun RealWorldSplitTableLayout(
         // Responsive hole card dimensions: unchanged centered big cards when hidden by default;
         // side-by-side non-overlapping beside wheel only when cards are shown face up.
         val cardsLayout = computeNonOverlappingCardsLayout(
-            matWidthDp = maxWidth.value,
+            matWidthDp = effectiveMatWidthDp,
             playHeightDp = middlePlayHeightDp,
             cardCount = cardCount,
             hasContextualPrompt = hasPrompt,
