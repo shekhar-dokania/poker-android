@@ -168,7 +168,7 @@ fun ClubsScreen(
         }
     }
 
-    LaunchedEffect(session.accessToken, session.serverUrl) {
+    LaunchedEffect(session.userId, session.serverUrl) {
         refreshClubs()
     }
 
@@ -695,7 +695,6 @@ private fun CreateClubDialog(
     val scope = rememberCoroutineScope()
     val generatedClubId = remember { Random.nextLong(100_000L, 999_999L) }
     var clubName by remember { mutableStateOf("") }
-    var ownerNickname by remember { mutableStateOf(session.displayName.take(32)) }
     var allowMembersToHost by remember { mutableStateOf(false) }
     var showLedgerToAll by remember { mutableStateOf(false) }
     var showMembersToAll by remember { mutableStateOf(false) }
@@ -716,13 +715,6 @@ private fun CreateClubDialog(
                     value = clubName,
                     onValueChange = { clubName = it.take(64) },
                     label = { Text("Club Name (1-64 chars)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = ownerNickname,
-                    onValueChange = { ownerNickname = it.take(32) },
-                    label = { Text("Owner Nickname (1-32 chars)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -748,12 +740,10 @@ private fun CreateClubDialog(
             Button(
                 onClick = {
                     val cleanName = clubName.trim()
-                    val cleanNick = ownerNickname.trim()
+                    val cleanNick = session.displayName.trim().ifEmpty { "Owner" }.take(32)
                     when {
                         cleanName.isEmpty() ->
                             error = "Club Name cannot be empty."
-                        cleanNick.isEmpty() ->
-                            error = "Owner Nickname cannot be empty."
                         else -> {
                             scope.launch {
                                 submitting = true

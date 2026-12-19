@@ -273,7 +273,7 @@ fun LobbyScreen(
         }
     }
 
-    LaunchedEffect(session.accessToken, session.serverUrl) {
+    LaunchedEffect(session.userId, session.serverUrl) {
         refreshLobby()
     }
 
