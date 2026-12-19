@@ -856,11 +856,7 @@ object TableStateReducer {
                     timestampMs = ts,
                 )
                 val updatedFeed = (state.chatMessages + item).takeLast(50)
-                val updatedReactions = if (isReaction) {
-                    state.seatReactions + (c.senderSeat to text)
-                } else {
-                    state.seatReactions
-                }
+                val updatedReactions = state.seatReactions + (c.senderSeat to text)
                 val isFromOther = if (state.heroUserId != 0L) {
                     c.senderUserId != state.heroUserId
                 } else {

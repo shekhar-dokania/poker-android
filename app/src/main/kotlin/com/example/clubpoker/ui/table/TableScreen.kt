@@ -3240,17 +3240,37 @@ private fun SeatNode(
         val floatingPill: (@Composable () -> Unit)? = when {
             reactionText != null -> ({
                 val sticker = PresetReaction.fromLabel(reactionText)?.takeIf { it.isAnimatedSticker }
-                if (sticker != null) {
-                    SeatAnimatedStickerPill(sticker = sticker)
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .wrapContentWidth(unbounded = true)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PokerColors.Gold)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(reactionText, color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                when {
+                    sticker != null -> SeatAnimatedStickerPill(sticker = sticker)
+                    isEmojiOnlyText(reactionText) -> {
+                        Text(
+                            text = reactionText,
+                            fontSize = 34.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.wrapContentWidth(unbounded = true),
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentWidth(unbounded = true)
+                                .widthIn(max = 190.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xE60B1612))
+                                .border(0.75.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                reactionText,
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             })

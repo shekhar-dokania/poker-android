@@ -46,8 +46,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -474,6 +477,31 @@ private fun QuickReactionBar(
     }
 }
 
+internal fun isEmojiOnlyText(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    var i = 0
+    var graphemeCount = 0
+    while (i < trimmed.length) {
+        val cp = trimmed.codePointAt(i)
+        val charCount = Character.charCount(cp)
+        val isEmojiLike = when {
+            cp == 0xFE0F || cp == 0x200D -> true
+            cp in 0x1F300..0x1FAFF -> true
+            cp in 0x2600..0x27BF -> true
+            cp in 0x1F1E6..0x1F1FF -> true
+            else -> false
+        }
+        if (!isEmojiLike) return false
+        if (cp != 0xFE0F && cp != 0x200D) {
+            graphemeCount++
+            if (graphemeCount > 3) return false
+        }
+        i += charCount
+    }
+    return graphemeCount > 0
+}
+
 @Composable
 private fun ChatPreviewPill(
     message: ChatFeedItem,
@@ -481,45 +509,83 @@ private fun ChatPreviewPill(
     onDismiss: () -> Unit,
 ) {
     var swipeDelta by remember(message.id) { mutableFloatStateOf(0f) }
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color(0xEA0D211A),
-        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.85f)),
-        shadowElevation = 6.dp,
-        modifier = Modifier
-            .widthIn(max = 220.dp)
-            .clickable(onClick = onTap)
-            .pointerInput(message.id) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (abs(swipeDelta) > 40f) {
-                            onDismiss()
-                        }
-                        swipeDelta = 0f
-                    },
-                    onDragCancel = { swipeDelta = 0f },
-                ) { _, dragAmount ->
-                    swipeDelta += dragAmount
-                    if (abs(swipeDelta) > 64f) {
+    val isEmoji = remember(message.text) { isEmojiOnlyText(message.text) }
+    val isSticker = remember(message.text) { PresetReaction.fromLabel(message.text)?.isAnimatedSticker == true }
+
+    val dragModifier = Modifier
+        .widthIn(max = 220.dp)
+        .clickable(onClick = onTap)
+        .pointerInput(message.id) {
+            detectHorizontalDragGestures(
+                onDragEnd = {
+                    if (abs(swipeDelta) > 40f) {
                         onDismiss()
                     }
+                    swipeDelta = 0f
+                },
+                onDragCancel = { swipeDelta = 0f },
+            ) { _, dragAmount ->
+                swipeDelta += dragAmount
+                if (abs(swipeDelta) > 64f) {
+                    onDismiss()
                 }
-            },
-    ) {
-        Text(
-            text = buildAnnotatedString {
-                withStyle(SpanStyle(color = PokerColors.Gold, fontWeight = FontWeight.Bold)) {
-                    append("${message.senderName}: ")
-                }
-                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Normal)) {
-                    append(message.text)
-                }
-            },
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
+            }
+        }
+
+    if (isEmoji || isSticker) {
+        Row(
+            modifier = dragModifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message.senderName,
+                color = PokerColors.Gold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = message.text,
+                color = Color.White,
+                fontSize = if (isEmoji) 18.sp else 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xDC0C1814),
+            border = BorderStroke(0.75.dp, Color(0x24FFFFFF)),
+            shadowElevation = 8.dp,
+            modifier = dragModifier,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(PokerColors.Gold, CircleShape),
+                )
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)) {
+                            append("${message.senderName}: ")
+                        }
+                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.95f), fontWeight = FontWeight.Normal)) {
+                            append(message.text)
+                        }
+                    },
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -705,55 +771,92 @@ internal fun OneHandedChatSheet(
                         }
                     }
                 } else {
-                    items(messages, key = { it.id }) { m ->
+                    itemsIndexed(messages, key = { _, it -> it.id }) { idx, m ->
                         val isHero = heroUserId != 0L && m.senderUserId == heroUserId
-                        ChatBubbleRow(
-                            item = m,
-                            isHero = isHero,
-                            onReport = {
-                                onReportMessage(m)
-                                moderationFeedback = "Reported ${m.senderName}. Thank you."
-                            },
-                            onBlock = {
-                                onBlockUser(m.senderUserId, m.senderName)
-                                moderationFeedback = "Blocked ${m.senderName}."
-                            },
-                        )
+                        val prev = if (idx > 0) messages[idx - 1] else null
+                        val isSameGroup = prev != null &&
+                            prev.senderUserId == m.senderUserId &&
+                            (m.timestampMs <= 0L || prev.timestampMs <= 0L || (m.timestampMs - prev.timestampMs) <= 120_000L)
+                        Box(
+                            modifier = Modifier.padding(top = if (idx == 0) 0.dp else if (isSameGroup) 3.dp else 10.dp),
+                        ) {
+                            ChatBubbleRow(
+                                item = m,
+                                isHero = isHero,
+                                showHeader = !isSameGroup,
+                                onReport = {
+                                    onReportMessage(m)
+                                    moderationFeedback = "Reported ${m.senderName}. Thank you."
+                                },
+                                onBlock = {
+                                    onBlockUser(m.senderUserId, m.senderName)
+                                    moderationFeedback = "Blocked ${m.senderName}."
+                                },
+                            )
+                        }
                     }
                 }
             }
 
-            // Thumb-zone Quick-Send Strip: Compact 1-tap reactions & banter
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // Thumb-zone Quick-Send Selectors: Strictly separate rows for emojis and quick text replies
+            val nonStickerReactions = remember { PresetReaction.entries.filterNot { it.isAnimatedSticker } }
+            val emojiReactions = remember(nonStickerReactions) { nonStickerReactions.filter { isEmojiOnlyText(it.label) } }
+            val textReactions = remember(nonStickerReactions) { nonStickerReactions.filterNot { isEmojiOnlyText(it.label) } }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PresetReaction.entries.filterNot { it.isAnimatedSticker }.forEach { reaction ->
-                    QuickChip(
-                        label = reaction.label,
-                        isAccent = true,
-                        onClick = {
-                            if (hapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onSendReaction(reaction)
-                        },
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    emojiReactions.forEach { reaction ->
+                        QuickChip(
+                            label = reaction.label,
+                            isAccent = true,
+                            onClick = {
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSendReaction(reaction)
+                            },
+                        )
+                    }
                 }
-                BANTER_PHRASES.forEach { phrase ->
-                    QuickChip(
-                        label = phrase,
-                        isAccent = false,
-                        onClick = {
-                            if (hapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onSendText(phrase)
-                        },
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    textReactions.forEach { reaction ->
+                        QuickChip(
+                            label = reaction.label,
+                            isAccent = false,
+                            onClick = {
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSendReaction(reaction)
+                            },
+                        )
+                    }
+                    BANTER_PHRASES.forEach { phrase ->
+                        QuickChip(
+                            label = phrase,
+                            isAccent = false,
+                            onClick = {
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSendText(phrase)
+                            },
+                        )
+                    }
                 }
             }
 
@@ -881,98 +984,118 @@ private fun QuickChip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubbleRow(
     item: ChatFeedItem,
     isHero: Boolean,
+    showHeader: Boolean = true,
     onReport: () -> Unit = {},
     onBlock: () -> Unit = {},
 ) {
     val timeText = remember(item.timestampMs) { formatChatTimestamp(item.timestampMs) }
+    val sticker = remember(item.text) { PresetReaction.fromLabel(item.text)?.takeIf { it.isAnimatedSticker } }
+    val isEmoji = remember(item.text, sticker) { sticker == null && isEmojiOnlyText(item.text) }
     var menuExpanded by remember { mutableStateOf(false) }
-    Row(
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isHero) Arrangement.End else Arrangement.Start,
+        horizontalAlignment = if (isHero) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Column(
+        if (showHeader && (!isHero || timeText.isNotEmpty())) {
+            Row(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!isHero) {
+                    Text(
+                        text = item.senderName,
+                        color = PokerColors.Gold.copy(alpha = 0.92f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (timeText.isNotEmpty()) {
+                    Text(
+                        text = timeText,
+                        color = PokerColors.TextMuted.copy(alpha = 0.8f),
+                        fontSize = 10.sp,
+                    )
+                }
+                if (!isHero && item.senderUserId > 0L) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Message options",
+                        tint = PokerColors.TextMuted,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { menuExpanded = true },
+                    )
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .widthIn(max = 270.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (isHero) Color(0x33D4AF37) else Color(0xFF132921))
-                .border(
-                    width = 1.dp,
-                    color = if (isHero) PokerColors.Gold.copy(alpha = 0.48f) else Color(0x33FFFFFF),
-                    shape = RoundedCornerShape(14.dp),
-                )
-                .padding(horizontal = 11.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .combinedClickable(
+                    enabled = !isHero && item.senderUserId > 0L,
+                    onClick = {},
+                    onLongClick = { menuExpanded = true },
+                ),
         ) {
-            if (!isHero || timeText.isNotEmpty()) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!isHero) {
+            when {
+                sticker != null -> {
+                    AnimatedPokerSticker(sticker = sticker, compact = false, modifier = Modifier.padding(vertical = 2.dp))
+                }
+                isEmoji -> {
+                    Text(
+                        text = item.text,
+                        fontSize = 28.sp,
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
+                    )
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isHero) PokerColors.Gold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
                         Text(
-                            text = item.senderName,
-                            color = PokerColors.Gold,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = item.text,
+                            color = if (item.isReaction) PokerColors.Gold else Color.White.copy(alpha = 0.95f),
+                            fontSize = 13.5.sp,
+                            fontWeight = if (item.isReaction) FontWeight.SemiBold else FontWeight.Normal,
                         )
-                    }
-                    if (timeText.isNotEmpty()) {
-                        Text(
-                            text = timeText,
-                            color = PokerColors.TextMuted,
-                            fontSize = 10.sp,
-                        )
-                    }
-                    if (!isHero && item.senderUserId > 0L) {
-                        Box {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Message options",
-                                tint = PokerColors.TextMuted,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { menuExpanded = true },
-                            )
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                                containerColor = PokerColors.SurfaceDark,
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Report Message", color = PokerColors.TextPrimary) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onReport()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Block ${item.senderName}", color = Color(0xFFFFB4AB)) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onBlock()
-                                    },
-                                )
-                            }
-                        }
                     }
                 }
             }
-            val sticker = remember(item.text) { PresetReaction.fromLabel(item.text)?.takeIf { it.isAnimatedSticker } }
-            if (sticker != null) {
-                AnimatedPokerSticker(sticker = sticker, compact = false, modifier = Modifier.padding(vertical = 2.dp))
-            } else {
-                Text(
-                    text = item.text,
-                    color = if (item.isReaction) PokerColors.Gold else Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = if (item.isReaction) FontWeight.Bold else FontWeight.Normal,
-                )
+            if (!isHero && item.senderUserId > 0L) {
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = PokerColors.SurfaceDark,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Report Message", color = PokerColors.TextPrimary) },
+                        onClick = {
+                            menuExpanded = false
+                            onReport()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Block ${item.senderName}", color = Color(0xFFFFB4AB)) },
+                        onClick = {
+                            menuExpanded = false
+                            onBlock()
+                        },
+                    )
+                }
             }
         }
     }
@@ -1088,7 +1211,7 @@ internal fun AnimatedPokerSticker(
 internal fun SeatAnimatedStickerPill(sticker: PresetReaction) {
     val transition = rememberInfiniteTransition(label = "seatSticker_${sticker.id}")
     val pulse by transition.animateFloat(
-        initialValue = 0.92f,
+        initialValue = 0.94f,
         targetValue = 1.18f,
         animationSpec = infiniteRepeatable(
             animation = tween(450, easing = FastOutSlowInEasing),
@@ -1100,21 +1223,22 @@ internal fun SeatAnimatedStickerPill(sticker: PresetReaction) {
         modifier = Modifier
             .wrapContentWidth(unbounded = true)
             .clip(RoundedCornerShape(999.dp))
-            .background(PokerColors.Gold)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .background(Color(0xE60B1612))
+            .border(0.75.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = sticker.label,
-            fontSize = 11.sp,
+            fontSize = 22.sp,
             modifier = Modifier.scale(pulse),
         )
         sticker.stickerTitle?.let { title ->
             Text(
                 text = title,
-                color = Color.Black,
-                fontSize = 9.5.sp,
+                color = Color.White,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 softWrap = false,

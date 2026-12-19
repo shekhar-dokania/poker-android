@@ -453,7 +453,7 @@ class ProtoCodecAndReducerTest {
         assertEquals(1, afterText.chatMessages.size)
         assertFalse(afterText.chatMessages[0].isReaction)
         assertEquals("Nice call!", afterText.chatMessages[0].text)
-        assertTrue(afterText.seatReactions.isEmpty())
+        assertEquals("Nice call!", afterText.seatReactions[2])
 
         val afterReaction = TableStateReducer.reduce(
             afterText,
