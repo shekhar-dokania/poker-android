@@ -30,13 +30,74 @@ data class ChatFeedItem(
     val isReaction: Boolean,
     val senderUserId: Long = 0L,
     val timestampMs: Long = 0L,
+    val handId: Long = 0L,
+    val streetLabel: String = "",
+)
+
+val FRIENDLY_EMOJIS: List<String> = listOf(
+    "👍", "😂", "🔥", "😮", "😬", "👏", "🤝", "👀", "🤔", "🙏", "😅", "😎", "🤯", "😭",
+)
+
+val WAITING_PHRASES: List<String> = listOf(
+    "Hi all!",
+    "Good luck!",
+    "One sec",
+    "Ready!",
+    "Brb",
+    "Last hand",
+)
+
+val IN_HAND_PHRASES: List<String> = listOf(
+    "Tough spot",
+    "Good bet",
+    "Take your time",
+    "Thinking...",
+    "Interesting",
+    "You got it?",
+)
+
+val RIVER_PHRASES: List<String> = listOf(
+    "Good bet",
+    "Tough spot",
+    "Bluff?",
+    "What a river!",
+    "Good luck!",
+)
+
+val ALL_IN_PHRASES: List<String> = listOf(
+    "Run it twice?",
+    "One time!",
+    "Good luck!",
+    "Hold!",
+    "Sweating...",
+    "Clean runout",
+)
+
+val SHOWDOWN_PHRASES: List<String> = listOf(
+    "Nice hand!",
+    "WP!",
+    "Good call",
+    "Good fold",
+    "Unlucky",
+    "What a river!",
+    "Show one?",
+    "That's poker",
 )
 
 val BANTER_PHRASES: List<String> = listOf(
-    "Run it twice?",
+    "Nice hand!",
     "WP!",
+    "Good luck!",
     "Unlucky",
+    "Good call",
+    "Good fold",
+    "Tough spot",
+    "Take your time",
     "One sec",
+    "Brb",
+    "Hi all!",
+    "Last hand",
+    "Run it twice?",
     "What a river!",
     "Show one?",
     "Dealer, one time!",
@@ -55,6 +116,23 @@ val TROLLING_PHRASES: List<String> = listOf(
 )
 
 val QUICK_REPLY_PHRASES: List<String> = BANTER_PHRASES + TROLLING_PHRASES
+
+/** Returns friendly quick replies ordered for the current hand moment (no extra UI chrome). */
+fun contextualChatPhrases(
+    street: Street,
+    isAllInRunout: Boolean,
+    ritOffered: Boolean,
+    hasAwards: Boolean,
+): List<String> {
+    val primary = when {
+        isAllInRunout || ritOffered -> ALL_IN_PHRASES
+        hasAwards || street == Street.SHOWDOWN -> SHOWDOWN_PHRASES
+        street == Street.WAITING -> WAITING_PHRASES
+        street == Street.RIVER -> RIVER_PHRASES
+        else -> IN_HAND_PHRASES
+    }
+    return (primary + BANTER_PHRASES).distinct()
+}
 
 enum class PresetReactionCategory(val title: String) {
     STICKERS("Stickers"),
@@ -846,6 +924,7 @@ object TableStateReducer {
                     null -> return state
                 }
                 val ts = serverTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                val resolvedHandId = if (handId > 0L) handId else state.handId
                 val item = ChatFeedItem(
                     id = System.nanoTime(),
                     senderSeat = c.senderSeat,
@@ -854,6 +933,8 @@ object TableStateReducer {
                     isReaction = isReaction,
                     senderUserId = c.senderUserId,
                     timestampMs = ts,
+                    handId = resolvedHandId,
+                    streetLabel = state.street.label,
                 )
                 val updatedFeed = (state.chatMessages + item).takeLast(50)
                 val updatedReactions = state.seatReactions + (c.senderSeat to text)

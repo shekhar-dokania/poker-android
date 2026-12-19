@@ -258,7 +258,22 @@ fun TableScreen(
     var heroSeatActionsOpen by remember { mutableStateOf(false) }
     var topUpOpen by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
+    var recentChatEmojis by remember { mutableStateOf(effectivePrefs.loadRecentChatEmojis()) }
+    var showSitDownGreet by remember { mutableStateOf(false) }
+    var didOfferSitDownGreet by remember { mutableStateOf(false) }
     val canManage = state.canManageTable
+
+    val isHeroSeated = state.heroSeat != null
+    androidx.compose.runtime.LaunchedEffect(isHeroSeated) {
+        if (isHeroSeated && !didOfferSitDownGreet) {
+            didOfferSitDownGreet = true
+            showSitDownGreet = true
+            kotlinx.coroutines.delay(6_000L)
+            showSitDownGreet = false
+        } else if (!isHeroSeated) {
+            showSitDownGreet = false
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(
         floorControlsOpen,
@@ -690,13 +705,21 @@ fun TableScreen(
                     previewMessage = state.latestChatPreview,
                     chatOpen = chatOpen,
                     hapticsEnabled = displayPrefs.hapticsEnabled,
+                    showQuickGreet = showSitDownGreet,
                     onSnapSide = { left ->
                         effectivePrefs.setChatFabOnLeft(left)
                         displayPrefs = displayPrefs.copy(chatFabOnLeft = left)
                     },
-                    onOpenChat = { chatOpen = true },
+                    onOpenChat = {
+                        showSitDownGreet = false
+                        chatOpen = true
+                    },
                     onDismissPreview = { viewModel.dismissChatPreview() },
                     onSendReaction = { viewModel.sendChatReaction(it) },
+                    onSendQuickGreet = {
+                        showSitDownGreet = false
+                        viewModel.sendChatText("Hi all! Good luck!")
+                    },
                 )
             }
 
@@ -890,6 +913,14 @@ fun TableScreen(
         val visibleChat = remember(state.chatMessages, blockedUserIds) {
             state.chatMessages.filterNot { it.senderUserId in blockedUserIds }
         }
+        val contextualPhrases = remember(state.street, state.isAllInRunout, state.ritOffered, state.lastAwards.isNotEmpty()) {
+            contextualChatPhrases(
+                street = state.street,
+                isAllInRunout = state.isAllInRunout,
+                ritOffered = state.ritOffered,
+                hasAwards = state.lastAwards.isNotEmpty(),
+            )
+        }
         OneHandedChatSheet(
             messages = visibleChat,
             heroUserId = state.heroUserId,
@@ -897,6 +928,12 @@ fun TableScreen(
             chatMuted = displayPrefs.chatMuted,
             hapticsEnabled = displayPrefs.hapticsEnabled,
             blockedCount = blockedUserIds.size,
+            contextualPhrases = contextualPhrases,
+            recentEmojis = recentChatEmojis,
+            onRecordEmoji = { emoji ->
+                effectivePrefs.recordRecentChatEmoji(emoji)
+                recentChatEmojis = effectivePrefs.loadRecentChatEmojis()
+            },
             onToggleMute = { muted ->
                 effectivePrefs.setChatMuted(muted)
                 displayPrefs = displayPrefs.copy(chatMuted = muted)

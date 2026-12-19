@@ -135,10 +135,12 @@ internal fun FloatingChatOverlay(
     previewMessage: ChatFeedItem?,
     chatOpen: Boolean,
     hapticsEnabled: Boolean,
+    showQuickGreet: Boolean = false,
     onSnapSide: (Boolean) -> Unit,
     onOpenChat: () -> Unit,
     onDismissPreview: () -> Unit,
     onSendReaction: (PresetReaction) -> Unit,
+    onSendQuickGreet: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -217,8 +219,23 @@ internal fun FloatingChatOverlay(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val showPreview = previewMessage != null && !chatMuted && !chatOpen && !quickReactExpanded
+                val showGreetChip = showQuickGreet && !showPreview && !chatOpen && !quickReactExpanded
 
                 if (!onLeft) {
+                    AnimatedVisibility(
+                        visible = showGreetChip,
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+                        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)),
+                    ) {
+                        QuickGreetChip(
+                            onClick = {
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSendQuickGreet()
+                            },
+                        )
+                    }
                     AnimatedVisibility(
                         visible = showPreview,
                         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
@@ -407,6 +424,20 @@ internal fun FloatingChatOverlay(
 
                 if (onLeft) {
                     AnimatedVisibility(
+                        visible = showGreetChip,
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+                        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)),
+                    ) {
+                        QuickGreetChip(
+                            onClick = {
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSendQuickGreet()
+                            },
+                        )
+                    }
+                    AnimatedVisibility(
                         visible = showPreview,
                         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
                         exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)),
@@ -425,6 +456,29 @@ internal fun FloatingChatOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickGreetChip(
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xE60D211A),
+        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.72f)),
+        shadowElevation = 6.dp,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text = "Say Hi 👋",
+            color = PokerColors.Gold,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
     }
 }
 
@@ -602,6 +656,9 @@ internal fun OneHandedChatSheet(
     chatMuted: Boolean,
     hapticsEnabled: Boolean,
     blockedCount: Int = 0,
+    contextualPhrases: List<String> = BANTER_PHRASES,
+    recentEmojis: List<String> = emptyList(),
+    onRecordEmoji: (String) -> Unit = {},
     onToggleMute: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSendText: (String) -> Unit,
@@ -774,12 +831,24 @@ internal fun OneHandedChatSheet(
                     itemsIndexed(messages, key = { _, it -> it.id }) { idx, m ->
                         val isHero = heroUserId != 0L && m.senderUserId == heroUserId
                         val prev = if (idx > 0) messages[idx - 1] else null
-                        val isSameGroup = prev != null &&
+                        val dividerText = when {
+                            m.handId > 0L && m.handId != prev?.handId -> {
+                                if (m.streetLabel.isNotEmpty()) "Hand #${m.handId} • ${m.streetLabel}" else "Hand #${m.handId}"
+                            }
+                            m.streetLabel.isNotEmpty() && m.streetLabel != prev?.streetLabel -> m.streetLabel
+                            else -> null
+                        }
+                        val isSameGroup = dividerText == null &&
+                            prev != null &&
                             prev.senderUserId == m.senderUserId &&
                             (m.timestampMs <= 0L || prev.timestampMs <= 0L || (m.timestampMs - prev.timestampMs) <= 120_000L)
-                        Box(
-                            modifier = Modifier.padding(top = if (idx == 0) 0.dp else if (isSameGroup) 3.dp else 10.dp),
+                        Column(
+                            modifier = Modifier.padding(top = if (idx == 0) 0.dp else if (isSameGroup) 3.dp else 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            if (dividerText != null) {
+                                ChatHandDivider(label = dividerText)
+                            }
                             ChatBubbleRow(
                                 item = m,
                                 isHero = isHero,
@@ -798,10 +867,10 @@ internal fun OneHandedChatSheet(
                 }
             }
 
-            // Thumb-zone Quick-Send Selectors: Strictly separate rows for emojis and quick text replies
-            val nonStickerReactions = remember { PresetReaction.entries.filterNot { it.isAnimatedSticker } }
-            val emojiReactions = remember(nonStickerReactions) { nonStickerReactions.filter { isEmojiOnlyText(it.label) } }
-            val textReactions = remember(nonStickerReactions) { nonStickerReactions.filterNot { isEmojiOnlyText(it.label) } }
+            // Thumb-zone Quick-Send Selectors: Recent-first friendly emojis + context-aware home-game phrases
+            val displayEmojis = remember(recentEmojis) {
+                (recentEmojis + FRIENDLY_EMOJIS).distinct()
+            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -813,15 +882,21 @@ internal fun OneHandedChatSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    emojiReactions.forEach { reaction ->
+                    displayEmojis.forEach { emoji ->
                         QuickChip(
-                            label = reaction.label,
+                            label = emoji,
                             isAccent = true,
                             onClick = {
                                 if (hapticsEnabled) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                onSendReaction(reaction)
+                                onRecordEmoji(emoji)
+                                val preset = PresetReaction.fromLabel(emoji)
+                                if (preset != null) {
+                                    onSendReaction(preset)
+                                } else {
+                                    onSendText(emoji)
+                                }
                             },
                         )
                     }
@@ -833,19 +908,7 @@ internal fun OneHandedChatSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    textReactions.forEach { reaction ->
-                        QuickChip(
-                            label = reaction.label,
-                            isAccent = false,
-                            onClick = {
-                                if (hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                onSendReaction(reaction)
-                            },
-                        )
-                    }
-                    BANTER_PHRASES.forEach { phrase ->
+                    contextualPhrases.forEach { phrase ->
                         QuickChip(
                             label = phrase,
                             isAccent = false,
@@ -951,6 +1014,38 @@ internal fun OneHandedChatSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChatHandDivider(label: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(0.5.dp)
+                .background(PokerColors.Gold.copy(alpha = 0.22f)),
+        )
+        Text(
+            text = label,
+            color = PokerColors.TextMuted.copy(alpha = 0.85f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(0.5.dp)
+                .background(PokerColors.Gold.copy(alpha = 0.22f)),
+        )
     }
 }
 

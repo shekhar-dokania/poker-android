@@ -51,6 +51,7 @@ import com.example.clubpoker.ui.table.PresetReaction
 import com.example.clubpoker.ui.table.SeatActionBadge
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
+import com.example.clubpoker.ui.table.contextualChatPhrases
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1968,5 +1969,28 @@ class ProtoCodecAndReducerTest {
             seedCeremony = replayWithSeed.seedCeremony!!.copy(finalSeed = "00".repeat(32)),
         )
         assertEquals(FairnessVerificationStatus.MISMATCH, verifySeedCeremony(tamperedReplay).status)
+    }
+
+    @Test
+    fun contextualChatPhrasesOrderByTableMoment() {
+        val waiting = contextualChatPhrases(Street.WAITING, isAllInRunout = false, ritOffered = false, hasAwards = false)
+        assertEquals("Hi all!", waiting.first())
+
+        val inHand = contextualChatPhrases(Street.FLOP, isAllInRunout = false, ritOffered = false, hasAwards = false)
+        assertEquals("Tough spot", inHand.first())
+
+        val river = contextualChatPhrases(Street.RIVER, isAllInRunout = false, ritOffered = false, hasAwards = false)
+        assertEquals("Good bet", river.first())
+        assertTrue(river.take(5).contains("What a river!"))
+
+        val allIn = contextualChatPhrases(Street.TURN, isAllInRunout = true, ritOffered = false, hasAwards = false)
+        assertEquals("Run it twice?", allIn.first())
+
+        val rit = contextualChatPhrases(Street.FLOP, isAllInRunout = false, ritOffered = true, hasAwards = false)
+        assertEquals("Run it twice?", rit.first())
+
+        val showdown = contextualChatPhrases(Street.SHOWDOWN, isAllInRunout = false, ritOffered = false, hasAwards = true)
+        assertEquals("Nice hand!", showdown.first())
+        assertEquals(showdown.toSet().size, showdown.size)
     }
 }

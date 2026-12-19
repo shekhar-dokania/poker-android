@@ -136,6 +136,19 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_CHAT_MUTED, muted).apply()
     }
 
+    fun loadRecentChatEmojis(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_CHAT_EMOJIS, "") ?: ""
+        return raw.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun recordRecentChatEmoji(emoji: String, maxCount: Int = 3) {
+        val trimmed = emoji.trim()
+        if (trimmed.isEmpty()) return
+        val updated = (listOf(trimmed) + loadRecentChatEmojis().filter { it != trimmed })
+            .take(maxCount.coerceAtLeast(1))
+        prefs.edit().putString(KEY_RECENT_CHAT_EMOJIS, updated.joinToString("|")).apply()
+    }
+
     fun setHasSeenRealFeltGuide(seen: Boolean) {
         prefs.edit().putBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, seen).apply()
     }
@@ -222,6 +235,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_RADIAL_WHEEL_Y = "radial_wheel_pos_y"
         private const val KEY_CHAT_FAB_ON_LEFT = "chat_fab_on_left"
         private const val KEY_CHAT_MUTED = "chat_muted"
+        private const val KEY_RECENT_CHAT_EMOJIS = "recent_chat_emojis"
         private const val KEY_HAS_SEEN_REAL_FELT_GUIDE = "has_seen_real_felt_guide"
         private const val KEY_BUYIN_PREF = "buyin_pref"
 
