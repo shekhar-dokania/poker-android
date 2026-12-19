@@ -1006,7 +1006,7 @@ internal fun LaunchClubTableSheet(
                 TableVariantOption.entries.forEach { v ->
                     FilterChip(
                         selected = variant == v,
-                        onClick = { variant = v },
+                        onClick = { dismissInput(); variant = v },
                         label = { Text(v.shortLabel) },
                     )
                 }
@@ -1020,7 +1020,7 @@ internal fun LaunchClubTableSheet(
                 listOf(2, 6, 9).forEach { seats ->
                     FilterChip(
                         selected = maxSeats == seats,
-                        onClick = { maxSeats = seats },
+                        onClick = { dismissInput(); maxSeats = seats },
                         label = { Text("$seats-Max") },
                     )
                 }
@@ -1035,6 +1035,7 @@ internal fun LaunchClubTableSheet(
                     FilterChip(
                         selected = smallBlind == sb && bigBlind == bb,
                         onClick = {
+                            dismissInput()
                             smallBlind = sb
                             bigBlind = bb
                             minBuyinInput = (bb * 20).toString()
@@ -1082,7 +1083,7 @@ internal fun LaunchClubTableSheet(
                 listOf(15_000L to "15s", 20_000L to "20s", 30_000L to "30s", null to "Off").forEach { (ms, label) ->
                     FilterChip(
                         selected = actionClockMs == ms,
-                        onClick = { actionClockMs = ms },
+                        onClick = { dismissInput(); actionClockMs = ms },
                         label = { Text(label, maxLines = 1, softWrap = false) },
                     )
                 }
@@ -1101,7 +1102,7 @@ internal fun LaunchClubTableSheet(
                         listOf(0L to "Off", 15_000L to "15s", 30_000L to "30s", 60_000L to "60s").forEach { (ms, label) ->
                             FilterChip(
                                 selected = timebankInitialMs == ms,
-                                onClick = { timebankInitialMs = ms },
+                                onClick = { dismissInput(); timebankInitialMs = ms },
                                 label = { Text(label, maxLines = 1, softWrap = false) },
                             )
                         }
@@ -1118,7 +1119,7 @@ internal fun LaunchClubTableSheet(
                             listOf(1, 2, 3, 5).forEach { chips ->
                                 FilterChip(
                                     selected = timebankMaxChips == chips,
-                                    onClick = { timebankMaxChips = chips },
+                                    onClick = { dismissInput(); timebankMaxChips = chips },
                                     label = { Text("$chips×", maxLines = 1, softWrap = false) },
                                 )
                             }
@@ -1141,7 +1142,7 @@ internal fun LaunchClubTableSheet(
                 listOf(30_000L to "30s", 60_000L to "60s", 90_000L to "90s").forEach { (ms, label) ->
                     FilterChip(
                         selected = disconnectGraceMs == ms,
-                        onClick = { disconnectGraceMs = ms },
+                        onClick = { dismissInput(); disconnectGraceMs = ms },
                         label = { Text(label, maxLines = 1, softWrap = false) },
                     )
                 }
@@ -1153,7 +1154,7 @@ internal fun LaunchClubTableSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowRit, onCheckedChange = { allowRit = it })
+                Switch(checked = allowRit, onCheckedChange = { dismissInput(); allowRit = it })
             }
 
             Row(
@@ -1162,7 +1163,7 @@ internal fun LaunchClubTableSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowRabbit, onCheckedChange = { allowRabbit = it })
+                Switch(checked = allowRabbit, onCheckedChange = { dismissInput(); allowRabbit = it })
             }
 
             Row(
@@ -1171,7 +1172,7 @@ internal fun LaunchClubTableSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowUtgStraddle, onCheckedChange = { allowUtgStraddle = it })
+                Switch(checked = allowUtgStraddle, onCheckedChange = { dismissInput(); allowUtgStraddle = it })
             }
 
             Row(
@@ -1180,7 +1181,7 @@ internal fun LaunchClubTableSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowMissStraddle, onCheckedChange = { allowMissStraddle = it })
+                Switch(checked = allowMissStraddle, onCheckedChange = { dismissInput(); allowMissStraddle = it })
             }
 
             Row(
@@ -1189,7 +1190,7 @@ internal fun LaunchClubTableSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = requireBuyinApproval, onCheckedChange = { requireBuyinApproval = it })
+                Switch(checked = requireBuyinApproval, onCheckedChange = { dismissInput(); requireBuyinApproval = it })
             }
 
             if (error != null) {
