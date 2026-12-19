@@ -187,9 +187,9 @@ class TableViewModel(
                     }
                 }
 
-                // Auto-clear reaction bubble after 3s ONLY when a PresetReaction arrives
+                // Auto-clear overhead seat chat/reaction bubble after 3s
                 val chatKind = (env.payload as? ServerPayload.Delta)?.delta?.kind as? TableDeltaKind.Chat
-                if (chatKind != null && chatKind.event.content is ChatContent.PresetReaction) {
+                if (chatKind != null && chatKind.event.content != null) {
                     val seat = chatKind.event.senderSeat
                     reactionJobs.remove(seat)?.cancel()
                     reactionJobs[seat] = viewModelScope.launch {
