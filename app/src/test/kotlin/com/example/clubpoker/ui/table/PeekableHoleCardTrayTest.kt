@@ -10,8 +10,8 @@ import org.junit.Test
 class PeekableHoleCardTrayTest {
 
     @Test
-    fun hideHoleCardsDefaultsToTrue() {
-        assertTrue(GameplayDisplayPrefs().hideHoleCardsByDefault)
+    fun hideHoleCardsDefaultsToFalse() {
+        assertFalse(GameplayDisplayPrefs().hideHoleCardsByDefault)
     }
 
     @Test

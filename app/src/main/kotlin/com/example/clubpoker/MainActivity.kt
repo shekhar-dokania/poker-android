@@ -53,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -411,6 +412,7 @@ private fun ClubPokerRoot(
     val retainedTableRoutes = remember { mutableMapOf<String, AppRoute.Table>() }
     var serverSeatedFallback by remember { mutableStateOf<com.example.clubpoker.data.ActiveTableSummary?>(null) }
     var activeSeatedBanner by remember { mutableStateOf<SeatedTableBannerState?>(null) }
+    var dismissedSeatedBannerKey by remember { mutableStateOf<String?>(null) }
     var tableStateVersion by remember { mutableStateOf(0) }
     val unavailableTableInstanceIds = remember { mutableSetOf<String>() }
     var lastPersistedTableInstanceId by remember {
@@ -1180,8 +1182,19 @@ private fun ClubPokerRoot(
     }
     }
 
+    LaunchedEffect(activeSeatedBanner, currentRoute) {
+        val banner = activeSeatedBanner
+        if (currentRoute is AppRoute.Table || banner == null || banner.isHeroTurn) {
+            dismissedSeatedBannerKey = null
+        }
+    }
+
+    val visibleSeatedBanner = activeSeatedBanner?.takeIf { banner ->
+        banner.isHeroTurn || banner.tableIdOrCode != dismissedSeatedBannerKey
+    }
+
     AnimatedVisibility(
-        visible = activeSeatedBanner != null,
+        visible = visibleSeatedBanner != null,
         enter = slideInVertically { it } + fadeIn(),
         exit = slideOutVertically { it } + fadeOut(),
         modifier = Modifier
@@ -1189,10 +1202,11 @@ private fun ClubPokerRoot(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        activeSeatedBanner?.let { banner ->
+        visibleSeatedBanner?.let { banner ->
             ReturnToTableBanner(
                 banner = banner,
                 onReturn = { returnToSeatedTable() },
+                onDismiss = if (banner.isHeroTurn) null else { { dismissedSeatedBannerKey = banner.tableIdOrCode } },
             )
         }
     }
@@ -1412,6 +1426,7 @@ private data class SeatedTableBannerState(
 private fun ReturnToTableBanner(
     banner: SeatedTableBannerState,
     onReturn: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(banner.isHeroTurn) {
@@ -1522,6 +1537,23 @@ private fun ReturnToTableBanner(
                     tint = if (banner.isHeroTurn) Color(0xFF1A1304) else PokerColors.Gold,
                     modifier = Modifier.size(13.dp),
                 )
+            }
+            if (onDismiss != null) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss",
+                        tint = PokerColors.TextMuted,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
     }

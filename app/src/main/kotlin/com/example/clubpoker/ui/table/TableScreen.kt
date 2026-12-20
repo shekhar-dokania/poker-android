@@ -2459,7 +2459,7 @@ private fun PortraitPokerFelt(
                     )
                 }
             }
-            if (state.potTotal > 0L || (state.street != Street.SHOWDOWN && !state.isPaused && !state.tableTerminated)) {
+            if (state.potTotal > 0L && !state.isPaused && !state.tableTerminated) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
