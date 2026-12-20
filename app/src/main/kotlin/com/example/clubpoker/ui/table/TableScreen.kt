@@ -4045,7 +4045,14 @@ private fun HeroZone(
                 emptySet()
             }
             val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
-                hideByDefaultPref = if (state.isAllInRunout && hero.status != SeatStatus.FOLDED) false else displayPrefs.hideHoleCardsByDefault,
+                hideByDefaultPref = if (
+                    state.street == Street.SHOWDOWN ||
+                    (state.isAllInRunout && hero.status != SeatStatus.FOLDED)
+                ) {
+                    false
+                } else {
+                    displayPrefs.hideHoleCardsByDefault
+                },
                 heroAlreadyShown = heroAlreadyShown,
                 showMuckChoice = state.showMuckChoice,
                 decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
