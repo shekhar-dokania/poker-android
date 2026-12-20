@@ -97,7 +97,22 @@ class PokerFormattersTest {
             playerStreetBet = 0L,
         )
         assertFalse(ploPre.any { it.label == "All-In" })
-        assertEquals(listOf("1/3", "1/2", "3/4", "Pot"), ploPre.map { it.label })
+        assertEquals(listOf("Min", "1/2", "3/4", "Pot"), ploPre.map { it.label })
         assertEquals(listOf(40L, 45L, 57L, 70L), ploPre.map { it.amount })
+
+        // NLH postflop facing a bet uses Min / 3x / Pot (pot-sized raise) / All-In
+        val nlhFacing = computeBetSizingPresets(
+            street = Street.FLOP,
+            currentBet = 100L,
+            potTotal = 300L,
+            bigBlind = 20L,
+            minRaise = 200L,
+            maxTotal = 2000L,
+            allowAllIn = true,
+            variant = GameVariant.NLH,
+            playerStreetBet = 0L,
+        )
+        assertEquals(listOf("Min", "3x", "Pot", "All-In"), nlhFacing.map { it.label })
+        assertEquals(listOf(200L, 300L, 500L, 2000L), nlhFacing.map { it.amount })
     }
 }

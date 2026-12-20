@@ -198,6 +198,40 @@ class RealWorldActionTrayTest {
         assertEquals(4, free.size)
         assertFalse(free.first().isCall)
         assertEquals(listOf("1/3", "1/2", "Pot", "All"), free.map { it.label })
+
+        val nlhPostflopFacing = listOf(
+            BetSizingPreset("Min", 200L),
+            BetSizingPreset("3x", 300L),
+            BetSizingPreset("Pot", 500L),
+            BetSizingPreset("All-In", 2000L),
+        )
+        assertEquals(
+            listOf("Call", "Min", "3x", "All"),
+            buildRadialPresetWedges(toCall = 100L, presets = nlhPostflopFacing).map { it.label },
+        )
+
+        val ploFacing = listOf(
+            BetSizingPreset("Min", 40L),
+            BetSizingPreset("1/2", 45L),
+            BetSizingPreset("3/4", 57L),
+            BetSizingPreset("Pot", 70L),
+        )
+        assertEquals(
+            listOf("Call", "1/2", "3/4", "Pot"),
+            buildRadialPresetWedges(toCall = 20L, presets = ploFacing).map { it.label },
+        )
+
+        val postflop5 = listOf(
+            BetSizingPreset("1/3", 80L),
+            BetSizingPreset("1/2", 120L),
+            BetSizingPreset("3/4", 160L),
+            BetSizingPreset("Pot", 200L),
+            BetSizingPreset("All-In", 1000L),
+        )
+        assertEquals(
+            listOf("1/2", "3/4", "Pot", "All"),
+            buildRadialPresetWedges(toCall = 0L, presets = postflop5).map { it.label },
+        )
     }
 
     @Test

@@ -84,7 +84,11 @@ fun computeBetSizingPresets(
         val callAmt = (currentBet - playerStreetBet).coerceAtLeast(0L)
         val potAfterCall = (safePot + callAmt).coerceAtLeast(safeBb)
         buildList {
-            add("1/3" to (currentBet + potAfterCall / 3L))
+            if (callAmt > 0L) {
+                add("Min" to minRaise)
+            } else {
+                add("1/3" to (currentBet + potAfterCall / 3L))
+            }
             add("1/2" to (currentBet + potAfterCall / 2L))
             add("3/4" to (currentBet + (potAfterCall * 3L) / 4L))
             add("Pot" to maxTotal)
@@ -115,13 +119,26 @@ fun computeBetSizingPresets(
             }
         }
     } else {
-        buildList {
-            add("1/3" to (currentBet + safePot / 3L))
-            add("1/2" to (currentBet + safePot / 2L))
-            add("3/4" to (currentBet + (safePot * 3L) / 4L))
-            add("Pot" to if (allowAllIn) (currentBet + safePot) else maxTotal)
-            if (allowAllIn) {
-                add("All-In" to maxTotal)
+        val callAmt = (currentBet - playerStreetBet).coerceAtLeast(0L)
+        if (callAmt > 0L) {
+            // Facing a postflop bet in NLH: raise in bet multiples + true pot-sized raise
+            buildList {
+                add("Min" to minRaise)
+                add("3x" to (currentBet * 3L))
+                add("Pot" to if (allowAllIn) (currentBet + safePot + callAmt) else maxTotal)
+                if (allowAllIn) {
+                    add("All-In" to maxTotal)
+                }
+            }
+        } else {
+            buildList {
+                add("1/3" to (currentBet + safePot / 3L))
+                add("1/2" to (currentBet + safePot / 2L))
+                add("3/4" to (currentBet + (safePot * 3L) / 4L))
+                add("Pot" to if (allowAllIn) (currentBet + safePot) else maxTotal)
+                if (allowAllIn) {
+                    add("All-In" to maxTotal)
+                }
             }
         }
     }

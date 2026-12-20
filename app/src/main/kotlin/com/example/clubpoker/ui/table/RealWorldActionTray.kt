@@ -554,7 +554,9 @@ internal fun computeRadialWedgeIndex(angleDeg: Float, wedgeCount: Int): Int {
 }
 
 /**
- * Builds up to 4 compact preset wedges for the bottom rim of [RadialBettingWheel].
+ * Builds up to 4 roomy preset wedges (`32°` each) for the bottom rim of [RadialBettingWheel].
+ * - Facing a bet (`toCall > 0`): `Call` + 3 raises (e.g. `Call · Min · 3x · All`, `Call · 3x · Pot · All`, `Call · 1/2 · 3/4 · Pot`)
+ * - Free to bet (`toCall == 0`): up to 4 presets (e.g. `1/3 · 1/2 · Pot · All`, `1/3 · 1/2 · 3/4 · Pot`)
  */
 internal fun buildRadialPresetWedges(
     toCall: Long,
@@ -570,9 +572,11 @@ internal fun buildRadialPresetWedges(
         }
     }
     return if (toCall > 0L) {
+        val hasMinAndAll = presets.size == 4 && presets.first().label == "Min" && presets.last().label == "All-In"
         val picked = when {
             presets.size <= 3 -> presets
-            presets.size == 4 -> presets.drop(1) // e.g. [1/3, 1/2, 3/4, Pot] -> [1/2, 3/4, Pot]
+            hasMinAndAll -> listOf(presets[0], presets[1], presets[3]) // [Min, 3x, All-In]
+            presets.size == 4 -> presets.drop(1) // [Min, 1/2, 3/4, Pot] -> [1/2, 3/4, Pot]; [2.5x, 3x, Pot, All] -> [3x, Pot, All]
             else -> listOf(presets[1], presets[presets.size - 2], presets.last()) // e.g. [1/2, Pot, All]
         }
         buildList {
@@ -582,7 +586,7 @@ internal fun buildRadialPresetWedges(
     } else {
         val picked = when {
             presets.size <= 4 -> presets
-            else -> listOf(presets[0], presets[1], presets[presets.size - 2], presets.last())
+            else -> listOf(presets[1], presets[2], presets[presets.size - 2], presets.last()) // e.g. [1/2, 3/4, Pot, All]
         }
         picked.map { RadialPresetWedge(label = compact(it.label), isCall = false, amount = it.amount) }
     }
@@ -1951,7 +1955,7 @@ fun RealWorldSplitTableLayout(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (showOverbetBank) PokerColors.Gold else Color(0xEB0B1A14))
+                            .background(Color(0xEB0B1A14))
                             .border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                             .clickable {
                                 showOverbetBank = !showOverbetBank
@@ -1963,7 +1967,7 @@ fun RealWorldSplitTableLayout(
                     ) {
                         Text(
                             text = if (showOverbetBank) "Std" else "1x+",
-                            color = if (showOverbetBank) Color(0xFF1A1304) else PokerColors.Gold,
+                            color = PokerColors.Gold,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
