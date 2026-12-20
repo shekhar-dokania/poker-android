@@ -510,7 +510,7 @@ class ProtoCodecAndReducerTest {
             ),
         )
         assertTrue(afterPaused.isPaused)
-        assertEquals("Table paused: Out of hosting credits", afterPaused.noticeBanner)
+        assertNull(afterPaused.noticeBanner)
 
         val afterResync = TableStateReducer.reduce(
             afterPaused,
@@ -519,7 +519,7 @@ class ProtoCodecAndReducerTest {
                 payload = ServerPayload.Notice(SessionNotice.NeedsSnapshotResync(expectedSeq = 1L)),
             ),
         )
-        assertEquals("Resyncing table state...", afterResync.noticeBanner)
+        assertNull(afterResync.noticeBanner)
 
         // Decode TakenOverByNewDevice from wire bytes and verify reducer state
         val msg = "Replaced by new login".toByteArray()
@@ -531,8 +531,8 @@ class ProtoCodecAndReducerTest {
 
         val afterTakeOver = TableStateReducer.reduce(afterResync, decodedTakeOver)
         assertTrue(afterTakeOver.takenOverByOtherDevice)
-        assertEquals("Session taken over by another device", afterTakeOver.noticeBanner)
-        assertEquals("Session taken over by another device", afterTakeOver.statusBanner)
+        assertNull(afterTakeOver.noticeBanner)
+        assertNull(afterTakeOver.statusBanner)
     }
 
     @Test
@@ -679,7 +679,7 @@ class ProtoCodecAndReducerTest {
             ownerId = 10L,
         )
 
-        // 1. LowCredits sets persistent lowCreditsAlert AND preserves noticeBanner
+        // 1. LowCredits sets persistent lowCreditsAlert WITHOUT duplicate noticeBanner
         val afterLowCredits = TableStateReducer.reduce(
             initial,
             ServerEnvelope(
@@ -693,7 +693,7 @@ class ProtoCodecAndReducerTest {
             LowCreditsAlert(remainingMinutes = 15, balanceCentiCredits = 25L, dismissed = false),
             afterLowCredits.lowCreditsAlert,
         )
-        assertEquals("Low hosting credits: ~15m remaining", afterLowCredits.noticeBanner)
+        assertNull(afterLowCredits.noticeBanner)
         assertTrue(afterLowCredits.showLowCreditsAlertPill)
 
         // Dismissed alert is re-activated if a newer LowCredits notice arrives (e.g. 5m threshold)
@@ -715,7 +715,7 @@ class ProtoCodecAndReducerTest {
             LowCreditsAlert(remainingMinutes = 5, balanceCentiCredits = 5L, dismissed = false),
             afterFiveMinWarning.lowCreditsAlert,
         )
-        assertEquals("Low hosting credits: ~5m remaining", afterFiveMinWarning.noticeBanner)
+        assertNull(afterFiveMinWarning.noticeBanner)
 
         // 2. TablePaused(zeroBalance = true) sets isPaused, pauseReason, and pausedZeroBalance
         val afterZeroPaused = TableStateReducer.reduce(

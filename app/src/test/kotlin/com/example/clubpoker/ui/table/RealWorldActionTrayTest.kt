@@ -722,11 +722,19 @@ class RealWorldActionTrayTest {
             currentBet = 0L,
             bigBlind = 20L,
             seats = listOf(
-                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, status = SeatStatus.ACTIVE),
-                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, status = SeatStatus.ACTIVE, holeCardCount = 2),
             ),
         )
         assertTrue(base.canShowPreActions())
+        assertFalse(
+            base.copy(
+                seats = listOf(
+                    SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, status = SeatStatus.ACTIVE, holeCardCount = 0),
+                    SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+                ),
+            ).canShowPreActions(),
+        )
 
         // Disallowed on Hero's turn, non-betting streets, paused/terminated/runout, or non-active statuses
         assertFalse(base.copy(actingSeat = 0).canShowPreActions())
@@ -762,8 +770,8 @@ class RealWorldActionTrayTest {
             currentBet = 20L,
             bigBlind = 20L,
             seats = listOf(
-                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 980L, streetBet = 20L, status = SeatStatus.ACTIVE),
-                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 980L, streetBet = 20L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 980L, streetBet = 20L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 980L, streetBet = 20L, status = SeatStatus.ACTIVE, holeCardCount = 2),
             ),
         )
         val freeOpts = computePreActionOptions(freeCheckState, displayInBigBlinds = false)
@@ -796,8 +804,8 @@ class RealWorldActionTrayTest {
         // 3. Short stack caps Call display at hero.stack while keeping expectedBet = currentBet
         val shortStackState = facingOpenState.copy(
             seats = listOf(
-                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 25L, streetBet = 20L, status = SeatStatus.ACTIVE),
-                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 940L, streetBet = 60L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 25L, streetBet = 20L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 940L, streetBet = 60L, status = SeatStatus.ACTIVE, holeCardCount = 2),
             ),
         )
         val shortOpts = computePreActionOptions(shortStackState, displayInBigBlinds = false)
@@ -833,8 +841,8 @@ class RealWorldActionTrayTest {
             actingSeat = 1,
             currentBet = 60L,
             seats = listOf(
-                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE),
-                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, streetBet = 60L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE, holeCardCount = 2),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, streetBet = 60L, status = SeatStatus.ACTIVE, holeCardCount = 2),
             ),
         )
         assertEquals(

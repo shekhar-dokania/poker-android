@@ -904,20 +904,38 @@ private fun ClubLedgerRowItem(
     }
 }
 
-private fun formatClubLedgerShareText(
+internal fun formatClubLedgerShareText(
     clubName: String,
     data: ClubLedgerData,
     nameFor: (Long) -> String,
 ): String = buildString {
-    appendLine("$clubName — Club Settlement Ledger")
-    val sorted = data.rows.sortedByDescending { it.netDelta }
-    appendLine("Players: ${sorted.size} | Total Buy-In: ${sorted.sumOf { it.chipsIn }} | Total Cash-Out: ${sorted.sumOf { it.chipsOut }}")
+    val fmt = { n: Long -> String.format(java.util.Locale.US, "%,d", n) }
+    val sorted = data.rows.sortedWith(
+        compareByDescending<ClubLedgerRow> { it.netDelta }.thenBy { nameFor(it.userId).lowercase(java.util.Locale.US) }
+    )
+    val totalIn = sorted.sumOf { it.chipsIn }
+    val totalOut = sorted.sumOf { it.chipsOut }
+    appendLine("♠️ $clubName — Club Settlement Ledger")
+    appendLine("${sorted.size} player${if (sorted.size == 1) "" else "s"} • Total ${fmt(totalIn)}")
     appendLine()
-    appendLine("Player | Buy-In | Cash-Out | Net")
     sorted.forEach { r ->
-        val net = if (r.netDelta > 0L) "+${r.netDelta}" else r.netDelta.toString()
-        appendLine("${nameFor(r.userId)} | ${r.chipsIn} | ${r.chipsOut} | $net")
+        val dot = when {
+            r.netDelta > 0L -> "🟢"
+            r.netDelta < 0L -> "🔴"
+            else -> "⚪️"
+        }
+        val net = if (r.netDelta > 0L) "+${fmt(r.netDelta)}" else fmt(r.netDelta)
+        appendLine("$dot ${nameFor(r.userId)}: $net")
+        appendLine("   In ${fmt(r.chipsIn)} → Out ${fmt(r.chipsOut)}")
     }
+    val diff = totalOut - totalIn
+    if (diff != 0L) {
+        val diffText = if (diff > 0L) "+${fmt(diff)}" else fmt(diff)
+        appendLine()
+        appendLine("⚠️ Unbalanced: $diffText")
+    }
+    appendLine()
+    append("Shared from Ace Kicker")
 }
 
 private data class ScorecardRowItem(

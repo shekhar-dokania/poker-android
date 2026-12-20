@@ -391,6 +391,7 @@ fun TableUiState.canShowPreActions(): Boolean {
     if (isPaused || tableTerminated || handId == 0L || isAllInRunout) return false
     if (street !in listOf(Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER)) return false
     if (hero.status != SeatStatus.ACTIVE) return false
+    if (hero.holeCards.isEmpty() && hero.holeCardCount <= 0) return false
     return actingSeat != null && actingSeat != hero.seat
 }
 
@@ -582,12 +583,13 @@ object TableStateReducer {
                     n is SessionNotice.TablePaused && n.reason.contains("terminated", ignoreCase = true)
                 val isClosingNotice =
                     n is SessionNotice.Moderation && n.message.contains("closing after this hand", ignoreCase = true)
-                val msg = when (n) {
-                    is SessionNotice.LowCredits -> "Low hosting credits: ~${n.remainingMinutes}m remaining"
-                    is SessionNotice.TakenOverByNewDevice -> "Session taken over by another device"
-                    is SessionNotice.NeedsSnapshotResync -> "Resyncing table state..."
-                    is SessionNotice.TablePaused -> if (isTerminatedNotice) n.reason else "Table paused: ${n.reason}"
-                    is SessionNotice.Moderation -> n.message
+                val nextNoticeBanner = when (n) {
+                    is SessionNotice.Moderation -> if (isClosingNotice) null else n.message
+                    is SessionNotice.LowCredits,
+                    is SessionNotice.TakenOverByNewDevice,
+                    is SessionNotice.NeedsSnapshotResync,
+                    is SessionNotice.TablePaused,
+                    -> null
                 }
                 val nextLowCreditsAlert = if (n is SessionNotice.LowCredits) {
                     LowCreditsAlert(
@@ -616,7 +618,7 @@ object TableStateReducer {
                         else -> state.lastActionBanner
                     },
                     takenOverByOtherDevice = if (n is SessionNotice.TakenOverByNewDevice) true else state.takenOverByOtherDevice,
-                    noticeBanner = msg,
+                    noticeBanner = nextNoticeBanner,
                     lastServerSeq = nextSeq,
                 )
             }

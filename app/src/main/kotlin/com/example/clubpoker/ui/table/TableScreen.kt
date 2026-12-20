@@ -470,65 +470,10 @@ fun TableScreen(
                     onOpenBuyinRequests = { buyinRequestsOpen = true },
                 )
 
-                // Dedicated non-overlapping top banner slot above the felt (never covers top seats)
                 val notice = state.noticeBanner
                 val showTransientNotice = notice != null &&
                     !(notice.startsWith("Low hosting credits:") && (state.showLowCreditsAlertPill || !state.isFundingOwner))
                 val alert = state.lowCreditsAlert
-                if ((state.showLowCreditsAlertPill && alert != null) || showTransientNotice) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = state.showLowCreditsAlertPill && alert != null,
-                            enter = fadeIn(tween(120)),
-                            exit = fadeOut(tween(120)),
-                        ) {
-                            if (alert != null) {
-                                LowCreditsAlertPill(
-                                    alert = alert,
-                                    onRefill = { viewModel.openRefillSheet() },
-                                    onDismiss = { viewModel.dismissLowCreditsAlert() },
-                                )
-                            }
-                        }
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showTransientNotice,
-                            enter = fadeIn(tween(120)),
-                            exit = fadeOut(tween(120)),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xEE182620))
-                                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = notice.orEmpty(),
-                                    color = PokerColors.Gold,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                TextButton(
-                                    onClick = { viewModel.dismissNotice() },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                ) {
-                                    Text("OK", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // Reusable Poker Felt Arena
                 val tableArenaContent: @Composable () -> Unit = {
@@ -561,6 +506,65 @@ fun TableScreen(
                                 onResumeTable = { viewModel.pauseTable(false) },
                                 onOpenRefill = { viewModel.openRefillSheet() },
                             )
+                        }
+
+                        // Floating top notice overlay (zero layout shift; never pushes the felt down)
+                        if ((state.showLowCreditsAlertPill && alert != null) || showTransientNotice) {
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .zIndex(30f)
+                                    .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = state.showLowCreditsAlertPill && alert != null,
+                                    enter = fadeIn(tween(120)),
+                                    exit = fadeOut(tween(120)),
+                                ) {
+                                    if (alert != null) {
+                                        LowCreditsAlertPill(
+                                            alert = alert,
+                                            onRefill = { viewModel.openRefillSheet() },
+                                            onDismiss = { viewModel.dismissLowCreditsAlert() },
+                                        )
+                                    }
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = showTransientNotice,
+                                    enter = fadeIn(tween(120)),
+                                    exit = fadeOut(tween(120)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xEE182620))
+                                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = notice.orEmpty(),
+                                            color = PokerColors.Gold,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        TextButton(
+                                            onClick = { viewModel.dismissNotice() },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("OK", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1269,14 +1273,16 @@ fun TableScreen(
 
 internal enum class PausedTableCardAction {
     RESUME_FLOOR,
+    WAITING_FOR_HOST_RESUME,
     REFILL_AND_RESUME,
     WAITING_FOR_HOST_REFILL,
 }
 
 internal fun resolvePausedTableCardAction(state: TableUiState): PausedTableCardAction = when {
-    !state.pausedZeroBalance -> PausedTableCardAction.RESUME_FLOOR
-    state.isFundingOwner -> PausedTableCardAction.REFILL_AND_RESUME
-    else -> PausedTableCardAction.WAITING_FOR_HOST_REFILL
+    state.pausedZeroBalance && state.isFundingOwner -> PausedTableCardAction.REFILL_AND_RESUME
+    state.pausedZeroBalance -> PausedTableCardAction.WAITING_FOR_HOST_REFILL
+    state.canManageTable -> PausedTableCardAction.RESUME_FLOOR
+    else -> PausedTableCardAction.WAITING_FOR_HOST_RESUME
 }
 
 @Composable
@@ -2143,14 +2149,14 @@ internal fun computeSeatRingGeometry(
         )
         9 -> listOf(
             0.50f to 0.91f, // Slot 0: Hero (bottom)
-            0.11f to 0.78f, // Slot 1: Lower-Left
-            0.10f to 0.56f, // Slot 2: Mid-Left
-            0.11f to 0.34f, // Slot 3: Upper-Left
-            0.32f to 0.12f, // Slot 4: Top-Left
-            0.68f to 0.12f, // Slot 5: Top-Right
-            0.89f to 0.34f, // Slot 6: Upper-Right
-            0.90f to 0.56f, // Slot 7: Mid-Right
-            0.89f to 0.78f, // Slot 8: Lower-Right
+            0.16f to 0.81f, // Slot 1: Lower-Left
+            0.09f to 0.54f, // Slot 2: Mid-Left
+            0.11f to 0.28f, // Slot 3: Upper-Left
+            0.32f to 0.08f, // Slot 4: Top-Left
+            0.68f to 0.08f, // Slot 5: Top-Right
+            0.89f to 0.28f, // Slot 6: Upper-Right
+            0.91f to 0.54f, // Slot 7: Mid-Right
+            0.84f to 0.81f, // Slot 8: Lower-Right
         )
         else -> null
     }
@@ -2453,7 +2459,7 @@ private fun PortraitPokerFelt(
                     )
                 }
             }
-            if (state.street != Street.SHOWDOWN || state.potTotal > 0L) {
+            if (state.potTotal > 0L || (state.street != Street.SHOWDOWN && !state.isPaused && !state.tableTerminated)) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -2726,9 +2732,23 @@ private fun PortraitPokerFelt(
                 )
             }
 
-            // Connection Lost / Server Unavailable Banner
-            if ((state.connectionState == WsConnectionState.RECONNECTING || state.connectionState == WsConnectionState.DISCONNECTED) &&
-                !state.tableTerminated
+            // Connection Lost / Server Unavailable Banner (grace period avoids flashing on routine background resume)
+            var showDisconnectCard by remember { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(state.connectionState, state.disconnectKind, state.tableTerminated) {
+                if (state.connectionState == WsConnectionState.CONNECTED || state.tableTerminated) {
+                    showDisconnectCard = false
+                } else {
+                    val waitMs = if (state.disconnectKind == WsDisconnectKind.SERVER_OUTAGE) 500L else 3_000L
+                    kotlinx.coroutines.delay(waitMs)
+                    showDisconnectCard = true
+                }
+            }
+            AnimatedVisibility(
+                visible = showDisconnectCard &&
+                    (state.connectionState == WsConnectionState.RECONNECTING || state.connectionState == WsConnectionState.DISCONNECTED) &&
+                    !state.tableTerminated,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
             ) {
                 val isServerOutage = state.disconnectKind == WsDisconnectKind.SERVER_OUTAGE
                 Column(
@@ -2807,6 +2827,15 @@ private fun PortraitPokerFelt(
                         PausedTableCardAction.WAITING_FOR_HOST_REFILL -> {
                             Text(
                                 text = "Waiting for host to refill hosting credits",
+                                color = PokerColors.Gold,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        PausedTableCardAction.WAITING_FOR_HOST_RESUME -> {
+                            Text(
+                                text = "Waiting for host to resume table",
                                 color = PokerColors.Gold,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
@@ -3841,22 +3870,37 @@ private fun PokerBetChipPill(
 @Composable
 private fun SeatStatusTag(seat: SeatView, topPad: Boolean = false) {
     if (seat.status in listOf(SeatStatus.FOLDED, SeatStatus.ALL_IN, SeatStatus.SITTING_OUT, SeatStatus.DISCONNECTED)) {
-        val tag = when (seat.status) {
-            SeatStatus.FOLDED -> "FOLD"
-            SeatStatus.ALL_IN -> "ALL-IN"
-            SeatStatus.SITTING_OUT -> "SIT OUT"
-            SeatStatus.DISCONNECTED -> "OFFLINE"
-            else -> ""
+        val (tag, bgColor, borderColor, textColor) = when (seat.status) {
+            SeatStatus.ALL_IN -> Quad("ALL-IN", Color(0xFFB91C1C), Color(0xFFFCA5A5), Color.White)
+            SeatStatus.DISCONNECTED -> Quad("OFFLINE", Color(0xFF9A3412), Color(0xFFFDBA74), Color.White)
+            SeatStatus.SITTING_OUT -> Quad("SIT OUT", Color(0xFF1E293B), Color(0xFF94A3B8), Color(0xFFE2E8F0))
+            SeatStatus.FOLDED -> Quad("FOLD", Color(0xFF27272A), Color(0xFF71717A), Color(0xFFD4D4D8))
+            else -> return
         }
-        Text(
-            text = tag,
-            color = PokerColors.Gold,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(top = if (topPad) 2.dp else 0.dp),
-        )
+        Box(
+            modifier = Modifier
+                .padding(top = if (topPad) 2.dp else 0.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(bgColor)
+                .border(0.75.dp, borderColor, RoundedCornerShape(999.dp))
+                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = tag,
+                color = textColor,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.4.sp,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun HeroZone(
@@ -5589,7 +5633,7 @@ private fun FloorControlsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val seatedPlayers = state.seats.filter { it.status != SeatStatus.EMPTY && it.userId > 0L }
     var bombPotAnteText by remember { mutableStateOf("") }
-    var bombPotDoubleBoard by remember { mutableStateOf(false) }
+    var bombPotDoubleBoard by remember { mutableStateOf(true) }
     var selectedSeatForAdjust by remember { mutableStateOf<Int?>(null) }
     var stackDeltaText by remember { mutableStateOf("") }
     var stackReason by remember { mutableStateOf("Floor adjustment") }

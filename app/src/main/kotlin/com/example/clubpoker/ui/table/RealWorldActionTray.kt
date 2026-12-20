@@ -1008,8 +1008,8 @@ fun RealWorldSplitTableLayout(
     }
     val hasOverbetBank = overbetWedges.isNotEmpty()
     val wedges = if (showOverbetBank && hasOverbetBank) overbetWedges else standardWedges
-    val arcLandmarks = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4, canRaise) {
-        if (canRaise) {
+    val arcLandmarks = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4, canRaise, state.isHeroTurn) {
+        if (canRaise && state.isHeroTurn) {
             computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4)
         } else {
             emptyList()
@@ -1579,10 +1579,15 @@ fun RealWorldSplitTableLayout(
                                         if (state.isHeroTurn) {
                                             onAction(ActionKind.FOLD, 0L)
                                         } else if (preActionActive) {
-                                            val nextKind = if (state.viewerPreAction == PreActionKind.PRE_ACTION_FOLD) {
-                                                PreActionKind.PRE_ACTION_NONE
+                                            val targetKind = if (toCall == 0L) {
+                                                PreActionKind.PRE_ACTION_CHECK_OR_FOLD
                                             } else {
                                                 PreActionKind.PRE_ACTION_FOLD
+                                            }
+                                            val nextKind = if (state.viewerPreAction == targetKind) {
+                                                PreActionKind.PRE_ACTION_NONE
+                                            } else {
+                                                targetKind
                                             }
                                             onSetPreAction(nextKind, 0L)
                                         }
@@ -1715,7 +1720,7 @@ fun RealWorldSplitTableLayout(
                     wedges = wedges,
                     raiseMode = raiseMode,
                     selectedRaise = selectedRaise,
-                    canRaise = canRaise,
+                    canRaise = canRaise && state.isHeroTurn,
                     sliderFraction = sliderFraction,
                     landmarks = arcLandmarks,
                     enabled = enabled && wheelFadeAlpha > 0.5f,
@@ -2346,27 +2351,29 @@ internal fun RadialBettingWheel(
                 style = Stroke(width = 0.8.dp.toPx()),
             )
 
-            // 2. Left (−) and Right (+) dark emerald-slate pockets
+            // 2. Left (−) and Right (+) dark emerald-slate pockets (only when Hero can raise)
             val sideArcTopLeft = Offset(cx - ringMidR, cy - ringMidR)
             val sideArcSize = Size(ringMidR * 2f, ringMidR * 2f)
-            drawArc(
-                color = Color(0xFF133327),
-                startAngle = 156f,
-                sweepAngle = 42f,
-                useCenter = false,
-                topLeft = sideArcTopLeft,
-                size = sideArcSize,
-                style = Stroke(width = ringThick * 0.78f),
-            )
-            drawArc(
-                color = Color(0xFF133327),
-                startAngle = -18f,
-                sweepAngle = 42f,
-                useCenter = false,
-                topLeft = sideArcTopLeft,
-                size = sideArcSize,
-                style = Stroke(width = ringThick * 0.78f),
-            )
+            if (canRaise) {
+                drawArc(
+                    color = Color(0xFF133327),
+                    startAngle = 156f,
+                    sweepAngle = 42f,
+                    useCenter = false,
+                    topLeft = sideArcTopLeft,
+                    size = sideArcSize,
+                    style = Stroke(width = ringThick * 0.78f),
+                )
+                drawArc(
+                    color = Color(0xFF133327),
+                    startAngle = -18f,
+                    sweepAngle = 42f,
+                    useCenter = false,
+                    topLeft = sideArcTopLeft,
+                    size = sideArcSize,
+                    style = Stroke(width = ringThick * 0.78f),
+                )
+            }
 
             // 3. Bottom curved preset wedges (dark emerald glass -> solid champagne gold when selected)
             if (wedges.isNotEmpty()) {
@@ -2470,23 +2477,25 @@ internal fun RadialBettingWheel(
             )
         }
 
-        // Side − and + labels in champagne gold
+        // Side − and + labels in champagne gold (only when Hero can raise)
         val sideFontSp = if (wheelSize >= 180.dp) 22.sp else 19.sp
         val wedgeFontSp = if (wheelSize >= 180.dp) 13.sp else 11.5.sp
-        Text(
-            text = "−",
-            color = PokerColors.Gold,
-            fontSize = sideFontSp,
-            fontWeight = FontWeight.Black,
-            modifier = Modifier.offset(x = -sideOffsetDp, y = 2.dp),
-        )
-        Text(
-            text = "+",
-            color = PokerColors.Gold,
-            fontSize = sideFontSp,
-            fontWeight = FontWeight.Black,
-            modifier = Modifier.offset(x = sideOffsetDp, y = 2.dp),
-        )
+        if (canRaise) {
+            Text(
+                text = "−",
+                color = PokerColors.Gold,
+                fontSize = sideFontSp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.offset(x = -sideOffsetDp, y = 2.dp),
+            )
+            Text(
+                text = "+",
+                color = PokerColors.Gold,
+                fontSize = sideFontSp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.offset(x = sideOffsetDp, y = 2.dp),
+            )
+        }
 
         // Bottom preset wedge labels positioned along the arc
         if (wedges.isNotEmpty()) {

@@ -429,14 +429,47 @@ private fun TableLedgerRowItem(row: TableLedgerPlayerRow) {
     }
 }
 
-private fun formatTableLedgerShareText(data: TableLedgerResponse): String = buildString {
-    appendLine("${data.tableName} — Table Ledger (${data.status})")
-    appendLine("${data.variant.uppercase()} ${data.smallBlind}/${data.bigBlind}")
-    appendLine("Total Buy-In: ${data.totalBuyIn} | Total Out/Stack: ${data.totalChipsOut}")
-    appendLine()
-    appendLine("Player | Buy-In | Out/Stack | Net")
-    data.rows.forEach { r ->
-        val net = if (r.netDelta > 0) "+${r.netDelta}" else r.netDelta.toString()
-        appendLine("${r.displayName} | ${r.chipsIn} | ${r.chipsOut} | $net")
+internal fun formatTableLedgerShareText(data: TableLedgerResponse): String = buildString {
+    val statusUpper = data.status.uppercase(java.util.Locale.US)
+    val isLive = statusUpper == "RUNNING" || statusUpper == "ACTIVE"
+    val statusLabel = when (statusUpper) {
+        "RUNNING", "ACTIVE" -> "Live"
+        "PAUSED" -> "Paused"
+        "TERMINATED", "CLOSED", "SETTLED" -> "Final"
+        else -> data.status.lowercase(java.util.Locale.US).replaceFirstChar { it.titlecase(java.util.Locale.US) }
     }
+    val outLabel = if (isLive || statusUpper == "PAUSED") "Stack" else "Out"
+    val fmt = { n: Long -> String.format(java.util.Locale.US, "%,d", n) }
+
+    val sorted = data.rows.sortedWith(
+        compareByDescending<TableLedgerPlayerRow> { it.netDelta }.thenBy { it.displayName.lowercase(java.util.Locale.US) }
+    )
+    appendLine("♠️ ${data.tableName} ($statusLabel)")
+    val metaParts = buildList {
+        data.clubName?.takeIf { it.isNotBlank() }?.let { add(it) }
+        add("${sorted.size} player${if (sorted.size == 1) "" else "s"}")
+        add("Total ${fmt(data.totalBuyIn)}")
+    }
+    appendLine(metaParts.joinToString(" • "))
+    appendLine()
+
+    sorted.forEach { r ->
+        val dot = when {
+            r.netDelta > 0L -> "🟢"
+            r.netDelta < 0L -> "🔴"
+            else -> "⚪️"
+        }
+        val net = if (r.netDelta > 0L) "+${fmt(r.netDelta)}" else fmt(r.netDelta)
+        appendLine("$dot ${r.displayName}: $net")
+        val handsSuffix = if (r.handsPlayed > 0) " • ${r.handsPlayed}h" else ""
+        appendLine("   In ${fmt(r.chipsIn)} → $outLabel ${fmt(r.chipsOut)}$handsSuffix")
+    }
+
+    if (data.netCheck != 0L) {
+        val diff = if (data.netCheck > 0L) "+${fmt(data.netCheck)}" else fmt(data.netCheck)
+        appendLine()
+        appendLine("⚠️ Unbalanced: $diff")
+    }
+    appendLine()
+    append("Shared from Ace Kicker")
 }

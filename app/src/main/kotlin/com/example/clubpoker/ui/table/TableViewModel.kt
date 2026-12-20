@@ -289,6 +289,9 @@ class TableViewModel(
     fun onAppResumed() {
         val st = _uiState.value
         if (st.tableTerminated || st.takenOverByOtherDevice || st.tableLoadError != null) return
+        if (st.connectionState != WsConnectionState.CONNECTED) {
+            _uiState.update { it.copy(rttMs = 0) }
+        }
         ws.reconnectIfDisconnectedOrStale()
     }
 
@@ -826,12 +829,12 @@ class TableViewModel(
 
     fun queueBombPot() {
         val ante = (_uiState.value.bigBlind * 2).coerceAtLeast(20L)
-        queueBombPot(ante = ante, doubleBoard = false)
+        queueBombPot(ante = ante, doubleBoard = true)
     }
 
     fun queueBombPot(ante: Long, doubleBoard: Boolean) {
         ws.sendFloorBombPot(ante = ante.coerceAtLeast(1L), doubleBoard = doubleBoard)
-        val suffix = if (doubleBoard) ", double board" else ""
+        val suffix = if (doubleBoard) ", double-board PLO" else ""
         showTransientNotice("Bomb Pot queued (ante $ante$suffix)")
     }
 
@@ -981,7 +984,6 @@ class TableViewModel(
                                 lastActionBanner = "Table closing after this hand",
                             )
                         }
-                        showNotice("Table will terminate once the current hand finishes.")
                     }
                 }
                 .onFailure { err ->

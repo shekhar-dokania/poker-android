@@ -498,10 +498,14 @@ class UiLogicAndValidationTest {
             resolvePausedTableCardAction(unknownOwnerState.copy(isPaused = true, pausedZeroBalance = true)),
         )
 
-        // 4. Normal floor pause (pausedZeroBalance == false) keeps Resume Table action
+        // 4. Normal floor pause: club manager keeps Resume Table; regular player sees waiting text
         assertEquals(
             PausedTableCardAction.RESUME_FLOOR,
             resolvePausedTableCardAction(nonOwnerState.copy(isPaused = true, pausedZeroBalance = false)),
+        )
+        assertEquals(
+            PausedTableCardAction.WAITING_FOR_HOST_RESUME,
+            resolvePausedTableCardAction(unknownOwnerState.copy(isPaused = true, pausedZeroBalance = false)),
         )
     }
 
