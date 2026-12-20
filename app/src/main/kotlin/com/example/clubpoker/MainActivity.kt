@@ -1184,13 +1184,13 @@ private fun ClubPokerRoot(
 
     LaunchedEffect(activeSeatedBanner, currentRoute) {
         val banner = activeSeatedBanner
-        if (currentRoute is AppRoute.Table || banner == null || banner.isHeroTurn) {
+        if (currentRoute is AppRoute.Table || banner == null || !banner.isHeroTurn) {
             dismissedSeatedBannerKey = null
         }
     }
 
     val visibleSeatedBanner = activeSeatedBanner?.takeIf { banner ->
-        banner.isHeroTurn || banner.tableIdOrCode != dismissedSeatedBannerKey
+        banner.isHeroTurn && banner.tableIdOrCode != dismissedSeatedBannerKey
     }
 
     AnimatedVisibility(
@@ -1206,7 +1206,7 @@ private fun ClubPokerRoot(
             ReturnToTableBanner(
                 banner = banner,
                 onReturn = { returnToSeatedTable() },
-                onDismiss = if (banner.isHeroTurn) null else { { dismissedSeatedBannerKey = banner.tableIdOrCode } },
+                onDismiss = { dismissedSeatedBannerKey = banner.tableIdOrCode },
             )
         }
     }
