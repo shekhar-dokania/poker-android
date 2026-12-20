@@ -1656,7 +1656,7 @@ internal fun formatCompactTableCode(roomCode: String?, tableIdOrCode: String): S
 }
 
 internal fun formatShareTableMessage(serverUrl: String, code: String): String {
-    val baseUrl = serverUrl.trim().trimEnd('/').ifEmpty { "https://acekicker.app" }
+    val baseUrl = com.example.clubpoker.data.canonicalShareBaseUrl(serverUrl)
     return "Join my Ace Kicker table: $baseUrl/t/$code"
 }
 
@@ -1927,18 +1927,23 @@ internal fun computeBetChipCenter(
 
     var bx: Float
     var by: Float
+    val extraBottom = if (geom.compact) 16f else 14f
+    val seatHalfW = if (geom.compact) 32f else 42f
+    val seatVisualBottom = pos.bottom + extraBottom
+    val hasTopCenter = !isReplay && geom.seats.any { other ->
+        other.visualSlot != pos.visualSlot &&
+            kotlin.math.abs(other.centerX - geom.cx) < geom.rx * 0.25f &&
+            other.centerY < geom.cy
+    }
+
     when {
         // Hero bottom seat: place chips cleanly inside the lower felt above Hero's avatar
         pos.visualSlot == 0 -> {
             if (isReplay) {
-                val verticalGap = pos.top - keepOutBottom
-                if (verticalGap >= pillHalfH * 2f + 2f) {
-                    bx = geom.cx
-                    by = (keepOutBottom + pos.top) / 2f
-                } else {
-                    bx = (pos.left - pillHalfW - 6f).coerceAtLeast(pillHalfW + 4f)
-                    by = pos.centerY.coerceAtLeast(keepOutBottom + pillHalfH + 2f)
-                }
+                // In replay mode Hero's hole cards sit directly above the avatar, so place
+                // the wager chip cleanly to the left of Hero's pod instead of over the cards.
+                bx = (pos.left - pillHalfW - 8f).coerceAtLeast(pillHalfW + 4f)
+                by = (pos.centerY - 4f).coerceAtLeast(keepOutBottom + pillHalfH + 2f)
             } else {
                 val minClearY = keepOutBottom + pillHalfH + 2f
                 if (heroInDock) {
@@ -1957,7 +1962,7 @@ internal fun computeBetChipCenter(
                 }
             }
         }
-        // Top-center seat: directly beneath the top player's rendered nameplate without colliding into it or the board
+        // Top-center seat (2-max slot 1, 6-max slot 3): directly beneath full rendered stack pill
         kotlin.math.abs(dx) < geom.rx * 0.25f && dy < 0f -> {
             if (isReplay) {
                 bx = pos.centerX
@@ -1968,30 +1973,81 @@ internal fun computeBetChipCenter(
                     (pos.bottom + pillHalfH + 2f).coerceAtMost(keepOutTop - pillHalfH - 2f)
                 }
             } else {
-                // Account for full rendered nameplate + stack pill height below the avatar
-                val seatVisualBottom = pos.bottom + (if (geom.compact) 16f else 14f)
                 val minClearY = seatVisualBottom + pillHalfH + 4f
                 val maxClearY = keepOutTop - pillHalfH - 2f
                 if (minClearY <= maxClearY) {
                     bx = pos.centerX
                     by = minClearY + (maxClearY - minClearY) * 0.45f
                 } else {
-                    // Not enough vertical gap between top seat's stack and board: place cleanly to the right of the avatar
-                    bx = (pos.right + pillHalfW + 6f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
-                    by = (pos.centerY + 8f).coerceIn(pillHalfH + 4f, (keepOutTop - pillHalfH - 2f).coerceAtLeast(pillHalfH + 4f))
+                    bx = (pos.centerX + seatHalfW + pillHalfW + 6f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
+                    by = (pos.centerY + 6f).coerceIn(pillHalfH + 4f, (keepOutTop - pillHalfH - 2f).coerceAtLeast(pillHalfH + 4f))
                 }
             }
         }
-        // Upper side seats: inward and slightly below the player
+        // Top-row corner/side seats (9-max slots 4/5 & 6-max slots 2/4): cleanly BELOW stack pill
+        !isReplay && dy < 0f && pos.centerY < geom.cy * 0.50f -> {
+            bx = pos.centerX + if (dx > 0f) -6f else 6f
+            by = seatVisualBottom + pillHalfH + 4f
+            if (hasTopCenter) {
+                val tc = geom.seats.firstOrNull { other ->
+                    other.visualSlot != pos.visualSlot &&
+                        kotlin.math.abs(other.centerX - geom.cx) < geom.rx * 0.25f &&
+                        other.centerY < geom.cy
+                }
+                if (tc != null) {
+                    val tcLeft = tc.centerX - seatHalfW
+                    val tcRight = tc.centerX + seatHalfW
+                    if (dx < 0f && bx + pillHalfW > tcLeft - 4f) {
+                        bx = minOf(bx, tcLeft - pillHalfW - 4f)
+                    } else if (dx > 0f && bx - pillHalfW < tcRight + 4f) {
+                        bx = maxOf(bx, tcRight + pillHalfW + 4f)
+                    }
+                }
+            }
+            if (by + pillHalfH > keepOutTop - 2f) {
+                by = maxOf(seatVisualBottom + pillHalfH + 2f, keepOutTop - pillHalfH - 2f)
+            }
+        }
+        // Mid-upper side seats (9-max slots 3/6): strictly inward beside avatar
         dy < 0f -> {
-            bx = geom.cx + dx * (if (isReplay) 0.48f else 0.56f)
-            by = pos.centerY + (if (isReplay) 18f else 30f)
+            if (isReplay) {
+                bx = geom.cx + dx * 0.48f
+                by = pos.centerY + 18f
+            } else {
+                bx = if (dx < 0f) pos.centerX + seatHalfW + pillHalfW + 4f else pos.centerX - seatHalfW - pillHalfW - 4f
+                by = pos.centerY + 4f
+            }
         }
-        // Lower / mid-lower side seats: inward and below the community board
+        // Lower side seats (6-max slots 1/5) when open felt exists ABOVE avatar
+        !isReplay && !geom.compact && pos.centerY > geom.cy * 1.4f && (pos.top - pillHalfH - 4f) >= (keepOutBottom + pillHalfH + 2f) -> {
+            bx = pos.centerX
+            by = pos.top - pillHalfH - 8f
+            val hero = geom.seats.firstOrNull { it.visualSlot == 0 }
+            if (hero != null) {
+                val heroLeft = hero.centerX - seatHalfW
+                val heroRight = hero.centerX + seatHalfW
+                if (dx < 0f && bx + pillHalfW > heroLeft - 4f) {
+                    bx = heroLeft - pillHalfW - 4f
+                } else if (dx > 0f && bx - pillHalfW < heroRight + 4f) {
+                    bx = heroRight + pillHalfW + 4f
+                }
+            }
+        }
+        // Mid-lower side seats (9-max slots 2/7) or tight lower seats: strictly inward clear of own stack & hero
         else -> {
-            bx = geom.cx + dx * (if (isReplay) 0.45f else 0.56f)
-            by = pos.centerY + (if (isReplay) 14f else 22f)
+            if (isReplay) {
+                bx = geom.cx + dx * 0.45f
+                by = pos.centerY + 14f
+            } else {
+                bx = if (dx < 0f) pos.centerX + seatHalfW + pillHalfW + 4f else pos.centerX - seatHalfW - pillHalfW - 4f
+                by = if (pos.centerY > geom.cy * 1.4f) pos.centerY - 10f else pos.centerY - 8f
+            }
         }
+    }
+
+    if (!isReplay) {
+        bx = bx.coerceIn(pillHalfW + 4f, (geom.cx * 2f - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f))
+        by = by.coerceIn(pillHalfH + 4f, (geom.cy * 2f - pillHalfH - 4f).coerceAtLeast(pillHalfH + 4f))
     }
 
     // Dynamic keep-out push: if the wager pill would intersect the POT/board/banner zone,
@@ -2002,11 +2058,39 @@ internal fun computeBetChipCenter(
         if (isReplay && pos.visualSlot == 0) {
             bx = (pos.left - pillHalfW - 6f).coerceAtLeast(pillHalfW + 4f)
             by = pos.centerY
-        } else {
+        } else if (pos.visualSlot != 0) {
             by = if (pos.centerY < geom.cy) {
                 keepOutTop - pillHalfH - (if (isReplay) 3f else 6f)
             } else {
-                keepOutBottom + pillHalfH + (if (isReplay) 3f else 6f)
+                minOf(geom.cy * 2f - pillHalfH - 4f, keepOutBottom + pillHalfH + (if (isReplay) 3f else 6f))
+            }
+        }
+    }
+
+    // Final safety pass: never overlap own seat's avatar or stack pill (nudge horizontally so board keep-out stays intact)
+    if (!isReplay && pos.visualSlot != 0) {
+        val ownLeft = pos.centerX - seatHalfW
+        val ownRight = pos.centerX + seatHalfW
+        val overlapsOwn = (bx + pillHalfW) > ownLeft &&
+            (bx - pillHalfW) < ownRight &&
+            (by + pillHalfH) > pos.top &&
+            (by - pillHalfH) < seatVisualBottom
+        if (overlapsOwn) {
+            if (kotlin.math.abs(dx) < geom.rx * 0.25f) {
+                val candX = ownRight + pillHalfW + 4f
+                bx = if (candX + pillHalfW <= geom.cx * 2f - 4f) candX else (ownLeft - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f)
+            } else {
+                val inwardX = if (dx < 0f) ownRight + pillHalfW + 4f else ownLeft - pillHalfW - 4f
+                val hitsInwardBoard = (inwardX + pillHalfW) > keepOutLeft &&
+                    (inwardX - pillHalfW) < keepOutRight &&
+                    (by + pillHalfH) > keepOutTop &&
+                    (by - pillHalfH) < keepOutBottom
+                bx = if (!hitsInwardBoard) {
+                    inwardX.coerceIn(pillHalfW + 4f, (geom.cx * 2f - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f))
+                } else {
+                    val altX = if (dx < 0f) (ownLeft - pillHalfW - 4f) else (ownRight + pillHalfW + 4f)
+                    altX.coerceIn(pillHalfW + 4f, (geom.cx * 2f - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f))
+                }
             }
         }
     }

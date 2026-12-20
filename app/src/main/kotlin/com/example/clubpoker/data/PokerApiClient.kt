@@ -2029,6 +2029,13 @@ class PokerApiClient(
                     wentToShowdown = h.optBool("went_to_showdown", false),
                     hasRabbitHunt = h.optBool("has_rabbit_hunt", false),
                     bookmarked = h.optBool("bookmarked", false),
+                    variant = h.optStringOrNull("variant").orEmpty(),
+                    smallBlind = h.optLongOrNull("small_blind") ?: 0L,
+                    bigBlind = h.optLongOrNull("big_blind") ?: 0L,
+                    winnerNames = h.optStringList("winner_names").map { formatPlayerDisplayName(it) },
+                    winningHand = h.optStringOrNull("winning_hand").orEmpty(),
+                    boardA = h.optIntList("board_a"),
+                    viewerHoleCards = h.optNullableIntList("viewer_hole_cards"),
                     tableCreatedAtMs = tableCreatedAtMs,
                     tableTerminatedAtMs = tableTerminatedAtMs,
                 )

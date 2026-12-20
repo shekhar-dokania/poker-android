@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.clubpoker.data.HandReplayView
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.common.PokerAvatarBadge
@@ -193,21 +194,31 @@ internal fun computeReplayFrame(replay: HandReplayView, stepCount: Int): ReplayF
                 }
             }
             "showdown" -> {
+                seats.keys.toList().forEach { k ->
+                    seats[k]?.let { seats[k] = it.copy(streetBet = 0L, actionLabel = null) }
+                }
                 if (cur != null) {
-                    seats[seatNum] = cur.copy(
-                        hasShowdownReveal = true,
-                        showdownCategory = ev.category ?: ev.label,
-                    )
+                    seats[seatNum]?.let { latest ->
+                        seats[seatNum] = latest.copy(
+                            hasShowdownReveal = true,
+                            showdownCategory = ev.category ?: ev.label,
+                        )
+                    }
                     caption = "${cur.displayName}: ${ev.category ?: ev.label}"
                 }
             }
             "pot_award" -> {
+                seats.keys.toList().forEach { k ->
+                    seats[k]?.let { seats[k] = it.copy(streetBet = 0L, actionLabel = null) }
+                }
                 if (cur != null) {
-                    seats[seatNum] = cur.copy(
-                        stack = cur.stack + ev.amount,
-                        wonAmount = cur.wonAmount + ev.amount,
-                        actionLabel = null,
-                    )
+                    seats[seatNum]?.let { latest ->
+                        seats[seatNum] = latest.copy(
+                            stack = latest.stack + ev.amount,
+                            wonAmount = latest.wonAmount + ev.amount,
+                            actionLabel = null,
+                        )
+                    }
                     potTotal = (potTotal - ev.amount).coerceAtLeast(0L)
                     caption = "${cur.displayName} won ${ev.amount}"
                 }
@@ -275,6 +286,16 @@ internal fun ReplayPokerTable(
                 size = Size(ovalW, ovalH),
                 cornerRadius = CornerRadius(corner, corner),
             )
+            val innerInset = 10f
+            if (ovalW > innerInset * 3f && ovalH > innerInset * 3f) {
+                drawRoundRect(
+                    color = PokerColors.Gold.copy(alpha = 0.12f),
+                    topLeft = Offset(padX + innerInset, padY + innerInset),
+                    size = Size(ovalW - innerInset * 2f, ovalH - innerInset * 2f),
+                    cornerRadius = CornerRadius((corner - innerInset).coerceAtLeast(8f)),
+                    style = Stroke(width = 1f),
+                )
+            }
         }
 
         // Center Pot + Community Board + Rabbit Hunt (compact widths leaving clear margin from side seats)
@@ -381,22 +402,34 @@ internal fun ReplayPokerTable(
             totalSeats = totalSlots,
             edgeMarginDp = 6f,
             bottomMarginDp = 6f,
-            badgeWidthOverride = if (totalSlots >= 7) 58f else 66f,
-            badgeHeightOverride = 48f,
+            badgeWidthOverride = if (totalSlots >= 7) 60f else 72f,
+            badgeHeightOverride = 60f,
         )
+        val hasAnyWinner = frame.seats.values.any { it.wonAmount > 0L }
 
         geom.seats.forEach { pos ->
             val seatIdx = (pos.visualSlot + heroSeatNum) % totalSlots
             val st = frame.seats[seatIdx] ?: return@forEach
-            val isActing = frame.actingSeat == seatIdx
+            val isActing = !hasAnyWinner && frame.actingSeat == seatIdx
             val isLeftSide = pos.centerX < geom.cx - geom.rx * 0.25f
             val isRightSide = pos.centerX > geom.cx + geom.rx * 0.25f
             val isTopSeat = pos.centerY < geom.cy - geom.ry * 0.45f
             val isSideMidSeat = geom.compact && abs(pos.centerY - geom.cy) < geom.ry * 0.35f
 
             val showHoleCards = st.holeCards.isNotEmpty() && (!st.folded || st.hasShowdownReveal)
-            val holeCardW = if (geom.compact) 20.dp else 24.dp
-            val holeCardH = if (geom.compact) 28.dp else 34.dp
+            val isFourPlusCards = st.holeCards.size >= 4
+            val holeCardW = when {
+                isFourPlusCards && geom.compact -> 15.dp
+                isFourPlusCards -> 17.dp
+                geom.compact -> 18.dp
+                else -> 21.dp
+            }
+            val holeCardH = when {
+                isFourPlusCards && geom.compact -> 21.dp
+                isFourPlusCards -> 24.dp
+                geom.compact -> 25.dp
+                else -> 30.dp
+            }
             val avatarSize = if (geom.compact) 24.dp else 28.dp
             val nameplateMaxW = if (geom.compact) 62.dp else 82.dp
 
@@ -466,13 +499,21 @@ internal fun ReplayPokerTable(
                         Box(
                             modifier = Modifier
                                 .offset(x = 5.dp, y = (-3).dp)
-                                .size(14.dp)
+                                .size(15.dp)
                                 .clip(CircleShape)
                                 .background(Color.White)
                                 .border(1.dp, Color.Black, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("D", color = Color.Black, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                text = "D",
+                                color = Color.Black,
+                                fontSize = 8.sp,
+                                lineHeight = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
@@ -483,16 +524,14 @@ internal fun ReplayPokerTable(
                         isSideMidSeat && isRightSide -> 6.dp
                         else -> 0.dp
                     }
-                    val cardsOffsetY = when {
-                        isTopSeat -> (-16).dp
-                        else -> (-22).dp
-                    }
+                    val cardsOffsetY = -(holeCardH + 2.dp)
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .offset(x = cardsOffsetX, y = cardsOffsetY)
-                            .wrapContentWidth(unbounded = true),
-                        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                            .wrapContentWidth(unbounded = true)
+                            .zIndex(7f),
+                        horizontalArrangement = Arrangement.spacedBy(if (isFourPlusCards) 1.dp else 2.dp),
                     ) {
                         st.holeCards.forEach { card ->
                             PlayingCardView(
@@ -504,19 +543,21 @@ internal fun ReplayPokerTable(
                         }
                     }
                 }
+            }
 
-                // Floating Won / Action pill positioned away from center keep-out zone
-                val pillOffsetY = when {
-                    isTopSeat -> (geom.badgeHeight * 0.5f + 10f).dp
-                    showHoleCards -> (-42).dp
-                    else -> (-16).dp
-                }
-                if (st.wonAmount > 0L) {
+            // Floating Won / Action pill rendered OUTSIDE the dimmed seat Box at full opacity
+            // and anchored on the avatar/nameplate seam so hole cards, stack, and board stay 100% clear.
+            val pillAnchorY = pos.centerY - 4f
+            if (st.wonAmount > 0L) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = (pos.centerX - 36f).dp, y = pillAnchorY.dp)
+                        .width(72.dp)
+                        .zIndex(10f),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(if (isTopSeat) Alignment.Center else Alignment.TopCenter)
-                            .offset(y = pillOffsetY)
-                            .wrapContentWidth(unbounded = true)
                             .clip(RoundedCornerShape(999.dp))
                             .background(PokerColors.EmeraldAction)
                             .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
@@ -524,20 +565,26 @@ internal fun ReplayPokerTable(
                     ) {
                         Text("+${st.wonAmount}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                     }
-                } else if (st.actionLabel != null) {
-                    val badgeColor = when {
-                        st.actionLabel.startsWith("FOLD") || st.actionLabel.startsWith("AUTO FOLD") -> PokerColors.CrimsonFold
-                        st.actionLabel.startsWith("RAISE") || st.actionLabel.startsWith("BET") -> PokerColors.EmeraldAction
-                        st.actionLabel.startsWith("CALL") -> PokerColors.CallSlate
-                        else -> Color(0xFF475569)
-                    }
+                }
+            } else if (!hasAnyWinner && st.actionLabel != null) {
+                val badgeColor = when {
+                    st.actionLabel.startsWith("FOLD") || st.actionLabel.startsWith("AUTO FOLD") -> PokerColors.CrimsonFold
+                    st.actionLabel.startsWith("RAISE") || st.actionLabel.startsWith("BET") -> PokerColors.EmeraldAction
+                    st.actionLabel.startsWith("CALL") -> PokerColors.CallSlate
+                    else -> Color(0xFF475569)
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(x = (pos.centerX - 44f).dp, y = pillAnchorY.dp)
+                        .width(88.dp)
+                        .zIndex(10f),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(if (isTopSeat) Alignment.Center else Alignment.TopCenter)
-                            .offset(y = pillOffsetY)
-                            .wrapContentWidth(unbounded = true)
                             .clip(RoundedCornerShape(999.dp))
                             .background(badgeColor)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     ) {
                         Text(st.actionLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
@@ -545,7 +592,7 @@ internal fun ReplayPokerTable(
                 }
             }
 
-            if (st.streetBet > 0L) {
+            if (st.streetBet > 0L && !hasAnyWinner) {
                 val (betCx, betCy) = computeBetChipCenter(
                     pos = pos,
                     geom = geom,
@@ -556,7 +603,8 @@ internal fun ReplayPokerTable(
                 Box(
                     modifier = Modifier
                         .offset(x = (betCx - 30f).dp, y = (betCy - 11f).dp)
-                        .width(60.dp),
+                        .width(60.dp)
+                        .zIndex(6f),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(

@@ -1137,6 +1137,7 @@ private fun ClubPokerRoot(
             session = session,
             tableIdOrCode = r.tableIdOrCode,
             tableName = r.tableName,
+            bottomOverlayPadding = if (activeSeatedBanner != null) 88.dp else 0.dp,
             onOpenReplay = { handId ->
                 pushRoute(AppRoute.HandReplay(handId))
             },
@@ -1159,6 +1160,7 @@ private fun ClubPokerRoot(
             session = session,
             handId = r.handId,
             shareSlug = r.shareSlug,
+            bottomOverlayPadding = if (activeSeatedBanner != null) 88.dp else 0.dp,
             onBack = { popRoute() },
         )
 

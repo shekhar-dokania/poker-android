@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -118,6 +120,73 @@ internal fun computeStepIndexForPreviewStreet(
     }
 }
 
+internal data class StreetActionChip(
+    val stepIndex: Int,
+    val seat: Int,
+    val playerName: String,
+    val label: String,
+    val kind: String,
+)
+
+private fun shortPlayerName(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "Seat"
+    val first = trimmed.split(Regex("\\s+")).firstOrNull().orEmpty()
+    return if (first.length > 9) first.take(8) + "…" else first
+}
+
+internal fun computeStreetActions(
+    replay: HandReplayView,
+    street: ReplayPreviewStreet,
+): List<StreetActionChip> {
+    if (street == ReplayPreviewStreet.SHOWDOWN) return emptyList()
+    val targetKey = when (street) {
+        ReplayPreviewStreet.PRE -> "preflop"
+        ReplayPreviewStreet.FLOP -> "flop"
+        ReplayPreviewStreet.TURN -> "turn"
+        ReplayPreviewStreet.RIVER -> "river"
+        ReplayPreviewStreet.SHOWDOWN -> return emptyList()
+    }
+    val nameBySeat = replay.participants.associate { it.seat to shortPlayerName(it.displayName) }
+    var aggressionCount = if (street == ReplayPreviewStreet.PRE) 1 else 0
+    val chips = mutableListOf<StreetActionChip>()
+    replay.timeline.forEachIndexed { idx, ev ->
+        if (ev.street.trim().lowercase() != targetKey) return@forEachIndexed
+        val kind = ev.kind.trim().lowercase()
+        val label = when (kind) {
+            "check" -> "X"
+            "fold", "auto_fold" -> "F"
+            "call" -> if (ev.amount > 0L) "C ${ev.amount}" else "C"
+            "bet" -> {
+                aggressionCount += 1
+                if (ev.amount > 0L) "B ${ev.amount}" else "B"
+            }
+            "raise_to", "raise" -> {
+                aggressionCount += 1
+                val prefix = when (aggressionCount) {
+                    1 -> "B"
+                    2 -> "R"
+                    else -> "${aggressionCount}B"
+                }
+                if (ev.amount > 0L) "$prefix ${ev.amount}" else prefix
+            }
+            else -> return@forEachIndexed
+        }
+        val seat = ev.seat ?: -1
+        val playerName = nameBySeat[seat] ?: if (seat >= 0) "S${seat + 1}" else "Player"
+        chips.add(
+            StreetActionChip(
+                stepIndex = idx + 1,
+                seat = seat,
+                playerName = playerName,
+                label = label,
+                kind = kind,
+            ),
+        )
+    }
+    return chips
+}
+
 internal fun availablePreviewStreets(replay: HandReplayView): Set<ReplayPreviewStreet> {
     val set = mutableSetOf(ReplayPreviewStreet.PRE, ReplayPreviewStreet.SHOWDOWN)
     replay.timeline.forEach { ev ->
@@ -137,6 +206,7 @@ fun HandHistoryScreen(
     session: UserSession,
     tableIdOrCode: String,
     tableName: String,
+    bottomOverlayPadding: androidx.compose.ui.unit.Dp = 0.dp,
     onOpenReplay: (handId: Long) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -149,12 +219,7 @@ fun HandHistoryScreen(
     var loadingOlder by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    var selectedHandId by remember { mutableStateOf<Long?>(null) }
-    var replayCache by remember { mutableStateOf<Map<Long, HandReplayView>>(emptyMap()) }
-    var previewLoading by remember { mutableStateOf(false) }
-    var previewError by remember { mutableStateOf<String?>(null) }
-    var selectedStreet by remember { mutableStateOf(ReplayPreviewStreet.SHOWDOWN) }
+    var shareHandId by remember { mutableStateOf<Long?>(null) }
 
     fun loadFirstPage() {
         scope.launch {
@@ -164,10 +229,6 @@ fun HandHistoryScreen(
                 .onSuccess { list ->
                     hands = list
                     hasMore = hasMoreHandHistoryPages(list.size)
-                    if (selectedHandId == null || list.none { it.handId == selectedHandId }) {
-                        selectedHandId = list.firstOrNull()?.handId
-                        selectedStreet = ReplayPreviewStreet.SHOWDOWN
-                    }
                 }
                 .onFailure { err ->
                     errorMessage = err.message ?: "Failed to load hand history"
@@ -200,27 +261,8 @@ fun HandHistoryScreen(
         }
     }
 
-    LaunchedEffect(tableIdOrCode, session.accessToken, session.serverUrl) {
+    LaunchedEffect(tableIdOrCode, session.userId, session.serverUrl) {
         loadFirstPage()
-    }
-
-    LaunchedEffect(selectedHandId, session.accessToken, session.serverUrl) {
-        val targetId = selectedHandId ?: return@LaunchedEffect
-        if (replayCache[targetId] != null) {
-            previewError = null
-            previewLoading = false
-            return@LaunchedEffect
-        }
-        previewLoading = true
-        previewError = null
-        api.getHandReplay(session.serverUrl, session.accessToken, targetId)
-            .onSuccess { view ->
-                replayCache = replayCache + (targetId to view)
-            }
-            .onFailure { err ->
-                previewError = err.message ?: "Unable to load hand preview"
-            }
-        previewLoading = false
     }
 
     Scaffold(
@@ -282,139 +324,12 @@ fun HandHistoryScreen(
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // TOP SECTION (~46% height): Bounded interactive Real-Table Preview (zero overlap into list below)
-            if (hands.isNotEmpty()) {
-                val activeId = selectedHandId ?: hands.first().handId
-                val cachedReplay = replayCache[activeId]
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(0.46f)
-                        .clipToBounds()
-                        .background(Color(0xFF07130E))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 720.dp)
-                            .weight(1f)
-                            .clipToBounds(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        when {
-                            cachedReplay != null -> {
-                                val stepIdx = remember(cachedReplay, selectedStreet) {
-                                    computeStepIndexForPreviewStreet(cachedReplay, selectedStreet)
-                                }
-                                val frame = remember(cachedReplay, stepIdx) {
-                                    computeReplayFrame(cachedReplay, stepIdx)
-                                }
-                                ReplayPokerTable(
-                                    replay = cachedReplay,
-                                    frame = frame,
-                                    heroUserId = session.userId,
-                                    fourColorDeck = fourColorDeck,
-                                )
-                            }
-                            previewLoading -> {
-                                CircularProgressIndicator(color = PokerColors.Gold, modifier = Modifier.size(28.dp))
-                            }
-                            else -> {
-                                Text(
-                                    text = previewError ?: "Select a hand to preview",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PokerColors.TextMuted,
-                                )
-                            }
-                        }
-                    }
-
-                    // Street selector pills + Step Replay button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val avail = remember(cachedReplay) {
-                            cachedReplay?.let { availablePreviewStreets(it) } ?: setOf(ReplayPreviewStreet.SHOWDOWN)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ReplayPreviewStreet.entries.forEach { st ->
-                                val enabled = st in avail
-                                val isSelected = selectedStreet == st
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            when {
-                                                isSelected -> PokerColors.Gold
-                                                enabled -> PokerColors.SurfaceDark
-                                                else -> Color(0x5512201A)
-                                            },
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = when {
-                                                isSelected -> PokerColors.Gold
-                                                enabled -> PokerColors.SurfaceElevated
-                                                else -> Color(0x22FFFFFF)
-                                            },
-                                            shape = RoundedCornerShape(999.dp),
-                                        )
-                                        .clickable(enabled = enabled) { selectedStreet = st }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                                ) {
-                                    Text(
-                                        text = st.label,
-                                        color = when {
-                                            isSelected -> Color(0xFF1A1304)
-                                            enabled -> PokerColors.TextPrimary
-                                            else -> PokerColors.TextMuted.copy(alpha = 0.45f)
-                                        },
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = { onOpenReplay(activeId) },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PokerColors.Gold,
-                                contentColor = Color(0xFF1A1304),
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .padding(start = 8.dp)
-                                .height(30.dp),
-                        ) {
-                            Text("Step Replay ›", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = PokerColors.Gold.copy(alpha = 0.35f), thickness = 1.dp)
-            }
-
-            // BOTTOM SECTION: Scrollable List of Hands
+            // Full-height scrollable list of enriched hand cards
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp)
-                    .weight(if (hands.isNotEmpty()) 0.54f else 1f)
+                    .weight(1f)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -487,11 +402,10 @@ fun HandHistoryScreen(
                     items(hands, key = { it.handId }) { item ->
                         HandSummaryCard(
                             item = item,
-                            selected = item.handId == selectedHandId,
-                            onSelect = {
-                                selectedHandId = item.handId
-                                selectedStreet = ReplayPreviewStreet.SHOWDOWN
-                            },
+                            selected = false,
+                            fourColorDeck = fourColorDeck,
+                            onSelect = { onOpenReplay(item.handId) },
+                            onShare = { shareHandId = item.handId },
                             onOpenReplay = { onOpenReplay(item.handId) },
                         )
                     }
@@ -529,9 +443,19 @@ fun HandHistoryScreen(
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(24.dp)) }
+                item { Spacer(modifier = Modifier.height(24.dp + bottomOverlayPadding)) }
             }
         }
+    }
+
+    val pendingShareId = shareHandId
+    if (pendingShareId != null) {
+        ShareHandBottomSheet(
+            api = api,
+            session = session,
+            handId = pendingShareId,
+            onDismiss = { shareHandId = null },
+        )
     }
 }
 
@@ -540,7 +464,9 @@ fun HandHistoryScreen(
 private fun HandSummaryCard(
     item: HandSummaryItem,
     selected: Boolean,
+    fourColorDeck: Boolean,
     onSelect: () -> Unit,
+    onShare: () -> Unit,
     onOpenReplay: () -> Unit,
 ) {
     val delta = item.viewerNetDelta
@@ -590,15 +516,20 @@ private fun HandSummaryCard(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
                 ) {
                     val displayNum = if (item.handNumber > 0L) item.handNumber else item.handId
                     val handLabel = if (displayNum > 0L) "Hand #$displayNum" else "Hand"
-                    val titleText = if (formattedTime.isNotBlank()) "$handLabel • $formattedTime" else handLabel
+                    val variantPart = item.variant.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+                    val stakesPart = if (item.smallBlind > 0L && item.bigBlind > 0L) " ${item.smallBlind}/${item.bigBlind}" else ""
+                    val titleText = "$handLabel$variantPart$stakesPart"
                     Text(
                         text = titleText,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (item.bookmarked) {
                         Icon(
@@ -619,29 +550,91 @@ private fun HandSummaryCard(
                 )
             }
 
+            val outcomeText = buildString {
+                if (item.winnerNames.isNotEmpty()) {
+                    val names = item.winnerNames.joinToString(" & ")
+                    append(if (item.winnerNames.size > 1) "Split: $names" else "$names won ${item.totalPot}")
+                } else {
+                    append("Pot: ${item.totalPot} chips")
+                }
+                if (item.winningHand.isNotBlank()) {
+                    append(" • ")
+                    append(item.winningHand)
+                }
+            }
+            Text(
+                text = outcomeText,
+                style = MaterialTheme.typography.bodySmall,
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            val heroCards = item.viewerHoleCards.filterNotNull().filter { it in 0..51 }
+            val boardCards = item.boardA.filter { it in 0..51 }
+            if (heroCards.isNotEmpty() || boardCards.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (heroCards.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            heroCards.forEach { c ->
+                                com.example.clubpoker.ui.table.PlayingCardView(
+                                    card = com.example.clubpoker.proto.PokerCard(c),
+                                    width = 19.dp,
+                                    height = 27.dp,
+                                    fourColorDeck = fourColorDeck,
+                                )
+                            }
+                        }
+                    }
+                    if (heroCards.isNotEmpty() && boardCards.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(20.dp)
+                                .background(PokerColors.SurfaceElevated),
+                        )
+                    }
+                    if (boardCards.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            boardCards.forEach { c ->
+                                com.example.clubpoker.ui.table.PlayingCardView(
+                                    card = com.example.clubpoker.proto.PokerCard(c),
+                                    width = 19.dp,
+                                    height = 27.dp,
+                                    fourColorDeck = fourColorDeck,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Pot: ${item.totalPot} chips",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.Medium,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = onOpenReplay,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(26.dp),
+                    Text(
+                        text = formattedTime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                    )
+                    IconButton(
+                        onClick = onShare,
+                        modifier = Modifier.size(28.dp),
                     ) {
-                        Text("Replay ›", color = PokerColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share Hand",
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
-                }
             }
 
             if (item.wentToShowdown || item.hasRabbitHunt || item.bookmarked) {

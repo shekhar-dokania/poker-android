@@ -478,9 +478,10 @@ internal fun ClubInviteDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val displayInviteUrl = com.example.clubpoker.data.canonicalShareBaseUrl(invite.inviteUrl)
     val shareBody = "Join my private poker club \"$clubName\"!\n" +
         "Invite Code: ${invite.clubCode}\n" +
-        "Link: ${invite.inviteUrl}\n" +
+        "Link: $displayInviteUrl\n" +
         "(Your join request will be approved by the club admin/manager.)"
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -511,7 +512,7 @@ internal fun ClubInviteDialog(
                     )
                 }
                 Text(
-                    text = invite.inviteUrl,
+                    text = displayInviteUrl,
                     style = MaterialTheme.typography.labelSmall,
                     color = PokerColors.TextMuted,
                 )

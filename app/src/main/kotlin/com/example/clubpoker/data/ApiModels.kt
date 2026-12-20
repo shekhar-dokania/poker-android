@@ -241,6 +241,18 @@ private val SHARED_HAND_LINK_REGEX = Regex(
 )
 
 /**
+ * Maps API hostnames to their public non-API web share domain (`acekicker.app` / `staging.acekicker.app`)
+ * so shared hand, club invite, and table invite links use clean web/App-Link URLs.
+ */
+fun canonicalShareBaseUrl(rawUrl: String): String {
+    val trimmed = rawUrl.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return "https://acekicker.app"
+    return trimmed
+        .replace("://staging-api.acekicker.app", "://staging.acekicker.app")
+        .replace("://api.acekicker.app", "://acekicker.app")
+}
+
+/**
  * Extracts a shared hand slug from a `/h/{slug}` deep link URL
  * (`clubpoker://h/<slug>` or `https?://.../h/<slug>`).
  */
@@ -400,6 +412,13 @@ data class HandSummaryItem(
     val wentToShowdown: Boolean,
     val hasRabbitHunt: Boolean,
     val bookmarked: Boolean,
+    val variant: String = "",
+    val smallBlind: Long = 0L,
+    val bigBlind: Long = 0L,
+    val winnerNames: List<String> = emptyList(),
+    val winningHand: String = "",
+    val boardA: List<Int> = emptyList(),
+    val viewerHoleCards: List<Int?> = emptyList(),
     val tableCreatedAtMs: Long? = null,
     val tableTerminatedAtMs: Long? = null,
 )

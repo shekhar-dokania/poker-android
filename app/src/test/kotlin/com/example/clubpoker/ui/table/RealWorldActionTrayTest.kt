@@ -2,6 +2,7 @@ package com.example.clubpoker.ui.table
 
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.TableControlMode
+import com.example.clubpoker.data.canonicalShareBaseUrl
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
@@ -664,9 +665,17 @@ class RealWorldActionTrayTest {
         assertEquals("PLO4", formatTableHeaderVariant(isRoe = false, variant = GameVariant.PLO4))
 
         assertEquals(
-            "Join my Ace Kicker table: https://api.acekicker.app/t/XYZ789",
+            "Join my Ace Kicker table: https://acekicker.app/t/XYZ789",
             formatShareTableMessage("https://api.acekicker.app/", "XYZ789"),
         )
+        assertEquals(
+            "Join my Ace Kicker table: https://staging.acekicker.app/t/ABC123",
+            formatShareTableMessage("https://staging-api.acekicker.app/", "ABC123"),
+        )
+        assertEquals("https://acekicker.app", canonicalShareBaseUrl("https://api.acekicker.app/"))
+        assertEquals("https://staging.acekicker.app", canonicalShareBaseUrl("https://staging-api.acekicker.app"))
+        assertEquals("https://acekicker.app", canonicalShareBaseUrl("https://acekicker.app/"))
+        assertEquals("http://localhost:8080", canonicalShareBaseUrl("http://localhost:8080/"))
     }
 
     @Test

@@ -102,6 +102,7 @@ fun HandReplayScreen(
     session: UserSession,
     handId: Long = 0L,
     shareSlug: String? = null,
+    bottomOverlayPadding: androidx.compose.ui.unit.Dp = 0.dp,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -147,6 +148,7 @@ fun HandReplayScreen(
                 .onSuccess { loaded ->
                     replay = loaded
                     stepIndex = 0
+                    isPlaying = false
                     isPlaying = loaded.timeline.isNotEmpty()
                 }
                 .onFailure { err ->
@@ -156,7 +158,7 @@ fun HandReplayScreen(
         }
     }
 
-    LaunchedEffect(handId, shareSlug, session.accessToken, session.serverUrl) {
+    LaunchedEffect(handId, shareSlug, session.userId, session.serverUrl) {
         loadReplay()
     }
 
@@ -225,7 +227,7 @@ fun HandReplayScreen(
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(14.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + bottomOverlayPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (errorMessage != null) {
@@ -280,7 +282,16 @@ fun HandReplayScreen(
                             if (top != null && top.netDelta > 0L) "${top.displayName} won ${r.totalPot}" else "Pot ${r.totalPot}"
                         }
                     }
-                    val winningHandLabel = r.winningHand.ifBlank { "Hand complete" }
+                    val revealedCount = r.participants.count { p -> p.holeCards.any { it != null } }
+                    val winningHandLabel = when {
+                        r.winningHand.equals("Won without showdown", ignoreCase = true) &&
+                            r.boardA.size >= 5 &&
+                            revealedCount >= 2 &&
+                            r.winningCards.isNotEmpty() -> "Showdown"
+                        r.winningHand.isNotBlank() -> r.winningHand
+                        r.boardA.size >= 5 && revealedCount >= 2 -> "Showdown"
+                        else -> "Hand complete"
+                    }
 
                     val run1WinnerNames = r.boardAWinnerNames.ifEmpty { r.winnerNames }
                     val run1Winner = r.participants.firstOrNull { p ->
@@ -547,6 +558,117 @@ fun HandReplayScreen(
                         )
                     }
 
+                    // 2b. Street Jump Pills + Tappable Action Sequence Strip
+                    val availStreets = remember(r) { availablePreviewStreets(r) }
+                    val activeStreet = remember(r, stepIndex, totalSteps) {
+                        when {
+                            stepIndex >= totalSteps && totalSteps > 0 -> ReplayPreviewStreet.SHOWDOWN
+                            stepIndex <= 0 -> ReplayPreviewStreet.PRE
+                            else -> when (r.timeline.getOrNull(stepIndex - 1)?.street?.trim()?.lowercase()) {
+                                "flop" -> ReplayPreviewStreet.FLOP
+                                "turn" -> ReplayPreviewStreet.TURN
+                                "river" -> ReplayPreviewStreet.RIVER
+                                "showdown" -> ReplayPreviewStreet.SHOWDOWN
+                                else -> ReplayPreviewStreet.PRE
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ReplayPreviewStreet.entries.forEach { st ->
+                            val enabled = st in availStreets
+                            val isSelected = activeStreet == st
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        when {
+                                            isSelected -> PokerColors.Gold
+                                            enabled -> PokerColors.SurfaceDark
+                                            else -> Color(0x5512201A)
+                                        },
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = when {
+                                            isSelected -> PokerColors.Gold
+                                            enabled -> PokerColors.SurfaceElevated
+                                            else -> Color(0x22FFFFFF)
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                    )
+                                    .clickable(enabled = enabled) {
+                                        isPlaying = false
+                                        stepIndex = computeStepIndexForPreviewStreet(r, st)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = st.label,
+                                    color = when {
+                                        isSelected -> Color(0xFF1A1304)
+                                        enabled -> PokerColors.TextPrimary
+                                        else -> PokerColors.TextMuted.copy(alpha = 0.45f)
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    val streetActions = remember(r, activeStreet) {
+                        computeStreetActions(r, activeStreet)
+                    }
+                    if (streetActions.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            streetActions.forEach { chip ->
+                                val isChipSelected = chip.stepIndex == stepIndex
+                                val accent = when (chip.kind) {
+                                    "fold", "auto_fold" -> PokerColors.CrimsonFold
+                                    "bet", "raise", "raise_to" -> PokerColors.EmeraldAction
+                                    "call" -> PokerColors.CallSlate
+                                    else -> Color(0xFF475569)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isChipSelected) PokerColors.Gold.copy(alpha = 0.22f) else accent.copy(alpha = 0.24f))
+                                        .border(
+                                            width = if (isChipSelected) 1.25.dp else 0.75.dp,
+                                            color = if (isChipSelected) PokerColors.Gold else accent.copy(alpha = 0.75f),
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                        .clickable {
+                                            isPlaying = false
+                                            stepIndex = chip.stepIndex
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                ) {
+                                    Text(
+                                        text = "${chip.playerName} ${chip.label}",
+                                        color = if (isChipSelected) PokerColors.Gold else PokerColors.TextPrimary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isChipSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // 3. Play / Pause / Step / Speed Transport Bar
                     Card(
                         colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
@@ -565,7 +687,11 @@ fun HandReplayScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "${frame.streetLabel} • ${frame.caption}",
+                                    text = if (totalSteps == 0) {
+                                        "Summary only (no action steps)"
+                                    } else {
+                                        "${frame.streetLabel} • ${frame.caption}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = PokerColors.TextPrimary,
                                     fontWeight = FontWeight.SemiBold,
@@ -602,12 +728,13 @@ fun HandReplayScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 IconButton(
+                                    enabled = totalSteps > 0,
                                     onClick = {
                                         isPlaying = false
                                         stepIndex = 0
                                     },
                                 ) {
-                                    Icon(Icons.Default.Replay, contentDescription = "Restart", tint = PokerColors.TextPrimary)
+                                    Icon(Icons.Default.Replay, contentDescription = "Restart", tint = if (totalSteps > 0) PokerColors.TextPrimary else PokerColors.TextMuted)
                                 }
                                 IconButton(
                                     enabled = stepIndex > 0,
@@ -619,6 +746,7 @@ fun HandReplayScreen(
                                     Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = PokerColors.TextPrimary)
                                 }
                                 Button(
+                                    enabled = totalSteps > 0,
                                     onClick = {
                                         if (isPlaying) {
                                             isPlaying = false
@@ -896,7 +1024,7 @@ private fun ReplayBoardComboStrip(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ShareHandBottomSheet(
+internal fun ShareHandBottomSheet(
     api: PokerApiClient,
     session: UserSession,
     handId: Long,
@@ -985,7 +1113,7 @@ private fun ShareHandBottomSheet(
                             anonymizeNames = anonymizeNames,
                             showSharerHoleCards = showSharerHoleCards,
                         ).onSuccess { resp ->
-                            val cleanBase = session.serverUrl.trim().trimEnd('/')
+                            val cleanBase = com.example.clubpoker.data.canonicalShareBaseUrl(session.serverUrl)
                             val cleanPath = if (resp.path.startsWith("/")) resp.path else "/h/${resp.slug}"
                             shareUrl = "$cleanBase$cleanPath"
                         }.onFailure { err ->

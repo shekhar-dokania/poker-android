@@ -50,7 +50,7 @@
                 <data android:scheme="clubpoker" android:host="table" />
                 <data android:scheme="clubpoker" android:host="h" />
             </intent-filter>
-            <intent-filter>
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
