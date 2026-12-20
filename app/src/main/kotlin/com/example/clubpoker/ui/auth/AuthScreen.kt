@@ -705,6 +705,12 @@ fun AuthScreen(
                         color = PokerColors.TextMuted.copy(alpha = 0.7f),
                         textAlign = TextAlign.Center,
                     )
+                    Text(
+                        text = "By continuing, you agree to our Terms of Service & Privacy Policy",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center,
+                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
