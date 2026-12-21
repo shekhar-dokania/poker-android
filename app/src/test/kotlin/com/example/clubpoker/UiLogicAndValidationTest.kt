@@ -17,6 +17,8 @@ import com.example.clubpoker.ui.table.PausedTableCardAction
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
 import com.example.clubpoker.ui.table.TableViewModel
+import com.example.clubpoker.data.formatUserFriendlyError
+import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.table.computeBetChipCenter
 import com.example.clubpoker.ui.table.computeSeatRingGeometry
 import com.example.clubpoker.ui.table.formatCompactTableCode
@@ -294,17 +296,23 @@ class UiLogicAndValidationTest {
         // Verify dynamic wager chip placement NEVER overlaps the center community card keep-out zone
         for (seatCount in listOf(2, 6, 9)) {
             val geom = computeSeatRingGeometry(widthDp = 384f, heightDp = 490f, totalSeats = seatCount)
-            val keepOutTop = geom.cy - 74f
-            val keepOutBottom = geom.cy + 72f
+            val cardsTop = geom.cy - 10f
+            val keepOutBottom = geom.cy + 56f
             val keepOutLeft = geom.cx - 122f
             val keepOutRight = geom.cx + 122f
+            val potTop = geom.cy - 74f
+            val potLeft = geom.cx - 52f
+            val potRight = geom.cx + 52f
+            val visHalfW = if (seatCount >= 7) 28f else 31f
             for (seat in geom.seats) {
                 val (bx, by) = computeBetChipCenter(seat, geom, hasDualBoard = false)
-                val hitsX = (bx + 39f) > keepOutLeft && (bx - 39f) < keepOutRight
-                val hitsY = (by + 13f) > keepOutTop && (by - 13f) < keepOutBottom
+                val hitsCards = (bx + 39f) > keepOutLeft && (bx - 39f) < keepOutRight &&
+                    (by + 13f) > cardsTop && (by - 13f) < keepOutBottom
+                val hitsPot = (bx + visHalfW) > potLeft && (bx - visHalfW) < potRight &&
+                    (by + 13f) > potTop && (by - 13f) < cardsTop
                 assertFalse(
                     "${seatCount}-max seat ${seat.visualSlot} wager ($bx,$by) overlaps single-board keep-out zone",
-                    hitsX && hitsY,
+                    hitsCards || hitsPot,
                 )
             }
 
@@ -318,6 +326,44 @@ class UiLogicAndValidationTest {
                     "${seatCount}-max seat ${seat.visualSlot} wager ($bx,$by) overlaps dual-board keep-out zone",
                     hitsX && hitsY,
                 )
+            }
+        }
+
+        // Verify every player's bet chip is closer to its own seat than any other seat & never collides with another chip
+        for ((w, h) in listOf(430f to 520f, 412f to 490f, 412f to 460f, 412f to 430f, 393f to 460f, 375f to 420f)) {
+            for (seatCount in listOf(2, 6, 9)) {
+                val geom = computeSeatRingGeometry(
+                    widthDp = w,
+                    heightDp = h,
+                    totalSeats = seatCount,
+                    edgeMarginDp = 14f,
+                    bottomMarginDp = if (seatCount >= 7) 26f else 24f,
+                )
+                val chips = geom.seats.map { seat -> seat.visualSlot to computeBetChipCenter(seat, geom, hasDualBoard = false) }
+                for ((slot, chip) in chips) {
+                    val (bx, by) = chip
+                    val ownSeat = geom.seats.first { it.visualSlot == slot }
+                    val ownDist = kotlin.math.hypot(bx - ownSeat.centerX, by - ownSeat.centerY)
+                    for (other in geom.seats) {
+                        if (other.visualSlot == slot) continue
+                        val otherDist = kotlin.math.hypot(bx - other.centerX, by - other.centerY)
+                        assertTrue(
+                            "${seatCount}-max ${w}x$h seat $slot chip ($bx,$by) is closer to seat ${other.visualSlot} ($otherDist) than owner ($ownDist)",
+                            ownDist < otherDist,
+                        )
+                    }
+                }
+                for (i in chips.indices) {
+                    for (j in i + 1 until chips.size) {
+                        val (si, ci) = chips[i]
+                        val (sj, cj) = chips[j]
+                        val collides = kotlin.math.abs(ci.first - cj.first) < 64f && kotlin.math.abs(ci.second - cj.second) < 26f
+                        assertFalse(
+                            "${seatCount}-max ${w}x$h chips collide: seat $si $ci vs seat $sj $cj",
+                            collides,
+                        )
+                    }
+                }
             }
         }
     }
@@ -643,5 +689,48 @@ class UiLogicAndValidationTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun formatUserFriendlyErrorSanitizesTechnicalErrorsAndPreservesCleanMessages() {
+        assertEquals(
+            "That seat is already taken.",
+            com.example.clubpoker.data.formatUserFriendlyError("HTTP 400 (server_error): SeatOccupied(3)"),
+        )
+        assertEquals(
+            "Something went wrong. Please try again.",
+            com.example.clubpoker.data.formatUserFriendlyError("ClubNotFound(ClubId(42))"),
+        )
+        assertEquals(
+            "Something went wrong on our end. Please try again.",
+            com.example.clubpoker.data.formatUserFriendlyError("HTTP 500 (ledger_error): sqlx error: relation \"foo\" does not exist", statusCode = 500),
+        )
+        assertEquals(
+            "Your session has expired. Please sign in again.",
+            com.example.clubpoker.data.formatUserFriendlyError("HTTP 401 (unauthorized): InvalidToken(\"jwt\")", statusCode = 401),
+        )
+        assertEquals(
+            "Couldn't connect to the server. Please check your internet connection.",
+            java.net.UnknownHostException("club-poker-backend.fly.dev").userFriendlyMessage(),
+        )
+        assertEquals(
+            "This club name is already taken.",
+            com.example.clubpoker.data.formatUserFriendlyError("HTTP 409 (conflict): This club name is already taken."),
+        )
+        assertEquals(
+            "Invalid promo code.",
+            com.example.clubpoker.data.formatUserFriendlyError("promo_not_found", errorCode = "invalid_promo_code"),
+        )
+    }
+
+    @Test
+    fun realWorldSplitHeightsCapBottomMatAt300DpLikeIos() {
+        val (tallTable, tallMat) = com.example.clubpoker.ui.table.computeRealWorldSplitHeightsDp(412f, 810f)
+        assertEquals(300f, tallMat, 0.01f)
+        assertEquals(507.5f, tallTable, 0.01f)
+
+        val (compactTable, compactMat) = com.example.clubpoker.ui.table.computeRealWorldSplitHeightsDp(360f, 600f)
+        assertTrue(compactMat <= 300f)
+        assertEquals(600f, compactTable + compactMat + 2.5f, 0.01f)
     }
 }

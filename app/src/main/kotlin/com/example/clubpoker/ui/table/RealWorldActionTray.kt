@@ -904,6 +904,17 @@ internal fun formatLiveSizingBadge(
  *   reposition it anywhere in the action felt (remembered via [onSaveWheelPosition]) or drag
  *   it upward across the gold divider onto the table side to bet!
  */
+internal fun computeRealWorldSplitHeightsDp(
+    totalWidthDp: Float,
+    totalHeightDp: Float,
+): Pair<Float, Float> {
+    val tableFraction = if (totalWidthDp > totalHeightDp) 0.62f else 0.55f
+    val rawMatHeight = maxOf(168f, totalHeightDp - totalHeightDp * tableFraction - 2.5f)
+    val matHeight = minOf(300f, minOf(rawMatHeight, maxOf(150f, totalHeightDp * 0.48f)))
+    val tableHeight = (totalHeightDp - matHeight - 2.5f).coerceAtLeast(0f)
+    return tableHeight to matHeight
+}
+
 @Composable
 fun RealWorldSplitTableLayout(
     state: TableUiState,
@@ -1141,11 +1152,14 @@ fun RealWorldSplitTableLayout(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val totalWidthPx = with(density) { maxWidth.toPx() }
         val totalHeightPx = with(density) { maxHeight.toPx() }
-        val tableFraction = if (maxWidth > maxHeight) 0.62f else 0.55f
-        val dividerYPx = totalHeightPx * tableFraction
-        val matHeightDp = maxHeight * (1f - tableFraction)
-        val minTier1Dp = if (hasPrompt) 44f else 12f
-        val measuredTier1Dp = with(density) { tier1HeightPx.toDp().value }
+        val (tableHeightValDp, matHeightValDp) = computeRealWorldSplitHeightsDp(
+            totalWidthDp = maxWidth.value,
+            totalHeightDp = maxHeight.value,
+        )
+        val dividerYPx = with(density) { tableHeightValDp.dp.toPx() }
+        val matHeightDp = matHeightValDp.dp
+        val minTier1Dp = if (hasPrompt) 44f else 0f
+        val measuredTier1Dp = if (hasPrompt) with(density) { tier1HeightPx.toDp().value } else 0f
         val tier1ReservedDp = max(minTier1Dp, measuredTier1Dp)
         val tier3HeightDp = 24f
         val middlePlayHeightDp = (matHeightDp.value - tier1ReservedDp - tier3HeightDp).coerceAtLeast(72f)
@@ -1213,11 +1227,11 @@ fun RealWorldSplitTableLayout(
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Top Poker Table Arena (~55% height)
+            // 1. Top Poker Table Arena (matches iOS 300dp mat cap so the felt breathes on tall screens)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(tableFraction)
+                    .height(tableHeightValDp.dp)
                     .pointerInput(canDoubleTapCheck, displayPrefs.hapticsEnabled, displayPrefs.soundEffectsEnabled) {
                         if (!canDoubleTapCheck) return@pointerInput
                         detectTapGestures(
@@ -1248,11 +1262,11 @@ fun RealWorldSplitTableLayout(
                     ),
             )
 
-            // 3. Bottom Personal Felt Mat (~45% height) — disciplined 3-tier vertical layout
+            // 3. Bottom Personal Felt Mat (capped at 300dp to match iOS) — disciplined 3-tier vertical layout
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f - tableFraction)
+                    .height(matHeightDp)
                     .onSizeChanged { onBottomMatHeightChanged(it.height) }
                     .background(
                         Brush.verticalGradient(
@@ -1300,14 +1314,15 @@ fun RealWorldSplitTableLayout(
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     // TIER 1: Top Strip (Turn Timer + +TB, "I'm Back", RIT / Rabbit / Show-Muck Prompts)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(20f)
-                            .onSizeChanged { tier1HeightPx = it.height }
-                            .padding(top = 8.dp, start = 12.dp, end = 12.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
+                    if (hasPrompt) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(20f)
+                                .onSizeChanged { tier1HeightPx = it.height }
+                                .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1522,6 +1537,7 @@ fun RealWorldSplitTableLayout(
                                     },
                                 )
                             }
+                        }
                         }
                     }
 

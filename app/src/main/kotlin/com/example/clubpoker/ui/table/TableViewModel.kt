@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.table
 
+import com.example.clubpoker.data.userFriendlyMessage
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -135,6 +136,20 @@ class TableViewModel(
             }
         }
         viewModelScope.launch {
+            ws.tableNotFound.collect { notFound ->
+                if (notFound) {
+                    _uiState.update { st ->
+                        st.copy(
+                            tableNotFound = true,
+                            tableLoadError = if (st.isQuickSeat) "This Quick Seat table has ended." else "This table has ended.",
+                        )
+                    }
+                    ws.disconnect()
+                    onTableUnavailable()
+                }
+            }
+        }
+        viewModelScope.launch {
             ws.envelopes.collect { env ->
                 val ceremonyPayload = env.payload as? ServerPayload.SeedCeremony
                 if (ceremonyPayload != null) {
@@ -241,6 +256,7 @@ class TableViewModel(
                             ownerId = detail.ownerId,
                             clubId = detail.clubId,
                             canTerminate = detail.canTerminate,
+                            isQuickSeat = detail.isQuickSeat,
                             minBuyin = detail.minBuyin.coerceAtLeast(1L),
                             maxBuyin = detail.maxBuyin.coerceAtLeast(detail.minBuyin.coerceAtLeast(1L)),
                             roomCode = detail.roomCode ?: st.roomCode,
@@ -251,22 +267,26 @@ class TableViewModel(
                             tableLoadError = null,
                         )
                     }
-                    onResolvedTableInfo(detail.tableId, resolvedName, detail.roomCode ?: _uiState.value.roomCode)
+                    if (!detail.isQuickSeat) {
+                        onResolvedTableInfo(detail.tableId, resolvedName, detail.roomCode ?: _uiState.value.roomCode)
+                    }
                 }
                 .onFailure { err ->
                     val raw = err.message.orEmpty()
-                    val isMissingOrForbidden = raw.contains("404") ||
-                        raw.contains("403") ||
+                    val isNotFound = raw.contains("404") ||
                         raw.contains("not_found", ignoreCase = true) ||
+                        raw.contains("table not found", ignoreCase = true)
+                    val isMissingOrForbidden = isNotFound ||
+                        raw.contains("403") ||
                         raw.contains("forbidden", ignoreCase = true)
                     val friendly = when {
-                        raw.contains("404") || raw.contains("not_found", ignoreCase = true) ->
-                            "Table not found or no longer active."
+                        isNotFound ->
+                            if (_uiState.value.isQuickSeat) "This Quick Seat table has ended." else "This table has ended."
                         raw.contains("403") || raw.contains("forbidden", ignoreCase = true) ->
                             "You do not have access to this table."
-                        else -> raw.ifBlank { "Unable to load table details." }
+                        else -> com.example.clubpoker.data.formatUserFriendlyError(raw).ifBlank { "Unable to load table details." }
                     }
-                    _uiState.update { it.copy(tableLoadError = friendly) }
+                    _uiState.update { it.copy(tableLoadError = friendly, tableNotFound = isNotFound) }
                     if (isMissingOrForbidden) {
                         ws.disconnect()
                         onTableUnavailable()
@@ -276,7 +296,7 @@ class TableViewModel(
     }
 
     fun retryConnection() {
-        _uiState.update { it.copy(tableLoadError = null, takenOverByOtherDevice = false) }
+        _uiState.update { it.copy(tableLoadError = null, tableNotFound = false, takenOverByOtherDevice = false) }
         loadTableMetadata()
         val currentJwt = currentToken()
         ws.connect(session.serverUrl, _uiState.value.tableIdOrCode, currentJwt, wsTokenProvider)
@@ -288,7 +308,7 @@ class TableViewModel(
      */
     fun onAppResumed() {
         val st = _uiState.value
-        if (st.tableTerminated || st.takenOverByOtherDevice || st.tableLoadError != null) return
+        if (st.tableTerminated || st.tableNotFound || st.takenOverByOtherDevice || st.tableLoadError != null) return
         if (st.connectionState != WsConnectionState.CONNECTED) {
             _uiState.update { it.copy(rttMs = 0) }
         }
@@ -344,7 +364,7 @@ class TableViewModel(
                 "Need at least 2 players to deal."
             raw.contains("InvalidBuyin", ignoreCase = true) ->
                 "Buy-in is outside the table limits."
-            else -> raw
+            else -> com.example.clubpoker.data.formatUserFriendlyError(raw)
         }
     }
 
@@ -363,7 +383,7 @@ class TableViewModel(
                     showTransientNotice("Buy-in request sent to host for approval")
                 }
             }.onFailure { err ->
-                showTransientNotice(err.message ?: "Failed to sit down")
+                showTransientNotice(err.userFriendlyMessage("Failed to sit down"))
             }
         }
     }
@@ -372,7 +392,7 @@ class TableViewModel(
         viewModelScope.launch {
             api.standUp(session.serverUrl, session.accessToken, _uiState.value.tableIdOrCode)
                 .onFailure { err ->
-                    showTransientNotice(err.message ?: "Failed to stand up")
+                    showTransientNotice(err.userFriendlyMessage("Failed to stand up"))
                 }
         }
     }
@@ -392,7 +412,7 @@ class TableViewModel(
                 }
                 showTransientNotice(msg)
             }.onFailure { err ->
-                showTransientNotice(err.message ?: "Failed to top up chips")
+                showTransientNotice(err.userFriendlyMessage("Failed to top up chips"))
             }
         }
     }
@@ -401,7 +421,7 @@ class TableViewModel(
         viewModelScope.launch {
             api.setSitOut(session.serverUrl, session.accessToken, _uiState.value.tableIdOrCode, sittingOut)
                 .onFailure { err ->
-                    showTransientNotice(err.message ?: "Failed to update sit-out")
+                    showTransientNotice(err.userFriendlyMessage("Failed to update sit-out"))
                 }
         }
     }
@@ -410,7 +430,7 @@ class TableViewModel(
         viewModelScope.launch {
             api.startHand(session.serverUrl, session.accessToken, _uiState.value.tableIdOrCode)
                 .onFailure { err ->
-                    showTransientNotice(err.message ?: "Could not start hand")
+                    showTransientNotice(err.userFriendlyMessage("Could not start hand"))
                 }
         }
     }
@@ -910,7 +930,7 @@ class TableViewModel(
                 _uiState.update { cur ->
                     cur.copy(
                         buyinRequestsLoading = false,
-                        buyinRequestsError = err.message ?: "Unable to load buy-in requests",
+                        buyinRequestsError = err.userFriendlyMessage("Unable to load buy-in requests"),
                     )
                 }
             }
@@ -950,7 +970,7 @@ class TableViewModel(
                 _uiState.update { cur ->
                     cur.copy(decidingBuyinRequestIds = cur.decidingBuyinRequestIds - requestId)
                 }
-                showTransientNotice(err.message ?: "Failed to process request")
+                showTransientNotice(err.userFriendlyMessage("Failed to process request"))
             }
         }
     }
@@ -966,6 +986,22 @@ class TableViewModel(
         )
         _uiState.update { it.copy(heroStraddleOptIn = enabled) }
         showTransientNotice(if (enabled) "Auto-Straddle (2×BB) ON" else "Auto-Straddle OFF")
+    }
+
+    fun leaveQuickSeatTable() {
+        val st = _uiState.value
+        if (!st.isQuickSeat) return
+        val target = st.numericTableId?.toString() ?: st.tableIdOrCode
+        ws.disconnect()
+        onTableUnavailable()
+        viewModelScope.launch {
+            api.terminateTable(session.serverUrl, session.accessToken, target)
+        }
+    }
+
+    fun reloadQuickSeatChips(amount: Long = 2000L) {
+        if (!_uiState.value.isQuickSeat) return
+        topUp(amount)
     }
 
     fun terminateTable(onTerminated: () -> Unit) {
@@ -987,7 +1023,14 @@ class TableViewModel(
                     }
                 }
                 .onFailure { err ->
-                    showNotice(err.message ?: "Failed to terminate table")
+                    val raw = err.message.orEmpty()
+                    if (raw.contains("404") || raw.contains("not_found", ignoreCase = true) || raw.contains("table not found", ignoreCase = true)) {
+                        ws.disconnect()
+                        onTableUnavailable()
+                        onTerminated()
+                    } else {
+                        showNotice(raw.ifBlank { "Failed to terminate table" })
+                    }
                 }
         }
     }

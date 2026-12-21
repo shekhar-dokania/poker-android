@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.clubs
 
+import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +49,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -116,6 +119,7 @@ fun ClubDetailScreen(
     var showDeleteClubDialog by remember { mutableStateOf(false) }
     var showLeaveClubDialog by remember { mutableStateOf(false) }
     var clubSettings by remember { mutableStateOf(com.example.clubpoker.data.ClubSettings(clubId = club.clubId)) }
+    var clubName by remember(club.clubId, club.name) { mutableStateOf(club.name) }
     var inviteData by remember { mutableStateOf<ClubInviteResponse?>(null) }
     var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
     var terminating by remember { mutableStateOf(false) }
@@ -126,11 +130,14 @@ fun ClubDetailScreen(
             errorMessage = null
             api.listActiveTables(session.serverUrl, session.accessToken)
                 .onSuccess { all -> runningTables = all.filter { it.clubId == club.clubId } }
-                .onFailure { errorMessage = it.message ?: "Failed to load club tables" }
+                .onFailure { errorMessage = it.userFriendlyMessage("Failed to load club tables") }
             api.listTerminatedTables(session.serverUrl, session.accessToken)
                 .onSuccess { all -> terminatedTables = all.filter { it.clubId == club.clubId } }
             api.getClubSettings(session.serverUrl, session.accessToken, club.clubId)
-                .onSuccess { loaded -> clubSettings = loaded }
+                .onSuccess { loaded ->
+                    clubSettings = loaded
+                    loaded.name?.trim()?.takeIf { it.isNotEmpty() }?.let { clubName = it }
+                }
             refreshing = false
         }
     }
@@ -150,7 +157,7 @@ fun ClubDetailScreen(
             errorMessage = null
             api.createClubInvite(session.serverUrl, session.accessToken, club.clubId)
                 .onSuccess { inv -> inviteData = inv }
-                .onFailure { err -> errorMessage = err.message ?: "Failed to create invite" }
+                .onFailure { err -> errorMessage = err.userFriendlyMessage("Failed to create invite") }
         }
     }
 
@@ -169,7 +176,7 @@ fun ClubDetailScreen(
                     }
                 },
                 title = {
-                    val clubInitial = club.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
+                    val clubInitial = clubName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -191,7 +198,7 @@ fun ClubDetailScreen(
                         }
                         Column {
                             Text(
-                                text = club.name,
+                                text = clubName,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -282,7 +289,7 @@ fun ClubDetailScreen(
                         badge = null,
                         badgeColor = PokerColors.Gold,
                         selected = false,
-                        onClick = { onOpenClubLedger(club.clubId, club.name) },
+                        onClick = { onOpenClubLedger(club.clubId, clubName) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -728,7 +735,7 @@ fun ClubDetailScreen(
     val inv = inviteData
     if (inv != null) {
         ClubInviteDialog(
-            clubName = club.name,
+            clubName = clubName,
             invite = inv,
             onCopied = { msg ->
                 statusNotice = msg
@@ -744,9 +751,11 @@ fun ClubDetailScreen(
             api = api,
             session = session,
             club = club,
+            currentClubName = clubName,
             initialSettings = clubSettings,
             onSaved = { updated ->
                 clubSettings = updated
+                updated.name?.trim()?.takeIf { it.isNotEmpty() }?.let { clubName = it }
                 statusNotice = "Club settings updated."
             },
             onDismiss = { showSettingsSheet = false },
@@ -757,10 +766,10 @@ fun ClubDetailScreen(
         AlertDialog(
             onDismissRequest = { showLeaveClubDialog = false },
             containerColor = PokerColors.SurfaceDark,
-            title = { Text("Leave ${club.name}?", fontWeight = FontWeight.Bold) },
+            title = { Text("Leave $clubName?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Leaving will remove you from ${club.name} and stand you up from any active club tables. You can rejoin later via invite.",
+                    "Leaving will remove you from $clubName and stand you up from any active club tables. You can rejoin later via invite.",
                     color = PokerColors.TextMuted,
                 )
             },
@@ -771,7 +780,7 @@ fun ClubDetailScreen(
                         scope.launch {
                             api.leaveClub(session.serverUrl, session.accessToken, club.clubId)
                                 .onSuccess { onClubDeleted() }
-                                .onFailure { err -> errorMessage = err.message ?: "Failed to leave club" }
+                                .onFailure { err -> errorMessage = err.userFriendlyMessage("Failed to leave club") }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CrimsonFold),
@@ -791,7 +800,7 @@ fun ClubDetailScreen(
         AlertDialog(
             onDismissRequest = { showDeleteClubDialog = false },
             containerColor = PokerColors.SurfaceDark,
-            title = { Text("Delete ${club.name}?", fontWeight = FontWeight.Bold) },
+            title = { Text("Delete $clubName?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "This will permanently delete the club, close any active club tables, and remove all memberships and ledger history.",
@@ -805,7 +814,7 @@ fun ClubDetailScreen(
                         scope.launch {
                             api.deleteClub(session.serverUrl, session.accessToken, club.clubId)
                                 .onSuccess { onClubDeleted() }
-                                .onFailure { err -> errorMessage = err.message ?: "Failed to delete club" }
+                                .onFailure { err -> errorMessage = err.userFriendlyMessage("Failed to delete club") }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CrimsonFold),
@@ -855,7 +864,7 @@ fun ClubDetailScreen(
                             }.onFailure { err ->
                                 terminating = false
                                 terminateTarget = null
-                                errorMessage = err.message ?: "Failed to terminate table"
+                                errorMessage = err.userFriendlyMessage("Failed to terminate table")
                             }
                         }
                     },
@@ -930,15 +939,19 @@ private fun ClubSettingsBottomSheet(
     api: PokerApiClient,
     session: UserSession,
     club: ClubSummary,
+    currentClubName: String,
     initialSettings: com.example.clubpoker.data.ClubSettings,
     onSaved: (com.example.clubpoker.data.ClubSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var clubNameDraft by remember(currentClubName) { mutableStateOf(currentClubName) }
     var settings by remember { mutableStateOf(initialSettings) }
     var saving by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val trimmedClubName = clubNameDraft.trim()
+    val isClubNameValid = trimmedClubName.isNotEmpty() && trimmedClubName.length <= 64
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -968,6 +981,31 @@ private fun ClubSettingsBottomSheet(
                     Text("Cancel", color = PokerColors.TextMuted)
                 }
             }
+
+            OutlinedTextField(
+                value = clubNameDraft,
+                onValueChange = { if (it.length <= 64) clubNameDraft = it },
+                label = { Text("Club Name") },
+                singleLine = true,
+                isError = clubNameDraft.isNotBlank() && !isClubNameValid || trimmedClubName.isEmpty(),
+                supportingText = {
+                    if (trimmedClubName.isEmpty()) {
+                        Text("Club name cannot be empty")
+                    } else {
+                        Text("${trimmedClubName.length}/64", color = PokerColors.TextMuted)
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = PokerColors.TextPrimary,
+                    unfocusedTextColor = PokerColors.TextPrimary,
+                    focusedBorderColor = PokerColors.Gold,
+                    unfocusedBorderColor = PokerColors.SurfaceElevated,
+                    focusedLabelColor = PokerColors.Gold,
+                    unfocusedLabelColor = PokerColors.TextMuted,
+                    cursorColor = PokerColors.Gold,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             ClubSettingToggleRow("Allow Members to Host Tables", settings.allowMembersToHost) {
                 settings = settings.copy(allowMembersToHost = it)
@@ -1001,10 +1039,15 @@ private fun ClubSettingsBottomSheet(
 
             Button(
                 onClick = {
+                    if (!isClubNameValid) {
+                        errorMsg = "Club name must be 1 to 64 characters"
+                        return@Button
+                    }
                     saving = true
                     errorMsg = null
                     scope.launch {
-                        api.updateClubSettings(session.serverUrl, session.accessToken, club.clubId, settings)
+                        val payload = settings.copy(name = trimmedClubName)
+                        api.updateClubSettings(session.serverUrl, session.accessToken, club.clubId, payload)
                             .onSuccess { updated ->
                                 saving = false
                                 onSaved(updated)
@@ -1012,11 +1055,11 @@ private fun ClubSettingsBottomSheet(
                             }
                             .onFailure { err ->
                                 saving = false
-                                errorMsg = err.message ?: "Failed to save club settings"
+                                errorMsg = err.userFriendlyMessage("Failed to save club settings")
                             }
                     }
                 },
-                enabled = !saving,
+                enabled = !saving && isClubNameValid,
                 colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = PokerColors.DeepBg),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1067,7 +1110,7 @@ private fun ClubLeaderboardContent(
             errorMessage = null
             api.getClubLeaderboard(session.serverUrl, session.accessToken, clubId, window)
                 .onSuccess { response = it }
-                .onFailure { errorMessage = it.message ?: "Failed to load leaderboard" }
+                .onFailure { errorMessage = it.userFriendlyMessage("Failed to load leaderboard") }
             loading = false
         }
     }

@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.billing
 
+import com.example.clubpoker.data.userFriendlyMessage
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -205,7 +206,10 @@ fun formatBillingErrorMessage(raw: String?): String {
         "beta_purchase_disabled" in lower -> "Beta credit pack purchases are disabled on this server."
         "receipt_conflict" in lower -> "This purchase receipt conflicts with an existing transaction."
         "invalid_receipt" in lower -> "Credit pack or receipt could not be verified."
-        else -> msg
+        else -> com.example.clubpoker.data.formatUserFriendlyError(
+            raw = msg,
+            fallback = "Unable to complete billing request. Please try again.",
+        )
     }
 }
 
@@ -343,7 +347,7 @@ fun BillingRunwayScreen(
                     errorMessage = firstCoreErr.message ?: "Failed to load Hosting Credits"
                 }
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Failed to load Hosting Credits"
+                errorMessage = e.userFriendlyMessage("Failed to load Hosting Credits")
             } finally {
                 loading = false
             }

@@ -231,7 +231,15 @@ fun HandHistoryScreen(
                     hasMore = hasMoreHandHistoryPages(list.size)
                 }
                 .onFailure { err ->
-                    errorMessage = err.message ?: "Failed to load hand history"
+                    val raw = err.message.orEmpty()
+                    val isNotFound = raw.contains("404") ||
+                        raw.contains("not_found", ignoreCase = true) ||
+                        raw.contains("table not found", ignoreCase = true)
+                    errorMessage = if (isNotFound) {
+                        "This table has ended and its hand history is no longer available."
+                    } else {
+                        raw.ifBlank { "Failed to load hand history" }
+                    }
                 }
             loadingInitial = false
         }
@@ -255,7 +263,15 @@ fun HandHistoryScreen(
                     }
                 }
                 .onFailure { err ->
-                    errorMessage = err.message ?: "Failed to load older hands"
+                    val raw = err.message.orEmpty()
+                    val isNotFound = raw.contains("404") ||
+                        raw.contains("not_found", ignoreCase = true) ||
+                        raw.contains("table not found", ignoreCase = true)
+                    errorMessage = if (isNotFound) {
+                        "This table has ended and its hand history is no longer available."
+                    } else {
+                        raw.ifBlank { "Failed to load older hands" }
+                    }
                 }
             loadingOlder = false
         }

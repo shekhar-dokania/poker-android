@@ -9,8 +9,14 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class AuthResponse(
     val accessToken: String,
@@ -31,6 +37,121 @@ class ApiHttpException(
     val errorCode: String?,
     message: String,
 ) : IllegalStateException(message)
+
+private val HTTP_PREFIX_REGEX = Regex("""^HTTP\s+\d+(?:\s*\([^)]*\))?:?\s*""", RegexOption.IGNORE_CASE)
+private val RUST_DEBUG_VARIANT_REGEX = Regex("""^[A-Z][A-Za-z0-9]+(\s*\(.*\)|\s*\{.*\})$""")
+private val SNAKE_CASE_CODE_REGEX = Regex("""^[a-z][a-z0-9_]{2,}$""")
+
+fun formatUserFriendlyError(
+    raw: String?,
+    fallback: String = "Something went wrong. Please try again.",
+    statusCode: Int? = null,
+    errorCode: String? = null,
+): String {
+    val normCode = errorCode?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+    val trimmed = raw?.trim().orEmpty()
+    val stripped = trimmed.replace(HTTP_PREFIX_REGEX, "").trim()
+    val lower = stripped.lowercase(Locale.US)
+    val rawLower = trimmed.lowercase(Locale.US)
+
+    if (normCode != null) {
+        when (normCode) {
+            "age_verification_required" -> return "Please confirm you are 18+ to continue."
+            "not_a_club_member" -> return "Only approved members of this club can access this."
+            "insufficient_credits" -> return "You don't have enough hosting credits."
+            "promo_not_found" -> return "Promo code not found. Check the spelling and try again."
+            "invalid_promo_code" -> return "Invalid promo code."
+            "promo_already_redeemed" -> return "You have already redeemed this promo code."
+            "promo_exhausted" -> return "This promo code has reached its redemption limit."
+            "rate_limited" -> {
+                if (stripped.isNotEmpty() && stripped.contains("second", ignoreCase = true)) {
+                    return stripped
+                }
+                return "Too many attempts. Please wait a moment and try again."
+            }
+            "account_suspended" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Your account has been suspended."
+            "not_found" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped) && !stripped.equals("not found", ignoreCase = true)) stripped else "This item could not be found."
+        }
+    }
+
+    // Known engine / gameplay tokens
+    when {
+        "seatoccupied" in lower -> return "That seat is already taken."
+        "playeralreadyseated" in lower || "alreadyseated" in lower -> return "You are already seated at this table."
+        "handinprogress" in lower -> return "A hand is already in progress."
+        "notenoughplayers" in lower || "insufficientplayers" in lower -> return "Need at least 2 players to deal."
+        "invalidbuyin" in lower -> return "Buy-in is outside the table limits."
+        "notyourturn" in lower -> return "It isn't your turn to act."
+        "tablefull" in lower -> return "This table is full."
+        "tablepaused" in lower -> return "This table is currently paused."
+        "invalidaction" in lower -> return "That action isn't available right now."
+    }
+
+    // Network / connectivity messages
+    when {
+        "unknownhost" in rawLower || "unable to resolve host" in rawLower || "failed to connect" in rawLower ||
+            "enotfound" in rawLower || "econnrefused" in rawLower || "econnreset" in rawLower ||
+            "connection refused" in rawLower || "network is unreachable" in rawLower ->
+            return "Couldn't connect to the server. Please check your internet connection."
+        "sockettimeout" in rawLower || "timed out" in rawLower || "timeout" in rawLower ->
+            return "Request timed out. Please try again."
+        "sslexception" in rawLower || "certificate" in rawLower || "handshake" in rawLower ->
+            return "Secure connection failed. Please try again."
+    }
+
+    if (statusCode != null) {
+        if (statusCode >= 500) return "Something went wrong on our end. Please try again."
+        if (statusCode == 401) return "Your session has expired. Please sign in again."
+        if (statusCode == 429) return "Too many requests. Please wait a moment and try again."
+    }
+
+    if (stripped.isEmpty() || looksTechnicalError(stripped)) {
+        return fallback
+    }
+
+    return stripped.replaceFirstChar { ch ->
+        if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
+    }
+}
+
+private fun looksTechnicalError(text: String): Boolean {
+    if (text.isBlank()) return true
+    if (RUST_DEBUG_VARIANT_REGEX.matches(text)) return true
+    if (SNAKE_CASE_CODE_REGEX.matches(text)) return true
+    val lower = text.lowercase(Locale.US)
+    val markers = listOf(
+        "sqlx", "postgres", "relation \"", "exception", "java.", "kotlin.", "okhttp",
+        "retrofit", "unexpected end of stream", "<!doctype", "<html", "status code",
+        "http 5", "http 4", "decode", "parse error", "json", "stacktrace", "panic",
+        "internal server error", "bad gateway", "service unavailable",
+    )
+    if (markers.any { it in lower }) return true
+    if (lower == "null" || lower == "cancelled" || lower == "canceled") return true
+    return false
+}
+
+fun Throwable.userFriendlyMessage(
+    fallback: String = "Something went wrong. Please try again.",
+): String = when (this) {
+    is ApiHttpException -> formatUserFriendlyError(
+        raw = message,
+        fallback = fallback,
+        statusCode = statusCode,
+        errorCode = errorCode,
+    )
+    is UnknownHostException, is ConnectException ->
+        "Couldn't connect to the server. Please check your internet connection."
+    is SocketTimeoutException ->
+        "Request timed out. Please try again."
+    is SSLException ->
+        "Secure connection failed. Please try again."
+    is IOException ->
+        "Network error. Please check your connection and try again."
+    else -> formatUserFriendlyError(raw = message, fallback = fallback)
+}
+
+val Throwable.userFriendlyMessage: String
+    get() = userFriendlyMessage()
 
 data class CreatedTable(
     val tableId: Long,
@@ -64,6 +185,7 @@ data class ActiveTableSummary(
     val terminating: Boolean = false,
     val isHeroSeated: Boolean = false,
     val isHeroTurn: Boolean = false,
+    val isQuickSeat: Boolean = false,
 )
 
 data class CreateTableParams(
@@ -1077,18 +1199,18 @@ class PokerApiClient(
         baseUrl = serverUrl,
         passedJwt = token,
         buildRequest = { root, jwt ->
-            val payload = MiniJson.stringify(
-                linkedMapOf<String, Any?>(
-                    "allow_members_to_host" to settings.allowMembersToHost,
-                    "show_ledger_to_all" to settings.showLedgerToAll,
-                    "show_members_to_all" to settings.showMembersToAll,
-                    "auto_approve_join_requests" to settings.autoApproveJoinRequests,
-                    "allow_straddles" to settings.allowStraddles,
-                    "allow_run_it_twice" to settings.allowRunItTwice,
-                    "allow_rabbit_hunt" to settings.allowRabbitHunt,
-                    "allow_bomb_pots" to settings.allowBombPots,
-                ),
+            val fields = linkedMapOf<String, Any?>(
+                "allow_members_to_host" to settings.allowMembersToHost,
+                "show_ledger_to_all" to settings.showLedgerToAll,
+                "show_members_to_all" to settings.showMembersToAll,
+                "auto_approve_join_requests" to settings.autoApproveJoinRequests,
+                "allow_straddles" to settings.allowStraddles,
+                "allow_run_it_twice" to settings.allowRunItTwice,
+                "allow_rabbit_hunt" to settings.allowRabbitHunt,
+                "allow_bomb_pots" to settings.allowBombPots,
             )
+            settings.name?.trim()?.takeIf { it.isNotEmpty() }?.let { fields["name"] = it }
+            val payload = MiniJson.stringify(fields)
             Request.Builder()
                 .url("$root/v1/clubs/$clubId/settings")
                 .header("Authorization", "Bearer $jwt")
@@ -1420,6 +1542,7 @@ class PokerApiClient(
 
     private fun parseClubSettings(obj: Map<String, Any?>, clubId: Long): ClubSettings = ClubSettings(
         clubId = obj.optLongOrNull("club_id") ?: clubId,
+        name = obj.optStringOrNull("name")?.trim()?.ifEmpty { null },
         allowMembersToHost = obj.optBool("allow_members_to_host", false),
         showLedgerToAll = obj.optBool("show_ledger_to_all", false),
         showMembersToAll = obj.optBool("show_members_to_all", false),
@@ -1628,6 +1751,7 @@ class PokerApiClient(
                         terminating = t.optBool("terminating", false),
                         isHeroSeated = t.optBool("is_hero_seated", false),
                         isHeroTurn = t.optBool("is_hero_turn", false),
+                        isQuickSeat = t.optBool("is_quick_seat", false),
                     )
                 }
             },
@@ -1667,6 +1791,38 @@ class PokerApiClient(
                 potTotal = obj.optLongOrNull("pot_total") ?: 0L,
                 seatedPlayers = obj.optIntOrNull("seated_players") ?: 0,
                 canTerminate = obj.optBool("can_terminate", false),
+                isQuickSeat = obj.optBool("is_quick_seat", false),
+            )
+        },
+    )
+
+    suspend fun launchQuickSeatTable(
+        serverUrl: String,
+        token: String,
+        variant: String = "NLH",
+        maxSeats: Int = 6,
+    ): Result<LaunchQuickSeatResult> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                mapOf(
+                    "variant" to variant,
+                    "max_seats" to maxSeats,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/tables/quick-seat")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            LaunchQuickSeatResult(
+                tableId = obj.reqLong("table_id"),
+                tableName = obj.optStringOrNull("table_name") ?: "Quick Seat",
+                isQuickSeat = obj.optBool("is_quick_seat", true),
             )
         },
     )

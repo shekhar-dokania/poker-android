@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.auth
 
+import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -153,7 +154,7 @@ fun AuthScreen(
                 normalized
             },
             onFailure = { err ->
-                serverUrlError = err.message ?: "Invalid server URL"
+                serverUrlError = err.userFriendlyMessage("Invalid server URL")
                 null
             },
         )
@@ -209,7 +210,7 @@ fun AuthScreen(
                     .onFailure { err ->
                         gateState = gateState.copy(
                             loading = false,
-                            errorMessage = err.message ?: failurePrefix,
+                            errorMessage = err.userFriendlyMessage(failurePrefix),
                         )
                     }
             } catch (_: CancellationException) {
@@ -550,7 +551,7 @@ fun AuthScreen(
                                                 .onFailure { err ->
                                                     gateState = gateState.copy(
                                                         loading = false,
-                                                        errorMessage = err.message ?: "Sandbox sign-in failed",
+                                                        errorMessage = err.userFriendlyMessage("Sandbox sign-in failed"),
                                                     )
                                                 }
                                         }
@@ -903,7 +904,7 @@ fun AuthScreen(
                                             .onFailure { err ->
                                                 gateState = AuthFlowReducer.failAgeConfirm(
                                                     gateState,
-                                                    err.message ?: "Failed to upgrade verified session. Please try again.",
+                                                    err.userFriendlyMessage("Failed to upgrade verified session. Please try again."),
                                                 )
                                             }
                                     } else {
@@ -913,7 +914,7 @@ fun AuthScreen(
                                     }
                                 }
                                 .onFailure { err ->
-                                    gateState = AuthFlowReducer.failAgeConfirm(gateState, err.message)
+                                    gateState = AuthFlowReducer.failAgeConfirm(gateState, err.userFriendlyMessage("Age verification failed. Please try again."))
                                 }
                         }
                     },

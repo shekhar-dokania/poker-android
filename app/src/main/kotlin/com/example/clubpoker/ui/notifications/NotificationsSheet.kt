@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.notifications
 
+import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -136,7 +137,7 @@ fun NotificationsSheet(
                     notifications = res.notifications
                     onUnreadCountChanged(res.unreadCount)
                 }
-                .onFailure { errorMessage = it.message ?: "Failed to load notifications" }
+                .onFailure { errorMessage = it.userFriendlyMessage("Failed to load notifications") }
             api.getNotificationPreferences(session.serverUrl, session.accessToken)
                 .onSuccess { prefs = it }
             loading = false

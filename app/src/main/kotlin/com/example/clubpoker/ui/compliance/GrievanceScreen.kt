@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.compliance
 
+import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -334,7 +335,7 @@ fun GrievanceScreen(
                                                 }
                                             }.onFailure { err ->
                                                 submitting = false
-                                                errorMessage = err.message ?: "Failed to submit grievance"
+                                                errorMessage = err.userFriendlyMessage("Failed to submit grievance")
                                             }
                                         }
                                     }

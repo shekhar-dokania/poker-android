@@ -216,6 +216,7 @@ data class TableUiState(
     val ownerId: Long? = null,
     val clubId: Long? = null,
     val canTerminate: Boolean = false,
+    val isQuickSeat: Boolean = false,
     val isTerminating: Boolean = false,
     val tableTerminated: Boolean = false,
     val minBuyin: Long = 400L,
@@ -287,6 +288,7 @@ data class TableUiState(
     val lastActionBanner: String? = null,
     val noticeBanner: String? = null,
     val tableLoadError: String? = null,
+    val tableNotFound: Boolean = false,
     val takenOverByOtherDevice: Boolean = false,
     val pendingActionMsgId: Long? = null,
     val connectionState: WsConnectionState = WsConnectionState.DISCONNECTED,
@@ -335,7 +337,7 @@ data class TableUiState(
         get() = ownerId != null && ownerId == heroUserId
 
     val canManageTable: Boolean
-        get() = canTerminate || isFundingOwner
+        get() = !isQuickSeat && (canTerminate || isFundingOwner)
 
     val showLowCreditsAlertPill: Boolean
         get() = isFundingOwner &&

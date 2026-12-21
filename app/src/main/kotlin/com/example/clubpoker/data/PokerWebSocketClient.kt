@@ -61,6 +61,9 @@ class PokerWebSocketClient(
     private val _rttMs = MutableStateFlow(0)
     val rttMs: StateFlow<Int> = _rttMs.asStateFlow()
 
+    private val _tableNotFound = MutableStateFlow(false)
+    val tableNotFound: StateFlow<Boolean> = _tableNotFound.asStateFlow()
+
     private val _envelopes = MutableSharedFlow<ServerEnvelope>(extraBufferCapacity = 64)
     val envelopes: SharedFlow<ServerEnvelope> = _envelopes.asSharedFlow()
 
@@ -97,6 +100,7 @@ class PokerWebSocketClient(
         tokenProvider: (suspend (failedJwt: String?) -> String?)?,
     ) {
         closedByUser = false
+        _tableNotFound.value = false
         targetBaseUrl = baseUrl.trim().trimEnd('/')
         targetTableId = tableIdOrCode.trim()
         targetJwt = authJwt.trim()
@@ -330,6 +334,11 @@ class PokerWebSocketClient(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 if (!isCurrentSocket(webSocket)) return
+                if (isTableNotFoundReason(reason)) {
+                    handleTerminalTableNotFound(webSocket)
+                    webSocket.close(1000, null)
+                    return
+                }
                 if (isAuthCloseReason(code, reason)) {
                     lastDisconnectMayBeAuth = true
                 }
@@ -342,6 +351,10 @@ class PokerWebSocketClient(
                     "ws",
                     "closed code=$code reason=$reason table=$targetTableId",
                 )
+                if (isTableNotFoundReason(reason)) {
+                    handleTerminalTableNotFound(webSocket)
+                    return
+                }
                 heartbeatJob?.cancel()
                 if (!receivedFrameSinceOpen || isAuthCloseReason(code, reason)) {
                     lastDisconnectMayBeAuth = true
@@ -369,6 +382,10 @@ class PokerWebSocketClient(
                     "ws",
                     "failure code=${response?.code ?: -1} msg=${t.message ?: "unknown"}",
                 )
+                if (response?.code == 404) {
+                    handleTerminalTableNotFound(webSocket)
+                    return
+                }
                 heartbeatJob?.cancel()
                 if (response?.code == 401 || response?.code == 403) {
                     lastDisconnectMayBeAuth = true
@@ -396,12 +413,35 @@ class PokerWebSocketClient(
         }
     }
 
-    private fun isAuthCloseReason(code: Int, reason: String): Boolean =
-        code == 1008 ||
+    private fun isTableNotFoundReason(reason: String): Boolean =
+        reason.equals("table_not_found", ignoreCase = true) ||
+            reason.contains("table not found", ignoreCase = true)
+
+    private fun handleTerminalTableNotFound(webSocket: WebSocket) {
+        closedByUser = true
+        heartbeatJob?.cancel()
+        reconnectJob?.cancel()
+        healthProbeJob?.cancel()
+        tokenResolveJob?.cancel()
+        synchronized(socketLock) {
+            if (socket === webSocket) socket = null
+        }
+        _connectionState.value = WsConnectionState.DISCONNECTED
+        _tableNotFound.value = true
+    }
+
+    private fun isAuthCloseReason(code: Int, reason: String): Boolean {
+        if (reason.equals("table_not_found", ignoreCase = true) ||
+            reason.equals("not_a_club_member", ignoreCase = true)
+        ) {
+            return false
+        }
+        return code == 1008 ||
             reason.contains("auth", ignoreCase = true) ||
             reason.contains("token", ignoreCase = true) ||
             reason.contains("expired", ignoreCase = true) ||
             reason.contains("unauthorized", ignoreCase = true)
+    }
 
     private fun startHeartbeat(ws: WebSocket) {
         heartbeatJob?.cancel()

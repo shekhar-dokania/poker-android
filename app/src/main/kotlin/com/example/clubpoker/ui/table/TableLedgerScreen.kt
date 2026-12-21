@@ -84,7 +84,17 @@ fun TableLedgerScreen(
             errorMessage = null
             api.getTableLedger(session.serverUrl, session.accessToken, tableIdOrCode)
                 .onSuccess { ledger = it }
-                .onFailure { errorMessage = it.message ?: "Failed to load table ledger" }
+                .onFailure { err ->
+                    val raw = err.message.orEmpty()
+                    val isNotFound = raw.contains("404") ||
+                        raw.contains("not_found", ignoreCase = true) ||
+                        raw.contains("table not found", ignoreCase = true)
+                    errorMessage = if (isNotFound) {
+                        "This table has ended and its ledger is no longer available."
+                    } else {
+                        raw.ifBlank { "Failed to load table ledger" }
+                    }
+                }
             loading = false
         }
     }

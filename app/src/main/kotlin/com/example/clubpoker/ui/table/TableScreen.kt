@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.table
 
+import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -208,9 +210,18 @@ fun TableScreen(
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenGrievance: () -> Unit = {},
+    onTableEndedNotice: (String) -> Unit = {},
     onLeaveTable: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
+    var didAutoLeaveMissingTable by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(state.tableNotFound) {
+        if (state.tableNotFound && !didAutoLeaveMissingTable) {
+            didAutoLeaveMissingTable = true
+            onTableEndedNotice(if (state.isQuickSeat) "This Quick Seat table has ended." else "This table has ended.")
+            onLeaveTable()
+        }
+    }
     val storeProducts by viewModel.storeProducts.collectAsState()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -440,7 +451,9 @@ fun TableScreen(
                 // 1. Compact Top Bar
                 TableTopBar(
                     state = state,
-                    onBack = onLeaveTable,
+                    onBack = {
+                        onLeaveTable()
+                    },
                     onOpenHandHistory = {
                         val historyTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
                         onOpenHandHistory(historyTarget, state.tableName)
@@ -485,8 +498,7 @@ fun TableScreen(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth()
-                                .widthIn(max = 760.dp)
-                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                                .widthIn(max = 760.dp),
                         ) {
                             PortraitPokerFelt(
                                 state = state,
@@ -509,6 +521,23 @@ fun TableScreen(
                         }
 
                         // Floating top notice overlay (zero layout shift; never pushes the felt down)
+                        val heroSeatObj = heroSeatIdx?.let { idx -> state.seats.firstOrNull { it.seat == idx } }
+                        if (state.isQuickSeat && heroSeatObj != null && heroSeatObj.stack == 0L && heroSeatObj.status != SeatStatus.ACTIVE && heroSeatObj.status != SeatStatus.ALL_IN) {
+                            Button(
+                                onClick = { viewModel.reloadQuickSeatChips(2000L) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = Color(0xFF1A1304),
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp)
+                                    .zIndex(25f),
+                            ) {
+                                Text("Reload 2,000", fontWeight = FontWeight.Bold)
+                            }
+                        }
                         if ((state.showLowCreditsAlertPill && alert != null) || showTransientNotice) {
                             Column(
                                 modifier = Modifier
@@ -759,8 +788,10 @@ fun TableScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            val isTableEnded = state.tableNotFound || (state.tableTerminated && state.isQuickSeat)
                             Text(
                                 text = when {
+                                    isTableEnded -> "Table Ended"
                                     state.tableTerminated -> "Table Terminated"
                                     state.takenOverByOtherDevice -> "Session Taken Over"
                                     else -> "Unable to Load Table"
@@ -771,10 +802,12 @@ fun TableScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = if (state.takenOverByOtherDevice) {
-                                    "This seat session was opened on another device. Return to the lobby or reconnect here."
-                                } else {
-                                    state.tableLoadError.orEmpty()
+                                text = when {
+                                    isTableEnded -> state.tableLoadError?.takeIf { it.isNotBlank() }
+                                        ?: if (state.isQuickSeat) "This Quick Seat table has ended." else "This table has ended."
+                                    state.takenOverByOtherDevice ->
+                                        "This seat session was opened on another device. Return to the lobby or reconnect here."
+                                    else -> state.tableLoadError.orEmpty()
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = PokerColors.TextPrimary,
@@ -784,24 +817,26 @@ fun TableScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                if (state.tableTerminated) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val ledgerTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
-                                            onOpenTableLedger(ledgerTarget, state.tableName)
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp),
-                                    ) {
-                                        Text("View Ledger", color = PokerColors.Gold, maxLines = 1)
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { viewModel.retryConnection() },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp),
-                                    ) {
-                                        Text(if (state.takenOverByOtherDevice) "Reconnect" else "Retry")
+                                if (!isTableEnded) {
+                                    if (state.tableTerminated) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val ledgerTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
+                                                onOpenTableLedger(ledgerTarget, state.tableName)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) {
+                                            Text("View Ledger", color = PokerColors.Gold, maxLines = 1)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { viewModel.retryConnection() },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) {
+                                            Text(if (state.takenOverByOtherDevice) "Reconnect" else "Retry")
+                                        }
                                     }
                                 }
                                 Button(
@@ -881,7 +916,12 @@ fun TableScreen(
             },
             onStandUp = {
                 heroSeatActionsOpen = false
-                viewModel.standUp()
+                if (state.isQuickSeat) {
+                    viewModel.leaveQuickSeatTable()
+                    onLeaveTable()
+                } else {
+                    viewModel.standUp()
+                }
             },
         )
     }
@@ -1037,6 +1077,9 @@ fun TableScreen(
             },
             onLeaveTable = {
                 settingsOpen = false
+                if (state.isQuickSeat) {
+                    viewModel.leaveQuickSeatTable()
+                }
                 onLeaveTable()
             },
         )
@@ -1684,10 +1727,10 @@ private fun TableTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(PokerColors.SurfaceDark)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+        IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Leave", tint = PokerColors.TextPrimary)
         }
         Column(
@@ -1696,13 +1739,33 @@ private fun TableTopBar(
                 .padding(end = 4.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            Text(
-                text = state.tableName,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = state.tableName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (state.isQuickSeat) {
+                    Text(
+                        text = "QUICK SEAT",
+                        color = PokerColors.Gold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(PokerColors.Gold.copy(alpha = 0.16f))
+                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1787,13 +1850,15 @@ private fun TableTopBar(
             }
         }
 
-        IconButton(onClick = onShareCode, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
-            Icon(
-                Icons.Default.Share,
-                contentDescription = "Share Table",
-                tint = PokerColors.Gold,
-                modifier = Modifier.size(18.dp),
-            )
+        if (!state.isQuickSeat) {
+            IconButton(onClick = onShareCode, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
+                Icon(
+                    Icons.Default.Share,
+                    contentDescription = "Share Table",
+                    tint = PokerColors.Gold,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
 
         IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
@@ -1925,8 +1990,8 @@ internal fun computeBetChipCenter(
         keepOutLeft = geom.cx - 122f
         keepOutRight = geom.cx + 122f
         val dualHalfH = minOf(106f, geom.ry * 0.84f).coerceAtLeast(82f)
-        val singleKeepOutTopOffset = if (geom.cy >= 215f) 74f else (geom.cy * 0.22f).coerceIn(38f, 60f)
-        val singleKeepOutBottomOffset = if (geom.cy >= 215f) 72f else (geom.cy * 0.28f).coerceIn(46f, 72f)
+        val singleKeepOutTopOffset = if (geom.cy >= 215f) 74f else (geom.cy * 0.24f).coerceIn(44f, 60f)
+        val singleKeepOutBottomOffset = if (geom.cy >= 215f) 56f else (geom.cy * 0.25f).coerceIn(44f, 56f)
         keepOutTop = geom.cy - (if (hasDualBoard) dualHalfH else singleKeepOutTopOffset)
         keepOutBottom = geom.cy + (if (hasDualBoard) dualHalfH + 4f else singleKeepOutBottomOffset)
     }
@@ -1934,7 +1999,10 @@ internal fun computeBetChipCenter(
     var bx: Float
     var by: Float
     val extraBottom = if (geom.compact) 16f else 14f
-    val seatHalfW = if (geom.compact) 32f else 42f
+    val seatHalfW = geom.badgeWidth / 2f
+    val visPillHalfW = if (geom.compact) 28f else 31f
+    val isMidSideNineMax = !isReplay && geom.compact && pos.visualSlot != 0 && kotlin.math.abs(dy) < geom.ry * 0.30f
+    val isUpperSideNineMax = !isReplay && geom.compact && pos.visualSlot != 0 && dy < 0f && !isMidSideNineMax && pos.centerY >= geom.cy * 0.50f && kotlin.math.abs(dx) >= geom.rx * 0.25f
     val seatVisualBottom = pos.bottom + extraBottom
     val hasTopCenter = !isReplay && geom.seats.any { other ->
         other.visualSlot != pos.visualSlot &&
@@ -1958,9 +2026,10 @@ internal fun computeBetChipCenter(
                 } else {
                     val heroAvatarHalfW = if (geom.compact) 21f else 27f
                     val maxClearY = pos.top - pillHalfH - 2f
+                    val heroVisualTop = pos.top - if (geom.compact) 14f else 10f
                     if (minClearY <= maxClearY) {
                         bx = geom.cx
-                        by = (pos.top - pillHalfH - 10f).coerceIn(minClearY, maxClearY)
+                        by = (heroVisualTop - pillHalfH - 6f).coerceIn(minClearY, maxClearY)
                     } else {
                         bx = (geom.cx + heroAvatarHalfW + pillHalfW + 3f).coerceAtMost(geom.cx * 2f - pillHalfW - 6f)
                         by = minClearY
@@ -1992,8 +2061,9 @@ internal fun computeBetChipCenter(
         }
         // Top-row corner/side seats (9-max slots 4/5 & 6-max slots 2/4): cleanly BELOW stack pill
         !isReplay && dy < 0f && pos.centerY < geom.cy * 0.50f -> {
-            bx = pos.centerX + if (dx > 0f) -6f else 6f
-            by = seatVisualBottom + pillHalfH + 4f
+            val inwardShift = if (geom.compact && !hasTopCenter) 18f else 6f
+            bx = pos.centerX + if (dx > 0f) -inwardShift else inwardShift
+            by = seatVisualBottom + pillHalfH + if (geom.compact) 2f else 4f
             if (hasTopCenter) {
                 val tc = geom.seats.firstOrNull { other ->
                     other.visualSlot != pos.visualSlot &&
@@ -2014,15 +2084,35 @@ internal fun computeBetChipCenter(
                 by = maxOf(seatVisualBottom + pillHalfH + 2f, keepOutTop - pillHalfH - 2f)
             }
         }
+        // 9-max Mid-Left / Mid-Right seats (slots 2/7): on single-board, place ABOVE-INWARD of the player
+        // in the open felt corner beside the POT pill and cleanly above the 5 community cards.
+        isMidSideNineMax -> {
+            if (!hasDualBoard) {
+                bx = if (dx < 0f) pos.centerX + seatHalfW + visPillHalfW else pos.centerX - seatHalfW - visPillHalfW
+                by = geom.cy - 24f
+            } else {
+                bx = if (dx < 0f) pos.centerX + seatHalfW + visPillHalfW + 2f else pos.centerX - seatHalfW - visPillHalfW - 2f
+                by = maxOf(pos.centerY + 16f, keepOutBottom + pillHalfH + 2f)
+            }
+        }
         // Mid-upper side seats (9-max slots 3/6): strictly inward beside avatar
         dy < 0f -> {
             if (isReplay) {
                 bx = geom.cx + dx * 0.48f
                 by = pos.centerY + 18f
             } else {
-                bx = if (dx < 0f) pos.centerX + seatHalfW + pillHalfW + 4f else pos.centerX - seatHalfW - pillHalfW - 4f
-                by = pos.centerY + 4f
+                bx = if (dx < 0f) pos.centerX + seatHalfW + visPillHalfW + 1f else pos.centerX - seatHalfW - visPillHalfW - 1f
+                by = if (isUpperSideNineMax && !hasDualBoard) {
+                    minOf(geom.cy - 52f, maxOf(134f, maxOf(pos.centerY + 24f, keepOutTop - pillHalfH - 2f)))
+                } else {
+                    minOf(keepOutTop - pillHalfH - 2f, pos.centerY + if (geom.compact) 20f else 4f)
+                }
             }
+        }
+        // 9-max lower corner seats (slots 1/8, e.g. Kenji/Sofia): place above-inward of avatar (clearing hole cards & forming an arc with Hero)
+        !isReplay && geom.compact && pos.visualSlot != 0 && pos.centerY > geom.cy * 1.4f && (pos.top - pillHalfH - 1f) >= (keepOutBottom + pillHalfH + 2f) -> {
+            bx = pos.centerX + if (dx < 0f) 54f else -54f
+            by = maxOf(keepOutBottom + pillHalfH + 2f, pos.top - pillHalfH - 1f)
         }
         // Lower side seats (6-max slots 1/5) when open felt exists ABOVE avatar
         !isReplay && !geom.compact && pos.centerY > geom.cy * 1.4f && (pos.top - pillHalfH - 4f) >= (keepOutBottom + pillHalfH + 2f) -> {
@@ -2045,7 +2135,7 @@ internal fun computeBetChipCenter(
                 bx = geom.cx + dx * 0.45f
                 by = pos.centerY + 14f
             } else {
-                bx = if (dx < 0f) pos.centerX + seatHalfW + pillHalfW + 4f else pos.centerX - seatHalfW - pillHalfW - 4f
+                bx = if (dx < 0f) pos.centerX + seatHalfW + visPillHalfW + 2f else pos.centerX - seatHalfW - visPillHalfW - 2f
                 by = if (pos.centerY > geom.cy * 1.4f) pos.centerY - 10f else pos.centerY - 8f
             }
         }
@@ -2058,17 +2148,18 @@ internal fun computeBetChipCenter(
 
     // Dynamic keep-out push: if the wager pill would intersect the POT/board/banner zone,
     // push it cleanly above (for upper seats) or below (for lower/mid seats) the keep-out band.
+    val inSingleBoardPotCorner = (isMidSideNineMax || isUpperSideNineMax) && !hasDualBoard
     val hitsX = (bx + pillHalfW) > keepOutLeft && (bx - pillHalfW) < keepOutRight
     val hitsY = (by + pillHalfH) > keepOutTop && (by - pillHalfH) < keepOutBottom
-    if (hitsX && hitsY) {
+    if (!inSingleBoardPotCorner && hitsX && hitsY) {
         if (isReplay && pos.visualSlot == 0) {
             bx = (pos.left - pillHalfW - 6f).coerceAtLeast(pillHalfW + 4f)
             by = pos.centerY
         } else if (pos.visualSlot != 0) {
             by = if (pos.centerY < geom.cy) {
-                keepOutTop - pillHalfH - (if (isReplay) 3f else 6f)
+                keepOutTop - pillHalfH - (if (isReplay) 3f else 4f)
             } else {
-                minOf(geom.cy * 2f - pillHalfH - 4f, keepOutBottom + pillHalfH + (if (isReplay) 3f else 6f))
+                minOf(geom.cy * 2f - pillHalfH - 4f, keepOutBottom + pillHalfH + (if (isReplay) 3f else 2f))
             }
         }
     }
@@ -2077,16 +2168,17 @@ internal fun computeBetChipCenter(
     if (!isReplay && pos.visualSlot != 0) {
         val ownLeft = pos.centerX - seatHalfW
         val ownRight = pos.centerX + seatHalfW
-        val overlapsOwn = (bx + pillHalfW) > ownLeft &&
-            (bx - pillHalfW) < ownRight &&
+        val ownVisualBottom = if (isMidSideNineMax) pos.bottom + 2f else seatVisualBottom
+        val overlapsOwn = (bx + visPillHalfW) > ownLeft &&
+            (bx - visPillHalfW) < ownRight &&
             (by + pillHalfH) > pos.top &&
-            (by - pillHalfH) < seatVisualBottom
+            (by - pillHalfH) < ownVisualBottom
         if (overlapsOwn) {
             if (kotlin.math.abs(dx) < geom.rx * 0.25f) {
-                val candX = ownRight + pillHalfW + 4f
-                bx = if (candX + pillHalfW <= geom.cx * 2f - 4f) candX else (ownLeft - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f)
+                val candX = ownRight + visPillHalfW + 4f
+                bx = if (candX + pillHalfW <= geom.cx * 2f - 4f) candX else (ownLeft - visPillHalfW - 4f).coerceAtLeast(pillHalfW + 4f)
             } else {
-                val inwardX = if (dx < 0f) ownRight + pillHalfW + 4f else ownLeft - pillHalfW - 4f
+                val inwardX = if (dx < 0f) ownRight + visPillHalfW + 3f else ownLeft - visPillHalfW - 3f
                 val hitsInwardBoard = (inwardX + pillHalfW) > keepOutLeft &&
                     (inwardX - pillHalfW) < keepOutRight &&
                     (by + pillHalfH) > keepOutTop &&
@@ -2094,8 +2186,25 @@ internal fun computeBetChipCenter(
                 bx = if (!hitsInwardBoard) {
                     inwardX.coerceIn(pillHalfW + 4f, (geom.cx * 2f - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f))
                 } else {
-                    val altX = if (dx < 0f) (ownLeft - pillHalfW - 4f) else (ownRight + pillHalfW + 4f)
+                    val altX = if (dx < 0f) (ownLeft - visPillHalfW - 3f) else (ownRight + visPillHalfW + 3f)
                     altX.coerceIn(pillHalfW + 4f, (geom.cx * 2f - pillHalfW - 4f).coerceAtLeast(pillHalfW + 4f))
+                }
+            }
+        }
+    }
+
+    if (!isReplay && pos.visualSlot != 0 && dy > 0f && !inSingleBoardPotCorner) {
+        val hero = geom.seats.firstOrNull { it.visualSlot == 0 }
+        if (hero != null) {
+            val heroMinClearY = keepOutBottom + pillHalfH + 2f
+            val heroMaxClearY = hero.top - pillHalfH - 2f
+            if (heroMinClearY <= heroMaxClearY) {
+                val heroVisualTop = hero.top - if (geom.compact) 14f else 10f
+                val heroChipY = (heroVisualTop - pillHalfH - 6f).coerceIn(heroMinClearY, heroMaxClearY)
+                val hitsHeroChipX = (bx + visPillHalfW) > (geom.cx - visPillHalfW) && (bx - visPillHalfW) < (geom.cx + visPillHalfW)
+                val hitsHeroChipY = kotlin.math.abs(by - heroChipY) < (pillHalfH * 2f + 2f)
+                if (hitsHeroChipX && hitsHeroChipY) {
+                    by = (heroChipY + pillHalfH * 2f + 4f).coerceAtMost(geom.cy * 2f - pillHalfH - 4f)
                 }
             }
         }
@@ -2115,7 +2224,7 @@ internal fun computeSeatRingGeometry(
 ): SeatRingGeometry {
     val seatCount = totalSeats.coerceAtLeast(2)
     val compact = seatCount >= 7
-    val badgeW = badgeWidthOverride ?: if (compact) 64f else 84f
+    val badgeW = badgeWidthOverride ?: if (compact) 64f else if (widthDp < 400f) 74f else 84f
     val badgeH = badgeHeightOverride ?: if (compact) 56f else 78f
     val halfW = badgeW / 2f
     val halfH = badgeH / 2f
@@ -2140,12 +2249,12 @@ internal fun computeSeatRingGeometry(
             0.50f to 0.13f, // Opponent (top)
         )
         6 -> listOf(
-            0.50f to 0.92f, // Slot 0: Hero (bottom)
-            0.13f to 0.82f, // Slot 1: Lower-Left (below board)
-            0.13f to 0.19f, // Slot 2: Upper-Left (above board)
+            0.50f to 0.91f, // Slot 0: Hero (bottom)
+            0.11f to 0.69f, // Slot 1: Lower-Left (even hexagonal spacing, clears board & chat FAB)
+            0.11f to 0.31f, // Slot 2: Upper-Left (even hexagonal spacing, clears board)
             0.50f to 0.10f, // Slot 3: Top-Center
-            0.87f to 0.19f, // Slot 4: Upper-Right (above board)
-            0.87f to 0.82f, // Slot 5: Lower-Right (below board)
+            0.89f to 0.31f, // Slot 4: Upper-Right (even hexagonal spacing, clears board)
+            0.89f to 0.69f, // Slot 5: Lower-Right (even hexagonal spacing, clears board & chat FAB)
         )
         9 -> listOf(
             0.50f to 0.91f, // Slot 0: Hero (bottom)
@@ -2232,7 +2341,7 @@ private fun PortraitPokerFelt(
             heightDp = hDp,
             totalSeats = totalSeats,
             edgeMarginDp = 14f,
-            bottomMarginDp = 34f,
+            bottomMarginDp = if (totalSeats >= 7) 26f else if (hDp < 380f) 20f else 24f,
         )
 
         val actingSeat = state.actingSeat
@@ -2288,46 +2397,51 @@ private fun PortraitPokerFelt(
 
         // Draw wider full-bleed portrait stadium oval felt + wood rail + rotating acting spotlight cone
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val padX = size.width * 0.065f
-            val padY = size.height * 0.045f
-            val ovalW = size.width - padX * 2f
-            val ovalH = size.height - padY * 2f
-            val corner = minOf(ovalW, ovalH) * 0.46f
+            val padX = size.width * (if (geom.compact) 0.105f else 0.145f)
+            val padTop = size.height * (if (geom.compact) 0.085f else 0.115f)
+            val padBottom = size.height * (if (geom.compact) 0.125f else 0.165f)
+            val ovalW = (size.width - padX * 2f).coerceAtLeast(20f)
+            val ovalH = (size.height - padTop - padBottom).coerceAtLeast(20f)
+            val corner = minOf(ovalW, ovalH) * 0.42f
+            val railPx = 7.dp.toPx()
+            val trimPx = 2.dp.toPx()
+            val trimStrokePx = 1.5.dp.toPx()
+            val insetPx = 11.dp.toPx()
+            val feltCenterY = padTop + ovalH / 2f
 
             // Outer rail
             drawRoundRect(
                 color = PokerColors.RailWood,
-                topLeft = Offset(padX - 14f, padY - 14f),
-                size = Size(ovalW + 28f, ovalH + 28f),
-                cornerRadius = CornerRadius(corner + 14f, corner + 14f),
+                topLeft = Offset(padX - railPx, padTop - railPx),
+                size = Size(ovalW + railPx * 2f, ovalH + railPx * 2f),
+                cornerRadius = CornerRadius(corner + railPx, corner + railPx),
             )
             // Gold trim
             drawRoundRect(
                 color = PokerColors.GoldSoft,
-                topLeft = Offset(padX - 4f, padY - 4f),
-                size = Size(ovalW + 8f, ovalH + 8f),
-                cornerRadius = CornerRadius(corner + 4f, corner + 4f),
-                style = Stroke(width = 3f),
+                topLeft = Offset(padX - trimPx, padTop - trimPx),
+                size = Size(ovalW + trimPx * 2f, ovalH + trimPx * 2f),
+                cornerRadius = CornerRadius(corner + trimPx, corner + trimPx),
+                style = Stroke(width = trimStrokePx),
             )
             // Felt radial fill
             drawRoundRect(
                 brush = Brush.radialGradient(
                     colors = listOf(PokerColors.FeltCenter, PokerColors.FeltEdge),
-                    center = Offset(size.width / 2f, size.height / 2f),
+                    center = Offset(size.width / 2f, feltCenterY),
                     radius = maxOf(ovalW, ovalH) * 0.65f,
                 ),
-                topLeft = Offset(padX, padY),
+                topLeft = Offset(padX, padTop),
                 size = Size(ovalW, ovalH),
                 cornerRadius = CornerRadius(corner, corner),
             )
             // Subtle inner betting line ring for casino felt depth
-            val inset = 22f
-            if (ovalW > inset * 3f && ovalH > inset * 3f) {
+            if (ovalW > insetPx * 3f && ovalH > insetPx * 3f) {
                 drawRoundRect(
                     color = Color(0x1AD9B25F),
-                    topLeft = Offset(padX + inset, padY + inset),
-                    size = Size(ovalW - inset * 2f, ovalH - inset * 2f),
-                    cornerRadius = CornerRadius((corner - inset).coerceAtLeast(12f), (corner - inset).coerceAtLeast(12f)),
+                    topLeft = Offset(padX + insetPx, padTop + insetPx),
+                    size = Size(ovalW - insetPx * 2f, ovalH - insetPx * 2f),
+                    cornerRadius = CornerRadius((corner - insetPx).coerceAtLeast(10f), (corner - insetPx).coerceAtLeast(10f)),
                     style = Stroke(width = 1.5f),
                 )
             }
@@ -2337,16 +2451,16 @@ private fun PortraitPokerFelt(
                     addRoundRect(
                         RoundRect(
                             left = padX,
-                            top = padY,
+                            top = padTop,
                             right = padX + ovalW,
-                            bottom = padY + ovalH,
+                            bottom = padTop + ovalH,
                             cornerRadius = CornerRadius(corner, corner),
                         ),
                     )
                 }
                 clipPath(feltClip) {
                     val cx = size.width / 2f
-                    val cy = size.height / 2f
+                    val cy = feltCenterY
                     val spread = 0.38f
                     val reach = hypot(ovalW, ovalH) * 0.62f
                     val leftPt = Offset(
@@ -2521,14 +2635,14 @@ private fun PortraitPokerFelt(
             val boardCardW = when {
                 hasDualBoard && (isCompactW || isCompactH) -> 28.dp
                 hasDualBoard -> 34.dp
-                isCompactW || isCompactH -> 34.dp
-                else -> 40.dp
+                isCompactW || isCompactH -> 36.dp
+                else -> 42.dp
             }
             val boardCardH = when {
                 hasDualBoard && (isCompactW || isCompactH) -> 40.dp
                 hasDualBoard -> 48.dp
-                isCompactW || isCompactH -> 48.dp
-                else -> 56.dp
+                isCompactW || isCompactH -> 52.dp
+                else -> 60.dp
             }
             val winCardsA = state.winningCardsBoardA
             val hasWinComboA = winCardsA.isNotEmpty()
@@ -2908,54 +3022,59 @@ private fun PortraitPokerFelt(
             Box(
                 modifier = Modifier
                     .offset(x = pos.left.dp, y = pos.top.dp)
-                    .width(geom.badgeWidth.dp)
+                    .size(width = geom.badgeWidth.dp, height = geom.badgeHeight.dp)
                     .zIndex(if (state.actingSeat == seat.seat) 10f else 1f),
                 contentAlignment = Alignment.Center,
             ) {
-                SeatNode(
-                    seat = seat,
-                    seatCenterX = pos.centerX,
-                    seatTopY = pos.top,
-                    arenaWidth = wDp,
-                    isHero = isHeroSeat,
-                    heroAlreadySeated = state.heroSeat != null,
-                    canManage = canManage,
-                    hasActiveActor = hasActiveActor,
-                    isLeftSide = isLeftSide,
-                    isRightSide = isRightSide,
-                    isDealer = state.dealerSeat == seat.seat && state.street != Street.WAITING,
-                    isSmallBlind = sbSeat == seat.seat && state.street != Street.WAITING,
-                    isBigBlind = bbSeat == seat.seat && state.street != Street.WAITING,
-                    isActing = state.actingSeat == seat.seat,
-                    isDisconnectGrace = state.actingSeat == seat.seat && state.isDisconnectGrace,
-                    isTimebankActive = state.actingSeat == seat.seat && state.isTimebankActive,
-                    actionClockActive = state.street !in listOf(Street.WAITING, Street.SHOWDOWN) && state.turnTotalMs > 0,
-                    turnRemainingMs = if (state.actingSeat == seat.seat) state.turnRemainingMs else 0,
-                    turnProgress = if (state.actingSeat == seat.seat && state.turnTotalMs > 0) {
-                        (state.turnRemainingMs.toFloat() / state.turnTotalMs.toFloat()).coerceIn(0f, 1f)
-                    } else 0f,
-                    wonAmount = seatWonAmounts[seat.seat] ?: 0L,
-                    winningCards = if (seat.seat in state.winningSeatIndices) state.winningCardsAll else emptySet(),
-                    bigBlind = state.bigBlind.coerceAtLeast(1L),
-                    displayPrefs = displayPrefs,
-                    reactionText = state.seatReactions[seat.seat],
-                    actionBadge = state.seatActionBadges[seat.seat],
-                    ritChoice = if (state.ritOffered) state.ritChoices[seat.seat] else null,
-                    heroShownCards = if (state.heroSeat?.seat == seat.seat) {
-                        val mask = computeShowMuckRevealedMask(state)
-                        if (mask != 0) {
-                            seat.holeCards.filterIndexed { idx, _ -> (mask and (1 shl idx)) != 0 }
+                Box(
+                    modifier = Modifier.wrapContentSize(unbounded = true),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SeatNode(
+                        seat = seat,
+                        seatCenterX = pos.centerX,
+                        seatTopY = pos.top,
+                        arenaWidth = wDp,
+                        isHero = isHeroSeat,
+                        heroAlreadySeated = state.heroSeat != null,
+                        canManage = canManage,
+                        hasActiveActor = hasActiveActor,
+                        isLeftSide = isLeftSide,
+                        isRightSide = isRightSide,
+                        isDealer = state.dealerSeat == seat.seat && state.street != Street.WAITING,
+                        isSmallBlind = sbSeat == seat.seat && state.street != Street.WAITING,
+                        isBigBlind = bbSeat == seat.seat && state.street != Street.WAITING,
+                        isActing = state.actingSeat == seat.seat,
+                        isDisconnectGrace = state.actingSeat == seat.seat && state.isDisconnectGrace,
+                        isTimebankActive = state.actingSeat == seat.seat && state.isTimebankActive,
+                        actionClockActive = state.street !in listOf(Street.WAITING, Street.SHOWDOWN) && state.turnTotalMs > 0,
+                        turnRemainingMs = if (state.actingSeat == seat.seat) state.turnRemainingMs else 0,
+                        turnProgress = if (state.actingSeat == seat.seat && state.turnTotalMs > 0) {
+                            (state.turnRemainingMs.toFloat() / state.turnTotalMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f,
+                        wonAmount = seatWonAmounts[seat.seat] ?: 0L,
+                        winningCards = if (seat.seat in state.winningSeatIndices) state.winningCardsAll else emptySet(),
+                        bigBlind = state.bigBlind.coerceAtLeast(1L),
+                        displayPrefs = displayPrefs,
+                        reactionText = state.seatReactions[seat.seat],
+                        actionBadge = state.seatActionBadges[seat.seat],
+                        ritChoice = if (state.ritOffered) state.ritChoices[seat.seat] else null,
+                        heroShownCards = if (state.heroSeat?.seat == seat.seat) {
+                            val mask = computeShowMuckRevealedMask(state)
+                            if (mask != 0) {
+                                seat.holeCards.filterIndexed { idx, _ -> (mask and (1 shl idx)) != 0 }
+                            } else {
+                                emptyList()
+                            }
                         } else {
                             emptyList()
-                        }
-                    } else {
-                        emptyList()
-                    },
-                    compact = geom.compact,
-                    onTapEmpty = { onTapEmptySeat(seat.seat) },
-                    onTapHero = onTapHeroSeat,
-                    onTapOpponent = { onTapOpponentSeat(seat) },
-                )
+                        },
+                        compact = geom.compact,
+                        onTapEmpty = { onTapEmptySeat(seat.seat) },
+                        onTapHero = onTapHeroSeat,
+                        onTapOpponent = { onTapOpponentSeat(seat) },
+                    )
+                }
             }
         }
 
@@ -3269,13 +3388,17 @@ private fun SeatNode(
                 }
             }
 
-            // Crisp Nameplate & Stack kept centered under the avatar so side seat nameplates
-            // never intrude inward toward the center community board.
+            // Nameplate & Stack (aligned outward on side seats so they never intrude into center boards)
+            val nameplateOffsetX = when {
+                isLeftSide -> (-4).dp
+                isRightSide -> 4.dp
+                else -> 0.dp
+            }
             Column(
                 modifier = Modifier
                     .wrapContentWidth(unbounded = true)
-                    .widthIn(min = if (compact) 58.dp else 66.dp, max = if (compact) 90.dp else 98.dp)
-                    .offset(y = (-4).dp)
+                    .widthIn(min = if (compact) 58.dp else 66.dp, max = if (compact) 76.dp else 86.dp)
+                    .offset(x = nameplateOffsetX, y = (-4).dp)
                     .then(
                         if (isActing) {
                             Modifier.shadow(elevation = 6.dp, shape = RoundedCornerShape(8.dp), ambientColor = timerColor, spotColor = timerColor)
@@ -6124,7 +6247,7 @@ private fun TableGameSettingsBottomSheet(
                     onSave(variant, sb, bb, ante, minB, maxB, allowUtg, allowMississippi, requireApproval) { res ->
                         saving = false
                         res.onSuccess { onDismiss() }
-                            .onFailure { err -> errorMsg = err.message ?: "Failed to save settings" }
+                            .onFailure { err -> errorMsg = err.userFriendlyMessage("Failed to save settings") }
                     }
                 },
                 enabled = !saving,

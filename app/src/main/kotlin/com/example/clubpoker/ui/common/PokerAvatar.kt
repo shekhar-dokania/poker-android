@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.common
 
+import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -402,7 +403,7 @@ fun AvatarPickerBottomSheet(
                             errorMsg = null
                             onSaveProfile(trimmedName, selectedId)
                                 .onSuccess { onDismiss() }
-                                .onFailure { err -> errorMsg = err.message ?: "Failed to save profile" }
+                                .onFailure { err -> errorMsg = err.userFriendlyMessage("Failed to save profile") }
                             saving = false
                         }
                     },
@@ -484,7 +485,7 @@ fun AvatarPickerBottomSheet(
                             errorMsg = null
                             onDeleteAccount()
                                 .onSuccess { onDismiss() }
-                                .onFailure { err -> errorMsg = err.message ?: "Failed to delete account" }
+                                .onFailure { err -> errorMsg = err.userFriendlyMessage("Failed to delete account") }
                             deleting = false
                         }
                     },

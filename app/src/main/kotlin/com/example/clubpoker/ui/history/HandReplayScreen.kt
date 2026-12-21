@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.history
 
+import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
@@ -152,7 +153,16 @@ fun HandReplayScreen(
                     isPlaying = loaded.timeline.isNotEmpty()
                 }
                 .onFailure { err ->
-                    errorMessage = err.message ?: "Failed to load hand replay"
+                    val raw = err.message.orEmpty()
+                    val isNotFound = raw.contains("404") ||
+                        raw.contains("not_found", ignoreCase = true) ||
+                        raw.contains("hand not found", ignoreCase = true) ||
+                        raw.contains("table not found", ignoreCase = true)
+                    errorMessage = if (isNotFound) {
+                        "This table has ended and this hand replay is no longer available."
+                    } else {
+                        raw.ifBlank { "Failed to load hand replay" }
+                    }
                 }
             loading = false
         }
@@ -1117,7 +1127,7 @@ internal fun ShareHandBottomSheet(
                             val cleanPath = if (resp.path.startsWith("/")) resp.path else "/h/${resp.slug}"
                             shareUrl = "$cleanBase$cleanPath"
                         }.onFailure { err ->
-                            error = err.message ?: "Failed to create share link"
+                            error = err.userFriendlyMessage("Failed to create share link")
                         }
                         generating = false
                     }

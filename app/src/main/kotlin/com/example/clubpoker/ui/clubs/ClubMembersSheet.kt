@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.clubs
 
+import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,7 +91,7 @@ fun ClubMembersSheet(
                     pendingRequests = res.pendingRequests
                 }
                 .onFailure { err ->
-                    errorMessage = err.message ?: "Failed to load members"
+                    errorMessage = err.userFriendlyMessage("Failed to load members")
                 }
             loading = false
         }
@@ -205,7 +206,7 @@ fun ClubMembersSheet(
                                                     busyUserId = req.userId
                                                     api.approveClubRequest(session.serverUrl, session.accessToken, club.clubId, req.userId)
                                                         .onSuccess { loadRoster() }
-                                                        .onFailure { errorMessage = it.message }
+                                                        .onFailure { errorMessage = it.userFriendlyMessage("Action failed") }
                                                     busyUserId = null
                                                 }
                                             },
@@ -223,7 +224,7 @@ fun ClubMembersSheet(
                                                     busyUserId = req.userId
                                                     api.rejectClubRequest(session.serverUrl, session.accessToken, club.clubId, req.userId)
                                                         .onSuccess { loadRoster() }
-                                                        .onFailure { errorMessage = it.message }
+                                                        .onFailure { errorMessage = it.userFriendlyMessage("Action failed") }
                                                     busyUserId = null
                                                 }
                                             },
@@ -388,7 +389,7 @@ fun ClubMembersSheet(
                             busyUserId = toRemove.userId
                             api.removeClubMember(session.serverUrl, session.accessToken, club.clubId, toRemove.userId)
                                 .onSuccess { loadRoster() }
-                                .onFailure { errorMessage = it.message }
+                                .onFailure { errorMessage = it.userFriendlyMessage("Action failed") }
                             busyUserId = null
                         }
                     },
@@ -436,7 +437,7 @@ fun ClubMembersSheet(
                             }
                             call
                                 .onSuccess { loadRoster() }
-                                .onFailure { errorMessage = it.message }
+                                .onFailure { errorMessage = it.userFriendlyMessage("Action failed") }
                             busyUserId = null
                         }
                     },

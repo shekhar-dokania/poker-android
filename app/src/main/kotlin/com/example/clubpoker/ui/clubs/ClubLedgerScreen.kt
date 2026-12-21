@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.clubs
 
+import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -154,7 +155,7 @@ fun ClubLedgerScreen(
                     ledgerData = parseClubLedgerCsv(rawCsv)
                 }
                 .onFailure { err ->
-                    errorMessage = err.message ?: "Failed to load club ledger"
+                    errorMessage = err.userFriendlyMessage("Failed to load club ledger")
                 }
             loading = false
         }
@@ -687,7 +688,7 @@ fun ClubLedgerScreen(
                                                             }
                                                             context.startActivity(Intent.createChooser(shareIntent, "Share Scorecard"))
                                                         }.onFailure { err ->
-                                                            errorMessage = err.message ?: "Unable to share scorecard"
+                                                            errorMessage = err.userFriendlyMessage("Unable to share scorecard")
                                                         }
                                                     }
                                                 },
@@ -779,7 +780,7 @@ fun ClubLedgerScreen(
                                 .onFailure { err ->
                                     closingCycle = false
                                     showEndCycleDialog = false
-                                    errorMessage = err.message ?: "Failed to close settlement cycle"
+                                    errorMessage = err.userFriendlyMessage("Failed to close settlement cycle")
                                 }
                         }
                     },

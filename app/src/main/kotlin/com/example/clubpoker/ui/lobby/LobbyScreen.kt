@@ -1,5 +1,10 @@
 package com.example.clubpoker.ui.lobby
 
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
@@ -167,6 +173,8 @@ fun LobbyScreen(
     recentCodes: List<String>,
     recentTables: List<RecentTableEntry> = emptyList(),
     unreadNotificationsCount: Int = 0,
+    lobbyNotice: String? = null,
+    onDismissLobbyNotice: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onProfileUpdated: (String, String?) -> Unit = { _, _ -> },
     onOpenTable: (tableIdOrCode: String, roomCode: String?, tableName: String?, numericTableId: Long?) -> Unit,
@@ -176,6 +184,7 @@ fun LobbyScreen(
     onOpenGrievance: () -> Unit = {},
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onTableClosed: (tableId: Long) -> Unit = {},
     onSwitchServer: (targetServerUrl: String) -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: suspend () -> Result<Unit> = { Result.failure(IllegalStateException("Not configured")) },
@@ -184,6 +193,7 @@ fun LobbyScreen(
     var walletCenti by remember { mutableStateOf<Long?>(null) }
     var myClubs by remember { mutableStateOf<List<com.example.clubpoker.data.ClubSummary>>(emptyList()) }
     var showAccountMenu by remember { mutableStateOf(false) }
+    var infoNotice by remember { mutableStateOf<String?>(null) }
     var activeTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
     var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
     var showTerminatedTab by remember { mutableStateOf(false) }
@@ -191,6 +201,13 @@ fun LobbyScreen(
     var joinError by remember { mutableStateOf<String?>(null) }
     var joining by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
+    var showQuickSeatSheet by remember { mutableStateOf(false) }
+    var quickSeatVariant by remember { mutableStateOf("NLH") }
+    var quickSeatMaxSeats by remember { mutableStateOf(9) }
+    var launchingQuickSeat by remember { mutableStateOf(false) }
+    var quickSeatLookupActive by remember { mutableStateOf(false) }
+    var quickSeatLookupDurationMs by remember { mutableStateOf(4_500L) }
+    var quickSeatLaunchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showSwitchServerDialog by remember { mutableStateOf(false) }
     var nameTapCount by remember { mutableStateOf(0) }
@@ -228,7 +245,7 @@ fun LobbyScreen(
                 }
             api.listActiveTables(session.serverUrl, session.accessToken)
                 .onSuccess { activeTables = it }
-                .onFailure { statusError = it.message }
+                .onFailure { statusError = it.userFriendlyMessage("Unable to refresh tables") }
             api.listTerminatedTables(session.serverUrl, session.accessToken)
                 .onSuccess { terminatedTables = it }
             api.listClubs(session.serverUrl, session.accessToken)
@@ -269,6 +286,47 @@ fun LobbyScreen(
                             "You do not have access to table '$code'."
                         else -> msg.ifBlank { "Unable to join '$code'" }
                     }
+                }
+        }
+    }
+
+    fun launchQuickSeat(
+        variant: String = quickSeatVariant,
+        maxSeats: Int = 9,
+        forceSwitch: Boolean = false,
+    ) {
+        if (launchingQuickSeat) return
+        val existing = activeTables.firstOrNull { it.isQuickSeat }
+        if (existing != null && !forceSwitch) {
+            showQuickSeatSheet = false
+            onOpenTable(existing.tableId.toString(), null, existing.tableName, existing.tableId)
+            return
+        }
+        launchingQuickSeat = true
+        statusError = null
+        infoNotice = null
+        onDismissLobbyNotice()
+        showQuickSeatSheet = false
+        val durationMs = kotlin.random.Random.nextLong(4_000L, 6_801L)
+        quickSeatLookupDurationMs = durationMs
+        quickSeatLookupActive = true
+        quickSeatLaunchJob = scope.launch {
+            val result = coroutineScope {
+                val apiDeferred = async {
+                    api.launchQuickSeatTable(session.serverUrl, session.accessToken, variant, maxSeats)
+                }
+                delay(durationMs)
+                apiDeferred.await()
+            }
+            quickSeatLaunchJob = null
+            launchingQuickSeat = false
+            quickSeatLookupActive = false
+            result
+                .onSuccess { created ->
+                    onOpenTable(created.tableId.toString(), null, created.tableName, created.tableId)
+                }
+                .onFailure { err ->
+                    statusError = err.userFriendlyMessage("Unable to open Quick Seat table")
                 }
         }
     }
@@ -394,6 +452,93 @@ fun LobbyScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { Spacer(modifier = Modifier.height(4.dp)) }
+
+            // Featured Quick Seat card for new players with no clubs or live tables yet
+            if (myClubs.isEmpty() && activeTables.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.FeltCenter),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.5.dp, PokerColors.Gold.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "Quick Seat",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PokerColors.TextPrimary,
+                                )
+                                Text(
+                                    text = "Jump straight into a 10/20 table — no invite needed",
+                                    fontSize = 12.5.sp,
+                                    color = PokerColors.Gold,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf("NLH", "PLO4", "ROE").forEach { v ->
+                                    FilterChip(
+                                        selected = quickSeatVariant == v,
+                                        onClick = { quickSeatVariant = v },
+                                        label = { Text(v, fontWeight = FontWeight.Bold) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PokerColors.Gold,
+                                            selectedLabelColor = Color(0xFF1A1304),
+                                            containerColor = PokerColors.SurfaceDark,
+                                            labelColor = PokerColors.TextPrimary,
+                                        ),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(6 to "6-Max", 9 to "9-Max", 2 to "Heads-Up").forEach { (seats, label) ->
+                                    FilterChip(
+                                        selected = quickSeatMaxSeats == seats,
+                                        onClick = { quickSeatMaxSeats = seats },
+                                        label = { Text(label, fontWeight = FontWeight.SemiBold) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PokerColors.EmeraldAction,
+                                            selectedLabelColor = Color.White,
+                                            containerColor = PokerColors.SurfaceDark,
+                                            labelColor = PokerColors.TextPrimary,
+                                        ),
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { launchQuickSeat() },
+                                enabled = !launchingQuickSeat,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = Color(0xFF1A1304),
+                                ),
+                            ) {
+                                Text(
+                                    text = if (launchingQuickSeat) "Seating you…" else "Play Now",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 15.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // 1-Tap My Clubs Strip
             item {
@@ -579,71 +724,174 @@ fun LobbyScreen(
                 ) {
                     HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.75f))
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(PokerColors.Gold.copy(alpha = 0.14f))
-                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            PokerTableIcon()
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PokerTableIcon()
+                            }
+                            Text(
+                                text = "Tables",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                color = PokerColors.TextPrimary,
+                            )
                         }
-                        Text(
-                            text = "Tables",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp,
-                            color = PokerColors.TextPrimary,
-                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                    Button(
-                        onClick = { showCreateSheet = true },
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PokerColors.Gold,
-                            contentColor = Color(0xFF1A1304),
-                        ),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Host Table", fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            joinError = null
-                            val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-                                ?.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
-                            if (joinCode.isBlank() && clip.length in 5..8 && clip.all { it.isLetterOrDigit() }) {
-                                joinCode = clip.uppercase()
+                        Button(
+                            onClick = { showCreateSheet = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(60.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PokerColors.Gold,
+                                contentColor = Color(0xFF1A1304),
+                            ),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Host Table",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
-                            showJoinDialog = true
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.5.dp, PokerColors.EmeraldAction),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VpnKey,
-                            contentDescription = null,
-                            tint = PokerColors.SignalGood,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Join Code", color = PokerColors.SignalGood, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                joinError = null
+                                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                    ?.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+                                if (joinCode.isBlank() && clip.length in 5..8 && clip.all { it.isLetterOrDigit() }) {
+                                    joinCode = clip.uppercase()
+                                }
+                                showJoinDialog = true
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(60.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                            border = BorderStroke(1.5.dp, PokerColors.EmeraldAction),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VpnKey,
+                                    contentDescription = null,
+                                    tint = PokerColors.SignalGood,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Text(
+                                    text = "Join Code",
+                                    color = PokerColors.SignalGood,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val existing = activeTables.firstOrNull { it.isQuickSeat }
+                                if (existing != null) {
+                                    onOpenTable(existing.tableId.toString(), null, existing.tableName, existing.tableId)
+                                } else {
+                                    showQuickSeatSheet = true
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(60.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PokerColors.EmeraldAction,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Quick Seat",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            val activeNotice = infoNotice ?: lobbyNotice
+            if (activeNotice != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = activeNotice,
+                                color = PokerColors.Gold,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "×",
+                                color = PokerColors.TextMuted,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable {
+                                        infoNotice = null
+                                        onDismissLobbyNotice()
+                                    }
+                                    .padding(horizontal = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -871,6 +1119,14 @@ fun LobbyScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
+                                } else if (table.isQuickSeat) {
+                                    Text(
+                                        text = "Quick Seat",
+                                        color = PokerColors.Gold,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
                                 } else {
                                     Text(
                                         text = "Private Table",
@@ -1094,6 +1350,107 @@ fun LobbyScreen(
         )
     }
 
+    if (showQuickSeatSheet) {
+        val qsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val existingQuickSeat = activeTables.firstOrNull { it.isQuickSeat }
+        ModalBottomSheet(
+            onDismissRequest = { if (!launchingQuickSeat) showQuickSeatSheet = false },
+            sheetState = qsSheetState,
+            containerColor = PokerColors.SurfaceDark,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Quick Seat",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PokerColors.TextPrimary,
+                    )
+                    if (existingQuickSeat != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = {
+                                showQuickSeatSheet = false
+                                onOpenTable(
+                                    existingQuickSeat.tableId.toString(),
+                                    null,
+                                    existingQuickSeat.tableName,
+                                    existingQuickSeat.tableId,
+                                )
+                            },
+                            enabled = !launchingQuickSeat,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PokerColors.EmeraldAction,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(
+                                text = "Resume ${existingQuickSeat.tableName}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Or switch to another table (leaves current)",
+                            fontSize = 12.sp,
+                            color = PokerColors.TextMuted,
+                        )
+                    } else {
+                        Text(
+                            text = "Jump straight into a 10/20 table — no invite needed",
+                            fontSize = 12.5.sp,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("NLH", "PLO4", "ROE").forEach { v ->
+                        FilterChip(
+                            selected = quickSeatVariant == v,
+                            onClick = { quickSeatVariant = v },
+                            label = { Text(v, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.Gold,
+                                selectedLabelColor = Color(0xFF1A1304),
+                                containerColor = PokerColors.DeepBg,
+                                labelColor = PokerColors.TextPrimary,
+                            ),
+                        )
+                    }
+                }
+                Button(
+                    onClick = { launchQuickSeat(variant = quickSeatVariant, maxSeats = 9, forceSwitch = true) },
+                    enabled = !launchingQuickSeat,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                ) {
+                    Text(
+                        text = if (launchingQuickSeat) "Seating you…" else "Play Now",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                    )
+                }
+            }
+        }
+    }
+
     if (showCreateSheet) {
         CreateTableBottomSheet(
             api = api,
@@ -1118,10 +1475,19 @@ fun LobbyScreen(
         AlertDialog(
             onDismissRequest = { if (!terminating) terminateTarget = null },
             containerColor = PokerColors.SurfaceDark,
-            title = { Text("Terminate Table?", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    if (targetToTerminate.isQuickSeat) "Leave Quick Seat Table?" else "Terminate Table?",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
             text = {
                 Text(
-                    text = "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately.",
+                    text = if (targetToTerminate.isQuickSeat) {
+                        "Leave your seat at \"${targetToTerminate.tableName}\"?"
+                    } else {
+                        "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately."
+                    },
                     color = PokerColors.TextMuted,
                 )
             },
@@ -1138,14 +1504,27 @@ fun LobbyScreen(
                             ).onSuccess { resp ->
                                 terminating = false
                                 terminateTarget = null
-                                if (!resp.terminated) {
+                                if (resp.terminated || targetToTerminate.isQuickSeat) {
+                                    onTableClosed(targetToTerminate.tableId)
+                                } else {
                                     statusError = "\"${targetToTerminate.tableName}\" will terminate once the current hand finishes."
                                 }
                                 refreshLobby()
                             }.onFailure { err ->
                                 terminating = false
                                 terminateTarget = null
-                                statusError = err.message ?: "Failed to terminate table"
+                                val msg = err.message.orEmpty()
+                                val isNotFound = msg.contains("404") ||
+                                    msg.contains("not_found", ignoreCase = true) ||
+                                    msg.contains("table not found", ignoreCase = true)
+                                if (isNotFound) {
+                                    onTableClosed(targetToTerminate.tableId)
+                                    statusError = null
+                                    infoNotice = "This table has already ended."
+                                    refreshLobby()
+                                } else {
+                                    statusError = msg.ifBlank { "Failed to terminate table" }
+                                }
                             }
                         }
                     },
@@ -1154,7 +1533,14 @@ fun LobbyScreen(
                         contentColor = Color.White,
                     ),
                 ) {
-                    Text(if (terminating) "Terminating…" else "Terminate", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (targetToTerminate.isQuickSeat) {
+                            if (terminating) "Leaving…" else "Leave"
+                        } else {
+                            if (terminating) "Terminating…" else "Terminate"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             },
             dismissButton = {
@@ -1165,6 +1551,21 @@ fun LobbyScreen(
                     Text("Cancel", color = PokerColors.TextMuted)
                 }
             },
+        )
+    }
+
+    if (quickSeatLookupActive) {
+        QuickSeatLookupOverlay(
+            variant = quickSeatVariant,
+            maxSeats = quickSeatMaxSeats,
+            durationMs = quickSeatLookupDurationMs,
+            onCancel = {
+                quickSeatLaunchJob?.cancel()
+                quickSeatLaunchJob = null
+                quickSeatLookupActive = false
+                launchingQuickSeat = false
+            },
+            modifier = Modifier.zIndex(100f),
         )
     }
 
@@ -1862,7 +2263,7 @@ private fun CreateTableBottomSheet(
                             }
                             .onFailure {
                                 creating = false
-                                error = it.message
+                                error = it.userFriendlyMessage("Unable to update table")
                             }
                     }
                 },

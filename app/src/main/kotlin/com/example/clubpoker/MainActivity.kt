@@ -384,6 +384,7 @@ private fun ClubPokerRoot(
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
     var unreadNotificationsCount by remember { mutableStateOf(0) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var lobbyNotice by remember { mutableStateOf<String?>(null) }
     var notifClubs by remember { mutableStateOf<List<ClubSummary>>(emptyList()) }
     var notifPermissionRequested by remember { mutableStateOf(false) }
     val hasLaunchDeepLink = pendingNotifLink != null ||
@@ -564,6 +565,23 @@ private fun ClubPokerRoot(
             listOf(if (session.isSignedIn && session.ageVerified) AppRoute.Lobby else AppRoute.Auth)
         }
         setBackStack(next)
+    }
+
+    fun cleanupClosedTable(tableId: Long) {
+        val matchingIds = tableViewModels.entries
+            .filter { (_, vm) ->
+                val st = vm.uiState.value
+                st.numericTableId == tableId || st.tableIdOrCode.toLongOrNull() == tableId
+            }
+            .map { it.key }
+        matchingIds.forEach { key ->
+            tableStores.remove(key)?.clear()
+            tableViewModels.remove(key)
+            retainedTableRoutes.remove(key)
+            unavailableTableInstanceIds.remove(key)
+        }
+        syncActiveTablePersistence(backStack)
+        tableStateVersion++
     }
 
     fun openTable(
@@ -840,7 +858,7 @@ private fun ClubPokerRoot(
                 activeSeatedBanner = null
                 return@collect
             }
-            val seated = pairs.filter { (_, st) -> !st.tableTerminated && st.heroSeat != null }
+            val seated = pairs.filter { (_, st) -> !st.tableTerminated && !st.isQuickSeat && st.heroSeat != null }
             val chosen = seated.firstOrNull { it.second.isHeroTurn } ?: seated.firstOrNull()
             if (chosen != null) {
                 val (instId, st) = chosen
@@ -930,6 +948,8 @@ private fun ClubPokerRoot(
             recentCodes = recentCodes,
             recentTables = recentTables,
             unreadNotificationsCount = unreadNotificationsCount,
+            lobbyNotice = lobbyNotice,
+            onDismissLobbyNotice = { lobbyNotice = null },
             onOpenNotifications = {
                 refreshNotificationsBadge()
                 showNotificationsSheet = true
@@ -960,6 +980,9 @@ private fun ClubPokerRoot(
             },
             onOpenTableLedger = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onTableClosed = { tid ->
+                cleanupClosedTable(tid)
             },
             onSwitchServer = { targetUrl ->
                 performSignOutAndSwitchServer(targetUrl)
@@ -1129,6 +1152,7 @@ private fun ClubPokerRoot(
                     onOpenGrievance = {
                         pushRoute(AppRoute.Grievance("Gameplay"))
                     },
+                    onTableEndedNotice = { msg -> lobbyNotice = msg },
                     onLeaveTable = { popRoute() },
                 )
             }

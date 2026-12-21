@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.clubs
 
+import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -158,7 +159,7 @@ fun ClubsScreen(
                 }
                 .onFailure { err ->
                     clubs = sessionStore.savedClubs(session.serverUrl)
-                    errorMessage = err.message ?: "Failed to load clubs"
+                    errorMessage = err.userFriendlyMessage("Failed to load clubs")
                 }
             api.listActiveTables(session.serverUrl, session.accessToken)
                 .onSuccess { tables ->
@@ -406,7 +407,7 @@ fun ClubsScreen(
                                 errorMessage = null
                                 api.createClubInvite(session.serverUrl, session.accessToken, club.clubId)
                                     .onSuccess { inv -> inviteDialogData = club to inv }
-                                    .onFailure { err -> errorMessage = err.message ?: "Failed to create invite" }
+                                    .onFailure { err -> errorMessage = err.userFriendlyMessage("Failed to create invite") }
                             }
                         },
                     )
@@ -774,7 +775,7 @@ private fun CreateClubDialog(
                                     )
                                 }.onFailure { err ->
                                     submitting = false
-                                    error = err.message ?: "Failed to create club"
+                                    error = err.userFriendlyMessage("Failed to create club")
                                 }
                             }
                         }
@@ -909,7 +910,7 @@ private fun JoinClubDialog(
                             onJoined(summary)
                         }.onFailure { err ->
                             submitting = false
-                            error = err.message ?: "Failed to request join"
+                            error = err.userFriendlyMessage("Failed to request join")
                         }
                     }
                 },
@@ -1359,7 +1360,7 @@ internal fun LaunchClubTableSheet(
                                     onCreated(created.tableId, autoName)
                                 }.onFailure { err ->
                                     launching = false
-                                    error = err.message ?: "Unable to launch club table"
+                                    error = err.userFriendlyMessage("Unable to launch club table")
                                 }
                             }
                         }

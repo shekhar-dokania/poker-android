@@ -78,6 +78,7 @@ data class ClubSummary(
 
 data class ClubSettings(
     val clubId: Long = 0L,
+    val name: String? = null,
     val allowMembersToHost: Boolean = false,
     val showLedgerToAll: Boolean = false,
     val showMembersToAll: Boolean = false,
@@ -352,6 +353,13 @@ data class TableDetailView(
     val potTotal: Long,
     val seatedPlayers: Int,
     val canTerminate: Boolean = false,
+    val isQuickSeat: Boolean = false,
+)
+
+data class LaunchQuickSeatResult(
+    val tableId: Long,
+    val tableName: String,
+    val isQuickSeat: Boolean,
 )
 
 data class TerminateTableResponse(
