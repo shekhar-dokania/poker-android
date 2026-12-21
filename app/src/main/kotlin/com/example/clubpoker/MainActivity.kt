@@ -145,7 +145,11 @@ internal sealed interface AppRoute {
         val nickname: String,
         val initialOpenMembers: Boolean = false,
     ) : AppRoute
-    data class ClubLedger(val clubId: Long, val clubName: String) : AppRoute
+    data class CombinedLedger(
+        val clubId: Long,
+        val clubName: String,
+        val tableIds: List<Long>,
+    ) : AppRoute
     data class Table(
         val tableIdOrCode: String,
         val roomCode: String?,
@@ -176,10 +180,11 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     "nickname" to r.nickname,
                     "initialOpenMembers" to r.initialOpenMembers,
                 )
-                is AppRoute.ClubLedger -> MiniJson.objOf(
-                    "type" to "ClubLedger",
+                is AppRoute.CombinedLedger -> MiniJson.objOf(
+                    "type" to "CombinedLedger",
                     "clubId" to r.clubId,
                     "clubName" to r.clubName,
+                    "tableIds" to r.tableIds.joinToString(","),
                 )
                 is AppRoute.Table -> linkedMapOf<String, Any?>(
                     "type" to "Table",
@@ -231,9 +236,13 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                         nickname = obj.optStringOrNull("nickname") ?: "",
                         initialOpenMembers = obj.optBool("initialOpenMembers", false),
                     )
-                    "ClubLedger" -> AppRoute.ClubLedger(
+                    "CombinedLedger" -> AppRoute.CombinedLedger(
                         clubId = obj.optLongOrNull("clubId") ?: return@mapNotNull null,
                         clubName = obj.optStringOrNull("clubName") ?: "Club",
+                        tableIds = obj.optStringOrNull("tableIds")
+                            ?.split(',')
+                            ?.mapNotNull { it.trim().toLongOrNull() }
+                            .orEmpty(),
                     )
                     "Table" -> AppRoute.Table(
                         tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
@@ -761,9 +770,12 @@ private fun ClubPokerRoot(
                 val cached = notifClubs.firstOrNull { it.clubId == target.clubId }
                     ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == target.clubId }
                 pushRoute(
-                    AppRoute.ClubLedger(
+                    AppRoute.ClubDetail(
                         clubId = target.clubId,
                         clubName = cached?.name ?: "Club",
+                        role = cached?.role ?: "Member",
+                        status = cached?.status ?: "Active",
+                        nickname = cached?.nickname.orEmpty(),
                     ),
                 )
             }
@@ -1020,9 +1032,7 @@ private fun ClubPokerRoot(
             onOpenClubTable = { tableId, tableName ->
                 openTable(tableId.toString(), null, tableName, tableId)
             },
-            onOpenClubLedger = { clubId, clubName ->
-                pushRoute(AppRoute.ClubLedger(clubId = clubId, clubName = clubName))
-            },
+            onOpenClubLedger = { _, _ -> },
             onBack = { popRoute() },
         )
 
@@ -1046,8 +1056,8 @@ private fun ClubPokerRoot(
             onOpenHandHistory = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
             },
-            onOpenClubLedger = { clubId, clubName ->
-                pushRoute(AppRoute.ClubLedger(clubId = clubId, clubName = clubName))
+            onOpenCombinedLedger = { clubId, clubName, tableIds ->
+                pushRoute(AppRoute.CombinedLedger(clubId = clubId, clubName = clubName, tableIds = tableIds))
             },
             onClubDeleted = {
                 popRoute()
@@ -1055,11 +1065,12 @@ private fun ClubPokerRoot(
             onBack = { popRoute() },
         )
 
-        is AppRoute.ClubLedger -> ClubLedgerScreen(
+        is AppRoute.CombinedLedger -> ClubLedgerScreen(
             api = api,
             session = session,
             clubId = r.clubId,
             clubName = r.clubName,
+            tableIds = r.tableIds,
             onOpenTableLedger = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
             },

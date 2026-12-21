@@ -1268,10 +1268,10 @@ fun TableScreen(
         AlertDialog(
             onDismissRequest = { showTerminateDialog = false },
             containerColor = PokerColors.SurfaceDark,
-            title = { Text("Terminate Table?", fontWeight = FontWeight.Bold) },
+            title = { Text("End Table?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "If a hand is currently in progress, \"${state.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately.",
+                    text = "If a hand is currently in progress, \"${state.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately. Ledger and hand history are kept.",
                     color = PokerColors.TextMuted,
                 )
             },
@@ -1286,7 +1286,7 @@ fun TableScreen(
                         contentColor = Color.White,
                     ),
                 ) {
-                    Text("Terminate", fontWeight = FontWeight.Bold)
+                    Text("End Table", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -5265,7 +5265,7 @@ private fun TableSettingsBottomSheet(
                         onClick = onOpenFloorControls,
                     )
                     TableMenuActionRow(
-                        title = "Terminate Table",
+                        title = "End Table",
                         icon = Icons.Default.Cancel,
                         tint = Color(0xFFFFB4AB),
                         destructive = true,

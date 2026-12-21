@@ -1,6 +1,5 @@
 package com.example.clubpoker.ui.clubs
 
-import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -13,7 +12,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,14 +35,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,19 +70,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import com.example.clubpoker.data.ClubCycleTableItem
-import com.example.clubpoker.data.ClubLedgerCycleItem
-import com.example.clubpoker.data.ClubLedgerData
-import com.example.clubpoker.data.ClubLedgerRow
+import com.example.clubpoker.data.CombinedLedgerPlayerRow
+import com.example.clubpoker.data.CombinedLedgerResponse
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.UserSession
-import com.example.clubpoker.data.parseClubLedgerCsv
+import com.example.clubpoker.data.formatCombinedLedgerCsv
+import com.example.clubpoker.data.formatCombinedLedgerShareText
+import com.example.clubpoker.data.formatReadableVariantName
+import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,6 +101,7 @@ fun ClubLedgerScreen(
     session: UserSession,
     clubId: Long,
     clubName: String,
+    tableIds: List<Long>,
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
@@ -112,58 +112,49 @@ fun ClubLedgerScreen(
     var mode by remember { mutableStateOf(LedgerViewMode.SUMMARY) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var statusNotice by remember { mutableStateOf<String?>(null) }
-    var ledgerData by remember { mutableStateOf<ClubLedgerData?>(null) }
-    var memberNames by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
-    var cycles by remember { mutableStateOf<List<ClubLedgerCycleItem>>(emptyList()) }
-    var cycleTables by remember { mutableStateOf<List<ClubCycleTableItem>>(emptyList()) }
-    var selectedPeriodId by remember { mutableStateOf<Long?>(null) }
-    var canCloseCycle by remember { mutableStateOf(false) }
-    var runningClubTables by remember { mutableStateOf(0) }
-    var showEndCycleDialog by remember { mutableStateOf(false) }
-    var closingCycle by remember { mutableStateOf(false) }
+    var ledgerData by remember { mutableStateOf<CombinedLedgerResponse?>(null) }
 
-    fun resolvePlayerName(userId: Long): String =
-        memberNames[userId]?.takeIf { it.isNotBlank() } ?: "Club Member"
-
-    fun loadLedger(targetMode: LedgerViewMode = mode, targetPeriodId: Long? = selectedPeriodId) {
+    fun loadLedger() {
+        if (tableIds.isEmpty()) {
+            errorMessage = "No tables selected."
+            return
+        }
         scope.launch {
             loading = true
             errorMessage = null
-
-            // Resolve member display names / nicknames so we never show raw #IDs
-            api.listClubMembers(session.serverUrl, session.accessToken, clubId)
-                .onSuccess { resp ->
-                    memberNames = (resp.members + resp.pendingRequests).associate { m ->
-                        val label = m.nickname.takeIf { it.isNotBlank() } ?: "Club Member"
-                        m.userId to label
-                    }
-                }
-
-            api.listClubLedgerCycles(session.serverUrl, session.accessToken, clubId)
-                .onSuccess { cResp ->
-                    cycles = cResp.cycles
-                    canCloseCycle = cResp.canCloseCycle
-                    runningClubTables = cResp.runningClubTables
-                }
-
-            api.listClubCycleTables(session.serverUrl, session.accessToken, clubId, targetPeriodId)
-                .onSuccess { cycleTables = it }
-
-            api.getClubLedgerCsv(session.serverUrl, session.accessToken, clubId, targetPeriodId)
-                .onSuccess { rawCsv ->
-                    ledgerData = parseClubLedgerCsv(rawCsv)
-                }
+            api.getCombinedClubLedger(session.serverUrl, session.accessToken, clubId, tableIds)
+                .onSuccess { ledgerData = it }
                 .onFailure { err ->
-                    errorMessage = err.userFriendlyMessage("Failed to load club ledger")
+                    errorMessage = err.userFriendlyMessage("Failed to load combined ledger")
                 }
             loading = false
         }
     }
 
-    LaunchedEffect(clubId, session.accessToken, session.serverUrl) {
-        loadLedger(mode)
+    LaunchedEffect(clubId, tableIds, session.accessToken, session.serverUrl) {
+        loadLedger()
     }
+
+    val subtitleLabel = remember(ledgerData, tableIds) {
+        val count = ledgerData?.tableCount ?: tableIds.size
+        when {
+            count == 1 && ledgerData?.tables?.firstOrNull() != null -> ledgerData!!.tables.first().tableName
+            else -> "$count table${if (count == 1) "" else "s"} combined"
+        }
+    }
+
+    val dateSpanLabel = remember(ledgerData) {
+        val tables = ledgerData?.tables.orEmpty()
+        if (tables.isEmpty()) return@remember "Combined"
+        val timestamps = tables.mapNotNull { it.createdAtMs.takeIf { ts -> ts > 0L } }.sorted()
+        if (timestamps.isEmpty()) return@remember "${tables.size} Tables"
+        val fmt = SimpleDateFormat("MMM d", Locale.US)
+        val first = fmt.format(Date(timestamps.first()))
+        val last = fmt.format(Date(timestamps.last()))
+        if (first == last) first else "$first–$last"
+    }
+
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
     Scaffold(
         containerColor = PokerColors.DeepBg,
@@ -189,9 +180,11 @@ fun ClubLedgerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "All tables • Current settlement cycle",
+                            text = subtitleLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -200,14 +193,14 @@ fun ClubLedgerScreen(
                         IconButton(
                             onClick = {
                                 val data = ledgerData ?: return@IconButton
-                                val shareText = formatClubLedgerShareText(clubName, data, ::resolvePlayerName)
+                                val shareText = formatCombinedLedgerShareText(data)
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "$clubName Club Ledger")
+                                    putExtra(Intent.EXTRA_SUBJECT, "$clubName Combined Ledger")
                                     putExtra(Intent.EXTRA_TEXT, shareText)
                                 }
                                 try {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share Club Ledger"))
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share Combined Ledger"))
                                 } catch (_: ActivityNotFoundException) {
                                     errorMessage = "No app available to share ledger"
                                 }
@@ -216,7 +209,7 @@ fun ClubLedgerScreen(
                             Icon(Icons.Default.Share, contentDescription = "Share Ledger", tint = PokerColors.Gold)
                         }
                     }
-                    IconButton(onClick = { loadLedger(mode) }, enabled = !loading) {
+                    IconButton(onClick = { loadLedger() }, enabled = !loading) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
                     }
                 },
@@ -225,7 +218,7 @@ fun ClubLedgerScreen(
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = loading,
-            onRefresh = { loadLedger(mode) },
+            onRefresh = { loadLedger() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -234,304 +227,232 @@ fun ClubLedgerScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 720.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Clean 2-tab toggle: Summary vs Share Card
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PokerColors.SurfaceDark)
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(12.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .widthIn(max = 720.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    LedgerViewMode.entries.forEach { item ->
-                        val selected = mode == item
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) PokerColors.Gold else Color.Transparent)
-                                .clickable {
-                                    if (mode != item) {
-                                        mode = item
-                                        if (ledgerData == null) {
-                                            loadLedger(item)
-                                        }
-                                    }
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color(0xFF1A1304) else PokerColors.TextMuted,
-                            )
-                        }
-                    }
-                }
-
-                // Human-readable Settlement Cycle Selector (Current + Past Archived Cycles)
-                if (cycles.isNotEmpty()) {
+                    // 2-tab toggle: Summary vs Share Card
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PokerColors.SurfaceDark)
+                            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(12.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        cycles.forEach { cycle ->
-                            val isSelected = if (selectedPeriodId == null) {
-                                cycle.isActive
-                            } else {
-                                selectedPeriodId == cycle.periodId
+                        LedgerViewMode.entries.forEach { item ->
+                            val selected = mode == item
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) PokerColors.Gold else Color.Transparent)
+                                    .clickable { mode = item }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color(0xFF1A1304) else PokerColors.TextMuted,
+                                )
                             }
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    val nextPid = if (cycle.isActive) null else cycle.periodId
-                                    selectedPeriodId = nextPid
-                                    loadLedger(mode, nextPid)
-                                },
-                                label = {
-                                    Text(
-                                        text = formatCycleChipLabel(cycle),
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                },
-                            )
                         }
                     }
-                }
 
-                if (statusNotice != null) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x2E1D8A5E)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (errorMessage != null) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = statusNotice.orEmpty(),
-                                color = PokerColors.SignalGood,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { statusNotice = null }) {
-                                Text("OK", color = PokerColors.Gold)
-                            }
-                        }
-                    }
-                }
-
-                if (errorMessage != null) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                color = Color(0xFFFFB4AB),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { loadLedger(mode) }) {
-                                Text("Retry", color = PokerColors.Gold)
-                            }
-                        }
-                    }
-                }
-
-                if (loading && ledgerData == null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = PokerColors.Gold)
-                    }
-                } else {
-                    when (mode) {
-                        LedgerViewMode.SUMMARY -> {
-                            val data = ledgerData
-                            if (data != null) {
-                                val sortedRows = remember(data.rows) {
-                                    data.rows.sortedByDescending { it.netDelta }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    color = Color(0xFFFFB4AB),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { loadLedger() }) {
+                                    Text("Retry", color = PokerColors.Gold)
                                 }
-                                val totalIn = sortedRows.sumOf { it.chipsIn }
-                                val totalOut = sortedRows.sumOf { it.chipsOut }
+                            }
+                        }
+                    }
 
-                                val viewingActive = selectedPeriodId == null ||
-                                    cycles.firstOrNull { it.periodId == selectedPeriodId }?.isActive == true
-
-                                // Status badge + Owner "End Cycle" action
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(
-                                                if (viewingActive) PokerColors.SignalGood.copy(alpha = 0.16f)
-                                                else PokerColors.SurfaceElevated,
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    if (loading && ledgerData == null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = PokerColors.Gold)
+                        }
+                    } else {
+                        val data = ledgerData
+                        if (data != null) {
+                            when (mode) {
+                                LedgerViewMode.SUMMARY -> {
+                                    // Status row + Export CSV button
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(
-                                            text = if (viewingActive) "ACTIVE SETTLEMENT CYCLE" else "ARCHIVED CYCLE",
-                                            color = if (viewingActive) PokerColors.SignalGood else PokerColors.TextMuted,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                    if (canCloseCycle && viewingActive) {
-                                        OutlinedButton(
-                                            onClick = { showEndCycleDialog = true },
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.7f)),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    if (data.hasLiveTables) PokerColors.SignalGood.copy(alpha = 0.16f)
+                                                    else PokerColors.SurfaceElevated,
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
                                         ) {
                                             Text(
-                                                text = "End Cycle & Reset",
-                                                color = PokerColors.Gold,
-                                                fontSize = 11.sp,
+                                                text = if (data.hasLiveTables) "INCLUDES LIVE STACKS" else "FINAL • COMBINED",
+                                                color = if (data.hasLiveTables) PokerColors.SignalGood else PokerColors.TextMuted,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching {
+                                                        val csvFile = withContext(Dispatchers.IO) {
+                                                            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                                            File(exportDir, "club_${clubId}_combined_ledger.csv").apply {
+                                                                writeText(formatCombinedLedgerCsv(data))
+                                                            }
+                                                        }
+                                                        val uri = FileProvider.getUriForFile(
+                                                            context,
+                                                            "${context.packageName}.fileprovider",
+                                                            csvFile,
+                                                        )
+                                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/csv"
+                                                            putExtra(Intent.EXTRA_SUBJECT, "$clubName Combined Ledger")
+                                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                                            clipData = ClipData.newUri(context.contentResolver, "Combined Ledger CSV", uri)
+                                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                        }
+                                                        context.startActivity(Intent.createChooser(intent, "Export CSV"))
+                                                    }.onFailure { err ->
+                                                        errorMessage = err.userFriendlyMessage("Unable to export CSV")
+                                                    }
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text("Export CSV", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+
+                                    // KPI Summary Card
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            ClubLedgerStat("Players", data.rows.size.toString())
+                                            ClubLedgerStat("Tables", data.tableCount.toString())
+                                            ClubLedgerStat("Buy-In", nf.format(data.totalBuyIn))
+                                            ClubLedgerStat(
+                                                if (data.hasLiveTables) "Out / Stack" else "Out",
+                                                nf.format(data.totalChipsOut),
+                                            )
+                                        }
+                                    }
+
+                                    if (data.netCheck != 0L) {
+                                        val diff = if (data.netCheck > 0L) "+${nf.format(data.netCheck)}" else nf.format(data.netCheck)
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = Color(0x33FBBF24)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "Unbalanced total: $diff (some chips may be in an active hand).",
+                                                color = PokerColors.SignalFair,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(10.dp),
+                                            )
+                                        }
+                                    }
+
+                                    if (data.rows.isEmpty()) {
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "No player buy-ins recorded across the selected tables yet.",
+                                                color = PokerColors.TextMuted,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(16.dp),
                                             )
                                         }
                                     } else {
-                                        Text(
-                                            text = "Spans all club tables",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = PokerColors.TextMuted,
-                                        )
-                                    }
-                                }
-
-                                // KPI Summary Card
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        ClubLedgerStat("Players", sortedRows.size.toString())
-                                        ClubLedgerStat("Total Buy-In", totalIn.toString())
-                                        ClubLedgerStat("Total Cash-Out", totalOut.toString())
-                                    }
-                                }
-
-                                if (sortedRows.isEmpty()) {
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(18.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Text(
-                                                text = "No Completed Sessions Yet",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PokerColors.TextPrimary,
-                                            )
-                                            Text(
-                                                text = "Player totals across all club tables will appear here once players stand up or a table is terminated.",
-                                                color = PokerColors.TextMuted,
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(PokerColors.SurfaceElevated)
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            ) {
-                                                ClubHeaderCell("Player", weight = 1.6f, alignEnd = false)
-                                                ClubHeaderCell("Buy-In", weight = 1.0f, alignEnd = true)
-                                                ClubHeaderCell("Out", weight = 1.0f, alignEnd = true)
-                                                ClubHeaderCell("Net", weight = 1.05f, alignEnd = true)
-                                            }
-                                            HorizontalDivider(color = Color(0x22FFFFFF))
-                                            sortedRows.forEachIndexed { idx, row ->
-                                                ClubLedgerRowItem(
-                                                    playerName = resolvePlayerName(row.userId),
-                                                    row = row,
-                                                )
-                                                if (idx < sortedRows.lastIndex) {
-                                                    HorizontalDivider(color = Color(0x14FFFFFF))
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(PokerColors.SurfaceElevated)
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                ) {
+                                                    ClubHeaderCell("Player", weight = 1.6f, alignEnd = false)
+                                                    ClubHeaderCell("Buy-In", weight = 1.0f, alignEnd = true)
+                                                    ClubHeaderCell(if (data.hasLiveTables) "Out/Stack" else "Out", weight = 1.0f, alignEnd = true)
+                                                    ClubHeaderCell("Net", weight = 1.05f, alignEnd = true)
+                                                }
+                                                HorizontalDivider(color = Color(0x22FFFFFF))
+                                                data.rows.forEachIndexed { idx, row ->
+                                                    CombinedLedgerRowItem(row = row)
+                                                    if (idx < data.rows.lastIndex) {
+                                                        HorizontalDivider(color = Color(0x14FFFFFF))
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                // Tables Included in This Cycle (drill-down for reconciliation)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Tables Included in Cycle (${cycleTables.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PokerColors.TextPrimary,
-                                )
-                                if (cycleTables.isEmpty()) {
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            text = "No settled table sessions recorded in this cycle yet.",
-                                            color = PokerColors.TextMuted,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.padding(14.dp),
-                                        )
-                                    }
-                                } else {
-                                    cycleTables.forEach { tbl ->
-                                        val isLive = tbl.status.equals("Active", ignoreCase = true)
+                                    // Tables Included list
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Tables Included (${data.tables.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PokerColors.TextPrimary,
+                                    )
+                                    data.tables.forEach { tbl ->
                                         Card(
                                             colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                                             shape = RoundedCornerShape(14.dp),
@@ -569,21 +490,29 @@ fun ClubLedgerScreen(
                                                             modifier = Modifier
                                                                 .clip(RoundedCornerShape(6.dp))
                                                                 .background(
-                                                                    if (isLive) Color(0x2E1D8A5E)
+                                                                    if (tbl.isLive) Color(0x2E1D8A5E)
                                                                     else PokerColors.SurfaceElevated,
                                                                 )
                                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                                         ) {
                                                             Text(
-                                                                text = if (isLive) "Running" else "Terminated",
-                                                                color = if (isLive) PokerColors.SignalGood else PokerColors.TextMuted,
+                                                                text = if (tbl.isLive) "Live" else "Ended",
+                                                                color = if (tbl.isLive) PokerColors.SignalGood else PokerColors.TextMuted,
                                                                 fontSize = 10.sp,
                                                                 fontWeight = FontWeight.Bold,
                                                             )
                                                         }
                                                     }
                                                     Text(
-                                                        text = "${tbl.playerCount} players • In ${tbl.totalBuyIn} • Out ${tbl.totalCashOut}",
+                                                        text = buildString {
+                                                            append("${formatReadableVariantName(tbl.variant)} • ${tbl.smallBlind}/${tbl.bigBlind}")
+                                                            if (tbl.playerCount > 0) {
+                                                                append(" • ${tbl.playerCount} ${if (tbl.playerCount == 1) "player" else "players"}")
+                                                            }
+                                                            if (tbl.handsPlayed > 0L) {
+                                                                append(" • ${tbl.handsPlayed} ${if (tbl.handsPlayed == 1L) "hand" else "hands"}")
+                                                            }
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = PokerColors.TextMuted,
                                                     )
@@ -612,206 +541,106 @@ fun ClubLedgerScreen(
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        LedgerViewMode.CARD -> {
-                            val data = ledgerData
-                            if (data != null && data.rows.isNotEmpty()) {
-                                val selectedCycle = cycles.firstOrNull {
-                                    if (selectedPeriodId == null) it.isActive else it.periodId == selectedPeriodId
-                                }
-                                val cycleLabel = selectedCycle?.let { formatCycleChipLabel(it) } ?: "Settlement Cycle"
-                                val sortedRows = remember(data.rows, memberNames) {
-                                    data.rows
-                                        .sortedByDescending { it.netDelta }
-                                        .map { r ->
-                                            ScorecardRowItem(
-                                                name = resolvePlayerName(r.userId),
-                                                chipsIn = r.chipsIn,
-                                                chipsOut = r.chipsOut,
-                                                netDelta = r.netDelta,
-                                                handsPlayed = r.handsPlayed,
-                                            )
-                                        }
-                                }
-                                val totalIn = sortedRows.sumOf { it.chipsIn }
-                                val totalOut = sortedRows.sumOf { it.chipsOut }
-
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Row(
+                                LedgerViewMode.CARD -> {
+                                    if (data.rows.isNotEmpty()) {
+                                        val cardSubtitle = "${data.tableCount} Table${if (data.tableCount == 1) "" else "s"} Combined • $dateSpanLabel"
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                text = "Shareable Club Scorecard",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                            Button(
-                                                onClick = {
-                                                    scope.launch {
-                                                        runCatching {
-                                                            val file = withContext(Dispatchers.IO) {
-                                                                val pngBytes = renderClubScorecardPng(
-                                                                    clubName = clubName,
-                                                                    cycleLabel = cycleLabel,
-                                                                    totalIn = totalIn,
-                                                                    totalOut = totalOut,
-                                                                    rows = sortedRows,
-                                                                )
-                                                                val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                                                                File(exportDir, "club_${clubId}_ledger.png").apply {
-                                                                    writeBytes(pngBytes)
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        text = "Shareable Scorecard",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                    Button(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching {
+                                                                    val file = withContext(Dispatchers.IO) {
+                                                                        val pngBytes = renderClubScorecardPng(
+                                                                            clubName = clubName,
+                                                                            subtitle = cardSubtitle,
+                                                                            totalIn = data.totalBuyIn,
+                                                                            totalOut = data.totalChipsOut,
+                                                                            rows = data.rows,
+                                                                        )
+                                                                        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                                                        File(exportDir, "club_${clubId}_combined_ledger.png").apply {
+                                                                            writeBytes(pngBytes)
+                                                                        }
+                                                                    }
+                                                                    val uri = FileProvider.getUriForFile(
+                                                                        context,
+                                                                        "${context.packageName}.fileprovider",
+                                                                        file,
+                                                                    )
+                                                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                                        type = "image/png"
+                                                                        putExtra(Intent.EXTRA_SUBJECT, "$clubName Combined Ledger")
+                                                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                                                        clipData = ClipData.newUri(context.contentResolver, "Combined Ledger", uri)
+                                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                                    }
+                                                                    context.startActivity(Intent.createChooser(shareIntent, "Share Scorecard"))
+                                                                }.onFailure { err ->
+                                                                    errorMessage = err.userFriendlyMessage("Unable to share scorecard")
                                                                 }
                                                             }
-                                                            val uri = FileProvider.getUriForFile(
-                                                                context,
-                                                                "${context.packageName}.fileprovider",
-                                                                file,
-                                                            )
-                                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                                type = "image/png"
-                                                                putExtra(Intent.EXTRA_SUBJECT, "$clubName Club Ledger")
-                                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                                clipData = ClipData.newUri(context.contentResolver, "Club Ledger", uri)
-                                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                            }
-                                                            context.startActivity(Intent.createChooser(shareIntent, "Share Scorecard"))
-                                                        }.onFailure { err ->
-                                                            errorMessage = err.userFriendlyMessage("Unable to share scorecard")
-                                                        }
+                                                        },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = PokerColors.Gold,
+                                                            contentColor = Color(0xFF1A1304),
+                                                        ),
+                                                    ) {
+                                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Share Image", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                                     }
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = PokerColors.Gold,
-                                                    contentColor = Color(0xFF1A1304),
-                                                ),
-                                            ) {
-                                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Share Image", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                                ClubScorecardCard(
+                                                    clubName = clubName,
+                                                    subtitle = cardSubtitle,
+                                                    totalIn = data.totalBuyIn,
+                                                    totalOut = data.totalChipsOut,
+                                                    rows = data.rows,
+                                                )
                                             }
                                         }
-                                        ClubScorecardCard(
-                                            clubName = clubName,
-                                            cycleLabel = cycleLabel,
-                                            totalIn = totalIn,
-                                            totalOut = totalOut,
-                                            rows = sortedRows,
-                                        )
+                                    } else {
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "No player buy-ins recorded yet across the selected tables.",
+                                                color = PokerColors.TextMuted,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.padding(16.dp),
+                                            )
+                                        }
                                     }
-                                }
-                            } else if (errorMessage == null) {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = "No settled sessions yet in this cycle.",
-                                        color = PokerColors.TextMuted,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.padding(16.dp),
-                                    )
                                 }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
             }
-            }
-        }
-    }
-
-    if (showEndCycleDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!closingCycle) showEndCycleDialog = false },
-            containerColor = PokerColors.SurfaceDark,
-            title = { Text("End Current Settlement Cycle?", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "This will archive the current cycle's totals (so you can still review or share them anytime) and open a fresh settlement cycle starting at 0.",
-                        color = PokerColors.TextMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (runningClubTables > 0) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0x33FBBF24)),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Text(
-                                text = "Heads-up: $runningClubTables club table(s) are currently running. Players still seated will settle into the new cycle unless those tables are terminated first.",
-                                color = PokerColors.SignalFair,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(10.dp),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !closingCycle,
-                    onClick = {
-                        closingCycle = true
-                        scope.launch {
-                            api.closeClubLedgerCycle(session.serverUrl, session.accessToken, clubId)
-                                .onSuccess { res ->
-                                    closingCycle = false
-                                    showEndCycleDialog = false
-                                    selectedPeriodId = null
-                                    statusNotice = "Previous cycle archived. Fresh cycle started!"
-                                    loadLedger(mode, null)
-                                }
-                                .onFailure { err ->
-                                    closingCycle = false
-                                    showEndCycleDialog = false
-                                    errorMessage = err.userFriendlyMessage("Failed to close settlement cycle")
-                                }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
-                ) {
-                    Text(if (closingCycle) "Archiving…" else "End & Start New", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !closingCycle, onClick = { showEndCycleDialog = false }) {
-                    Text("Cancel", color = PokerColors.TextMuted)
-                }
-            },
-        )
-    }
-}
-
-private fun formatCycleChipLabel(cycle: ClubLedgerCycleItem): String {
-    val fmt = SimpleDateFormat("MMM d", Locale.US)
-    val opened = if (cycle.openedAtMs > 0L) fmt.format(Date(cycle.openedAtMs)) else ""
-    return if (cycle.isActive) {
-        if (opened.isNotEmpty()) "Current (Since $opened)" else "Current Cycle"
-    } else {
-        val closed = cycle.closedAtMs?.let { fmt.format(Date(it)) }.orEmpty()
-        if (opened.isNotEmpty() && closed.isNotEmpty()) {
-            "$opened – $closed"
-        } else {
-            "Archived Cycle"
         }
     }
 }
@@ -842,10 +671,7 @@ private fun RowScope.ClubHeaderCell(text: String, weight: Float, alignEnd: Boole
 }
 
 @Composable
-private fun ClubLedgerRowItem(
-    playerName: String,
-    row: ClubLedgerRow,
-) {
+private fun CombinedLedgerRowItem(row: CombinedLedgerPlayerRow) {
     val netColor = when {
         row.netDelta > 0L -> PokerColors.SignalGood
         row.netDelta < 0L -> PokerColors.SignalPoor
@@ -859,24 +685,32 @@ private fun ClubLedgerRowItem(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1.6f)) {
-            Text(
-                text = playerName,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = PokerColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val sub = buildString {
-                if (row.handsPlayed > 0L) append("${row.handsPlayed} hands")
-                if (row.manualAdjustments != 0L) {
-                    if (isNotEmpty()) append(" • ")
-                    val adj = if (row.manualAdjustments > 0L) "+${row.manualAdjustments}" else row.manualAdjustments.toString()
-                    append("Adj $adj")
-                }
+        Row(
+            modifier = Modifier.weight(1.6f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (row.isSeated) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.SignalGood),
+                )
             }
-            if (sub.isNotEmpty()) {
+            Column {
+                Text(
+                    text = row.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PokerColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val sub = buildString {
+                    append("${row.tablesPlayed} table${if (row.tablesPlayed == 1) "" else "s"}")
+                    if (row.handsPlayed > 0L) append(" • ${row.handsPlayed} hands")
+                }
                 Text(text = sub, fontSize = 10.sp, color = PokerColors.TextMuted)
             }
         }
@@ -905,55 +739,13 @@ private fun ClubLedgerRowItem(
     }
 }
 
-internal fun formatClubLedgerShareText(
-    clubName: String,
-    data: ClubLedgerData,
-    nameFor: (Long) -> String,
-): String = buildString {
-    val fmt = { n: Long -> String.format(java.util.Locale.US, "%,d", n) }
-    val sorted = data.rows.sortedWith(
-        compareByDescending<ClubLedgerRow> { it.netDelta }.thenBy { nameFor(it.userId).lowercase(java.util.Locale.US) }
-    )
-    val totalIn = sorted.sumOf { it.chipsIn }
-    val totalOut = sorted.sumOf { it.chipsOut }
-    appendLine("♠️ $clubName — Club Settlement Ledger")
-    appendLine("${sorted.size} player${if (sorted.size == 1) "" else "s"} • Total ${fmt(totalIn)}")
-    appendLine()
-    sorted.forEach { r ->
-        val dot = when {
-            r.netDelta > 0L -> "🟢"
-            r.netDelta < 0L -> "🔴"
-            else -> "⚪️"
-        }
-        val net = if (r.netDelta > 0L) "+${fmt(r.netDelta)}" else fmt(r.netDelta)
-        appendLine("$dot ${nameFor(r.userId)}: $net")
-        appendLine("   In ${fmt(r.chipsIn)} → Out ${fmt(r.chipsOut)}")
-    }
-    val diff = totalOut - totalIn
-    if (diff != 0L) {
-        val diffText = if (diff > 0L) "+${fmt(diff)}" else fmt(diff)
-        appendLine()
-        appendLine("⚠️ Unbalanced: $diffText")
-    }
-    appendLine()
-    append("Shared from Ace Kicker")
-}
-
-private data class ScorecardRowItem(
-    val name: String,
-    val chipsIn: Long,
-    val chipsOut: Long,
-    val netDelta: Long,
-    val handsPlayed: Long,
-)
-
 @Composable
 private fun ClubScorecardCard(
     clubName: String,
-    cycleLabel: String,
+    subtitle: String,
     totalIn: Long,
     totalOut: Long,
-    rows: List<ScorecardRowItem>,
+    rows: List<CombinedLedgerPlayerRow>,
 ) {
     val initial = clubName.trim().firstOrNull()?.uppercase() ?: "C"
     Column(
@@ -973,9 +765,9 @@ private fun ClubScorecardCard(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .clip(CircleShape)
                     .background(PokerColors.FeltCenter)
-                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), androidx.compose.foundation.shape.CircleShape),
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(initial, color = PokerColors.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -990,7 +782,7 @@ private fun ClubScorecardCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Settlement Scorecard • $cycleLabel",
+                    text = subtitle,
                     color = PokerColors.Gold,
                     fontSize = 11.sp,
                 )
@@ -1010,7 +802,7 @@ private fun ClubScorecardCard(
             ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1038,16 +830,19 @@ private fun ClubScorecardCard(
                 ) {
                     Column(modifier = Modifier.weight(1.9f)) {
                         Text(
-                            text = row.name,
+                            text = row.displayName,
                             color = PokerColors.TextPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (row.handsPlayed > 0L) {
-                            Text("${row.handsPlayed} hands", color = PokerColors.TextMuted, fontSize = 10.sp)
-                        }
+                        Text(
+                            text = "${row.tablesPlayed} table${if (row.tablesPlayed == 1) "" else "s"}" +
+                                if (row.handsPlayed > 0L) " • ${row.handsPlayed} hands" else "",
+                            color = PokerColors.TextMuted,
+                            fontSize = 10.sp,
+                        )
                     }
                     Text(row.chipsIn.toString(), color = PokerColors.TextMuted, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
                     Text(row.chipsOut.toString(), color = PokerColors.TextPrimary, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
@@ -1079,10 +874,10 @@ private fun ScorecardKpi(label: String, value: String, valueColor: Color) {
 
 private fun renderClubScorecardPng(
     clubName: String,
-    cycleLabel: String,
+    subtitle: String,
     totalIn: Long,
     totalOut: Long,
-    rows: List<ScorecardRowItem>,
+    rows: List<CombinedLedgerPlayerRow>,
 ): ByteArray {
     val width = 1080
     val pad = 54f
@@ -1105,7 +900,6 @@ private fun renderClubScorecardPng(
     }
     canvas.drawRoundRect(RectF(18f, 18f, width - 18f, totalHeight - 18f), 32f, 32f, borderPaint)
 
-    // Monogram circle
     val circleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF143C2E.toInt() }
     val circleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x99D4AF37.toInt()
@@ -1136,9 +930,8 @@ private fun renderClubScorecardPng(
         textSize = 26f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
     }
-    canvas.drawText("Settlement Scorecard • $cycleLabel", pad + 104f, pad + 78f, subGoldPaint)
+    canvas.drawText(subtitle.take(44), pad + 104f, pad + 78f, subGoldPaint)
 
-    // KPI box
     val kpiRect = RectF(pad, 152f, width - pad, 260f)
     val kpiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x9917372B.toInt() }
     canvas.drawRoundRect(kpiRect, 20f, 20f, kpiPaint)
@@ -1161,7 +954,6 @@ private fun renderClubScorecardPng(
     canvas.drawText("Total Out", pad + 700f, 194f, mutedPaint)
     canvas.drawText(totalOut.toString(), pad + 700f, 236f, kpiValPaint)
 
-    // Table headers
     val headerY = 324f
     val colHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFD4AF37.toInt()
@@ -1198,10 +990,10 @@ private fun renderClubScorecardPng(
 
     var y = headerY + 68f
     rows.forEachIndexed { idx, row ->
-        canvas.drawText(row.name.take(24), pad, y, rowNamePaint)
-        if (row.handsPlayed > 0L) {
-            canvas.drawText("${row.handsPlayed} hands", pad, y + 28f, rowSubPaint)
-        }
+        canvas.drawText(row.displayName.take(24), pad, y, rowNamePaint)
+        val subText = "${row.tablesPlayed} table${if (row.tablesPlayed == 1) "" else "s"}" +
+            if (row.handsPlayed > 0L) " • ${row.handsPlayed} hands" else ""
+        canvas.drawText(subText, pad, y + 28f, rowSubPaint)
         canvas.drawText(row.chipsIn.toString(), width - pad - 340f, y + 6f, rowNumMuted)
         canvas.drawText(row.chipsOut.toString(), width - pad - 170f, y + 6f, rowNumPrimary)
         val netText = if (row.netDelta > 0L) "+${row.netDelta}" else row.netDelta.toString()

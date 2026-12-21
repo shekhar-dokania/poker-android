@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
@@ -190,8 +191,12 @@ fun LobbyScreen(
     onDeleteAccount: suspend () -> Result<Unit> = { Result.failure(IllegalStateException("Not configured")) },
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val userPrefs = remember(context) { UserPreferencesStore(context) }
+    val sessionStore = remember(context) { SessionStore(context) }
     var walletCenti by remember { mutableStateOf<Long?>(null) }
-    var myClubs by remember { mutableStateOf<List<com.example.clubpoker.data.ClubSummary>>(emptyList()) }
+    var myClubs by remember(session.serverUrl) { mutableStateOf(sessionStore.savedClubs(session.serverUrl)) }
+    var hasLoadedLobby by remember(session.userId, session.serverUrl) { mutableStateOf(false) }
     var showAccountMenu by remember { mutableStateOf(false) }
     var infoNotice by remember { mutableStateOf<String?>(null) }
     var activeTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
@@ -213,9 +218,6 @@ fun LobbyScreen(
     var nameTapCount by remember { mutableStateOf(0) }
     var lastNameTapMs by remember { mutableStateOf(0L) }
     var showAvatarPicker by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val userPrefs = remember(context) { UserPreferencesStore(context) }
-    val sessionStore = remember(context) { SessionStore(context) }
     val clubNameById = remember(session.serverUrl, myClubs, activeTables, terminatedTables) {
         val base = sessionStore.savedClubs(session.serverUrl).associate { it.clubId to it.name }.toMutableMap()
         myClubs.forEach { base[it.clubId] = it.name }
@@ -258,6 +260,7 @@ fun LobbyScreen(
                         myClubs = sessionStore.savedClubs(session.serverUrl)
                     }
                 }
+            hasLoadedLobby = true
             refreshing = false
         }
     }
@@ -454,7 +457,7 @@ fun LobbyScreen(
             item { Spacer(modifier = Modifier.height(4.dp)) }
 
             // Featured Quick Seat card for new players with no clubs or live tables yet
-            if (myClubs.isEmpty() && activeTables.isEmpty()) {
+            if (hasLoadedLobby && myClubs.isEmpty() && activeTables.isEmpty()) {
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = PokerColors.FeltCenter),
@@ -1219,15 +1222,18 @@ fun LobbyScreen(
                                         Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     if (table.canTerminate && !table.terminating) {
-                                        IconButton(
+                                        OutlinedButton(
                                             onClick = { terminateTarget = table },
-                                            modifier = Modifier.padding(start = 4.dp).size(32.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(start = 6.dp),
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Terminate Table",
-                                                tint = PokerColors.CrimsonFold,
-                                                modifier = Modifier.size(18.dp),
+                                            Text(
+                                                text = if (table.isQuickSeat) "Leave" else "End",
+                                                color = PokerColors.SignalPoor,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
                                     }
@@ -1477,7 +1483,7 @@ fun LobbyScreen(
             containerColor = PokerColors.SurfaceDark,
             title = {
                 Text(
-                    if (targetToTerminate.isQuickSeat) "Leave Quick Seat Table?" else "Terminate Table?",
+                    if (targetToTerminate.isQuickSeat) "Leave Quick Seat Table?" else "End Table?",
                     fontWeight = FontWeight.Bold,
                 )
             },
@@ -1486,7 +1492,7 @@ fun LobbyScreen(
                     text = if (targetToTerminate.isQuickSeat) {
                         "Leave your seat at \"${targetToTerminate.tableName}\"?"
                     } else {
-                        "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately."
+                        "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately. Ledger and hand history are kept."
                     },
                     color = PokerColors.TextMuted,
                 )
@@ -1507,7 +1513,7 @@ fun LobbyScreen(
                                 if (resp.terminated || targetToTerminate.isQuickSeat) {
                                     onTableClosed(targetToTerminate.tableId)
                                 } else {
-                                    statusError = "\"${targetToTerminate.tableName}\" will terminate once the current hand finishes."
+                                    statusError = "\"${targetToTerminate.tableName}\" will end once the current hand finishes."
                                 }
                                 refreshLobby()
                             }.onFailure { err ->
@@ -1537,7 +1543,7 @@ fun LobbyScreen(
                         if (targetToTerminate.isQuickSeat) {
                             if (terminating) "Leaving…" else "Leave"
                         } else {
-                            if (terminating) "Terminating…" else "Terminate"
+                            if (terminating) "Ending…" else "End Table"
                         },
                         fontWeight = FontWeight.Bold,
                     )
@@ -1768,6 +1774,8 @@ private fun CreateTableBottomSheet(
     var customBlindsExpanded by remember {
         mutableStateOf(blindPresets.none { (sb, bb) -> sb == saved.smallBlind && bb == saved.bigBlind })
     }
+    var customTableName by remember { mutableStateOf(formatAutoTableName(saved.variant.wireValue)) }
+    var hasEditedTableName by remember { mutableStateOf(false) }
     var smallBlindText by remember { mutableStateOf(saved.smallBlind.toString()) }
     var bigBlindText by remember { mutableStateOf(saved.bigBlind.toString()) }
     var minBuyinText by remember { mutableStateOf(saved.minBuyin.toString()) }
@@ -1805,6 +1813,36 @@ private fun CreateTableBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Create Private Table", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+            val suggestedTableName = remember(variant) { formatAutoTableName(variant.wireValue) }
+            OutlinedTextField(
+                value = customTableName,
+                onValueChange = {
+                    if (it.length <= 48) {
+                        hasEditedTableName = true
+                        customTableName = it
+                    }
+                },
+                label = { Text("Table Name") },
+                placeholder = { Text(suggestedTableName) },
+                trailingIcon = {
+                    if (customTableName.isNotEmpty()) {
+                        IconButton(onClick = {
+                            hasEditedTableName = true
+                            customTableName = ""
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear table name",
+                                tint = PokerColors.TextMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             if (hostableClubs.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1854,6 +1892,9 @@ private fun CreateTableBottomSheet(
                         onClick = {
                             dismissInput()
                             variant = v
+                            if (!hasEditedTableName) {
+                                customTableName = formatAutoTableName(v.wireValue)
+                            }
                         },
                         label = {
                             Text(
@@ -2180,7 +2221,7 @@ private fun CreateTableBottomSheet(
                         }
                     }
 
-                    val autoName = formatAutoTableName(variant.wireValue, smallBlind, bigBlind)
+                    val autoName = customTableName.trim().ifEmpty { formatAutoTableName(variant.wireValue) }
                     val resolvedTbMs = if (actionClockMs != null) timebankInitialMs else 0L
                     val resolvedTbChips = if (resolvedTbMs > 0L) timebankMaxChips else 0
 

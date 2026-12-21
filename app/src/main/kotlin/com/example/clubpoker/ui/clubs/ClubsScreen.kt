@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
@@ -57,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -102,6 +104,7 @@ import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.ui.common.NumericOutlinedTextField
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.extractClubInviteCode
+import com.example.clubpoker.data.disambiguateTableName
 import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.ui.common.ActiveServerTag
 import com.example.clubpoker.ui.notifications.NotificationBellButton
@@ -726,7 +729,7 @@ private fun CreateClubDialog(
                     color = PokerColors.TextMuted,
                 )
                 CreateClubToggleRow("Allow Members to Host Tables", allowMembersToHost) { allowMembersToHost = it }
-                CreateClubToggleRow("Show Club Ledger to All Members", showLedgerToAll) { showLedgerToAll = it }
+                CreateClubToggleRow("Allow Members to Combine Ledgers", showLedgerToAll) { showLedgerToAll = it }
                 CreateClubToggleRow("Show Members to All", showMembersToAll) { showMembersToAll = it }
                 CreateClubToggleRow("Auto Approve Join Requests", autoApproveJoinRequests) { autoApproveJoinRequests = it }
                 if (error != null) {
@@ -937,6 +940,7 @@ internal fun LaunchClubTableSheet(
     api: PokerApiClient,
     session: UserSession,
     club: ClubSummary,
+    existingTodayTableNames: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onCreated: (tableId: Long, tableName: String) -> Unit,
 ) {
@@ -947,6 +951,13 @@ internal fun LaunchClubTableSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var variant by remember { mutableStateOf(saved.variant) }
+    var customTableName by remember {
+        mutableStateOf(disambiguateTableName(formatAutoTableName(saved.variant.wireValue), existingTodayTableNames))
+    }
+    var hasEditedTableName by remember { mutableStateOf(false) }
+    val suggestedTableName = remember(variant, existingTodayTableNames) {
+        disambiguateTableName(formatAutoTableName(variant.wireValue), existingTodayTableNames)
+    }
     var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
     var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
     val blindPresets = remember { listOf(10L to 20L, 25L to 50L, 50L to 100L) }
@@ -1000,11 +1011,58 @@ internal fun LaunchClubTableSheet(
                 color = PokerColors.Gold,
             )
 
+            OutlinedTextField(
+                value = customTableName,
+                onValueChange = {
+                    if (it.length <= 48) {
+                        hasEditedTableName = true
+                        customTableName = it
+                    }
+                },
+                label = { Text("Table Name") },
+                placeholder = { Text(suggestedTableName) },
+                trailingIcon = {
+                    if (customTableName.isNotEmpty()) {
+                        IconButton(onClick = {
+                            hasEditedTableName = true
+                            customTableName = ""
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear table name",
+                                tint = PokerColors.TextMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = PokerColors.TextPrimary,
+                    unfocusedTextColor = PokerColors.TextPrimary,
+                    focusedBorderColor = PokerColors.Gold,
+                    unfocusedBorderColor = PokerColors.SurfaceElevated,
+                    focusedLabelColor = PokerColors.Gold,
+                    unfocusedLabelColor = PokerColors.TextMuted,
+                    cursorColor = PokerColors.Gold,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TableVariantOption.entries.forEach { v ->
                     FilterChip(
                         selected = variant == v,
-                        onClick = { dismissInput(); variant = v },
+                        onClick = {
+                            dismissInput()
+                            variant = v
+                            if (!hasEditedTableName) {
+                                customTableName = disambiguateTableName(
+                                    formatAutoTableName(v.wireValue),
+                                    existingTodayTableNames,
+                                )
+                            }
+                        },
                         label = { Text(v.shortLabel) },
                     )
                 }
@@ -1309,7 +1367,7 @@ internal fun LaunchClubTableSheet(
                         minBuyin > maxBuyin ->
                             error = "Min buy-in cannot exceed max buy-in."
                         else -> {
-                            val autoName = formatAutoTableName(variant.wireValue, smallBlind, bigBlind)
+                            val autoName = customTableName.trim().ifEmpty { suggestedTableName }
                             val resolvedTbMs = if (actionClockMs != null) timebankInitialMs else 0L
                             val resolvedTbChips = if (resolvedTbMs > 0L) timebankMaxChips else 0
                             scope.launch {

@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
@@ -52,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,16 +80,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.NumberFormat
 import java.util.Locale
-import com.example.clubpoker.data.ActiveTableSummary
 import com.example.clubpoker.data.ClubInviteResponse
 import com.example.clubpoker.data.ClubLeaderboardEntry
 import com.example.clubpoker.data.ClubLeaderboardResponse
 import com.example.clubpoker.data.ClubLeaderboardWindow
 import com.example.clubpoker.data.ClubSummary
+import com.example.clubpoker.data.ClubTableListFilter
+import com.example.clubpoker.data.ClubTableSummary
 import com.example.clubpoker.data.PokerApiClient
-import com.example.clubpoker.data.TerminatedTableSummary
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.data.formatReadableVariantName
+import com.example.clubpoker.data.groupAndFilterClubTables
+import com.example.clubpoker.data.isSameLocalCalendarDay
 import com.example.clubpoker.ui.theme.PokerColors
+import java.text.SimpleDateFormat
+import java.util.Date
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,21 +107,22 @@ fun ClubDetailScreen(
     onOpenTable: (tableId: Long, tableName: String) -> Unit,
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit,
-    onOpenClubLedger: (clubId: Long, clubName: String) -> Unit,
+    onOpenCombinedLedger: (clubId: Long, clubName: String, tableIds: List<Long>) -> Unit,
     onClubDeleted: () -> Unit,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var runningTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
-    var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
-    var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members
+    var clubTables by remember { mutableStateOf<List<ClubTableSummary>>(emptyList()) }
+    var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members, 2 = Ranks
     var pendingMembersCount by remember { mutableStateOf(0) }
-    var showTerminatedTab by remember { mutableStateOf(false) }
+    var listFilter by remember { mutableStateOf(ClubTableListFilter.ALL) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedTableIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var activeQuickPreset by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var menuOpen by remember { mutableStateOf(false) }
     var showLaunchSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showDeleteClubDialog by remember { mutableStateOf(false) }
@@ -121,18 +130,49 @@ fun ClubDetailScreen(
     var clubSettings by remember { mutableStateOf(com.example.clubpoker.data.ClubSettings(clubId = club.clubId)) }
     var clubName by remember(club.clubId, club.name) { mutableStateOf(club.name) }
     var inviteData by remember { mutableStateOf<ClubInviteResponse?>(null) }
-    var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
+    var terminateTarget by remember { mutableStateOf<ClubTableSummary?>(null) }
     var terminating by remember { mutableStateOf(false) }
+
+    val liveCount = remember(clubTables) { clubTables.count { it.isLive } }
+    val endedCount = remember(clubTables) { clubTables.count { !it.isLive } }
+    val groupedSections = remember(clubTables, listFilter) {
+        groupAndFilterClubTables(clubTables, listFilter, "")
+    }
+    val canCombineLedger = club.isAdminOrManager || clubSettings.showLedgerToAll
+    val todayTableIds = remember(clubTables) {
+        val now = System.currentTimeMillis()
+        clubTables.filter { it.isLive || isSameLocalCalendarDay(it.createdAtMs, now) }.map { it.tableId }.toSet()
+    }
+    val last7dTableIds = remember(clubTables) {
+        val cutoff = System.currentTimeMillis() - 7L * 86_400_000L
+        clubTables.filter { it.isLive || (it.terminatedAtMs ?: it.createdAtMs) >= cutoff }.map { it.tableId }.toSet()
+    }
+    val last30dTableIds = remember(clubTables) {
+        val cutoff = System.currentTimeMillis() - 30L * 86_400_000L
+        clubTables.filter { it.isLive || (it.terminatedAtMs ?: it.createdAtMs) >= cutoff }.map { it.tableId }.toSet()
+    }
+    val allTableIds = remember(clubTables) {
+        clubTables.map { it.tableId }.toSet()
+    }
+    val todayTableNames = remember(clubTables) {
+        val now = System.currentTimeMillis()
+        clubTables.filter { isSameLocalCalendarDay(it.createdAtMs, now) }.map { it.tableName }
+    }
+    val selectedBuyInTotal = remember(clubTables, selectedTableIds) {
+        clubTables.filter { it.tableId in selectedTableIds }.sumOf { it.totalBuyIn }
+    }
 
     fun refreshClubTables() {
         scope.launch {
             refreshing = true
             errorMessage = null
-            api.listActiveTables(session.serverUrl, session.accessToken)
-                .onSuccess { all -> runningTables = all.filter { it.clubId == club.clubId } }
+            api.listClubTables(session.serverUrl, session.accessToken, club.clubId)
+                .onSuccess { list ->
+                    clubTables = list
+                    val validIds = list.map { it.tableId }.toSet()
+                    selectedTableIds = selectedTableIds.intersect(validIds)
+                }
                 .onFailure { errorMessage = it.userFriendlyMessage("Failed to load club tables") }
-            api.listTerminatedTables(session.serverUrl, session.accessToken)
-                .onSuccess { all -> terminatedTables = all.filter { it.clubId == club.clubId } }
             api.getClubSettings(session.serverUrl, session.accessToken, club.clubId)
                 .onSuccess { loaded ->
                     clubSettings = loaded
@@ -237,6 +277,84 @@ fun ClubDetailScreen(
                 },
             )
         },
+        bottomBar = {
+            if (selectedClubTab == 0 && selectionMode) {
+                val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+                Surface(
+                    color = PokerColors.SurfaceDark,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        HorizontalDivider(color = PokerColors.Gold.copy(alpha = 0.35f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "${selectedTableIds.size} table${if (selectedTableIds.size == 1) "" else "s"} selected",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PokerColors.TextPrimary,
+                                    )
+                                    if (selectedTableIds.isNotEmpty()) {
+                                        Text(
+                                            text = "Clear",
+                                            color = PokerColors.Gold,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    selectedTableIds = emptySet()
+                                                    activeQuickPreset = null
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (selectedTableIds.isEmpty()) {
+                                        "Tap tables above to combine"
+                                    } else {
+                                        "Total buy-in ${nf.format(selectedBuyInTotal)}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                            }
+                            Button(
+                                enabled = selectedTableIds.isNotEmpty(),
+                                onClick = {
+                                    val ordered = clubTables
+                                        .filter { it.tableId in selectedTableIds }
+                                        .map { it.tableId }
+                                    selectionMode = false
+                                    selectedTableIds = emptySet()
+                                    activeQuickPreset = null
+                                    onOpenCombinedLedger(club.clubId, clubName, ordered)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokerColors.Gold,
+                                    contentColor = Color(0xFF1A1304),
+                                ),
+                            ) {
+                                Text("Generate Ledger", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -257,7 +375,7 @@ fun ClubDetailScreen(
             ) {
                 ClubWorkspaceTab(
                     title = "Tables",
-                    badge = runningTables.size.takeIf { it > 0 }?.toString(),
+                    badge = liveCount.takeIf { it > 0 }?.toString(),
                     badgeColor = PokerColors.EmeraldAction,
                     selected = selectedClubTab == 0,
                     onClick = { selectedClubTab = 0 },
@@ -280,16 +398,6 @@ fun ClubDetailScreen(
                         badgeColor = PokerColors.CrimsonFold,
                         selected = selectedClubTab == 1,
                         onClick = { selectedClubTab = 1 },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (club.isAdminOrManager || clubSettings.showLedgerToAll) {
-                    ClubWorkspaceTab(
-                        title = "Ledger",
-                        badge = null,
-                        badgeColor = PokerColors.Gold,
-                        selected = false,
-                        onClick = { onOpenClubLedger(club.clubId, clubName) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -361,22 +469,72 @@ fun ClubDetailScreen(
                 ) {
                     item { Spacer(modifier = Modifier.height(4.dp)) }
 
-                    if (club.isActive && (club.isAdminOrManager || clubSettings.allowMembersToHost)) {
+                    val canHost = club.isActive && (club.isAdminOrManager || clubSettings.allowMembersToHost)
+                    val showCombineAction = club.isActive && canCombineLedger && clubTables.isNotEmpty()
+                    if (!selectionMode && (canHost || showCombineAction)) {
                         item {
-                            Button(
-                                onClick = { showLaunchSheet = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokerColors.Gold,
-                                    contentColor = Color(0xFF1A1304),
-                                ),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Launch Club Table", fontWeight = FontWeight.Bold)
+                                if (canHost) {
+                                    Button(
+                                        onClick = { showLaunchSheet = true },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PokerColors.Gold,
+                                            contentColor = Color(0xFF1A1304),
+                                        ),
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (showCombineAction) "Launch Table" else "Launch Club Table",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                if (showCombineAction) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            selectionMode = true
+                                            selectedTableIds = emptySet()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = PokerColors.SurfaceDark,
+                                            contentColor = PokerColors.Gold,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ReceiptLong,
+                                            contentDescription = null,
+                                            tint = PokerColors.Gold,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Combine Ledger",
+                                            color = PokerColors.Gold,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -437,138 +595,129 @@ fun ClubDetailScreen(
                 }
             }
 
-            // Running / Terminated Club Tables header
+            // Filter row OR Multi-select toolbar
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !showTerminatedTab,
-                            onClick = { showTerminatedTab = false },
-                            label = { Text("Live (${runningTables.size})", fontWeight = FontWeight.SemiBold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold,
-                                selectedLabelColor = Color(0xFF1A1304),
-                                containerColor = PokerColors.SurfaceDark,
-                                labelColor = PokerColors.TextPrimary,
-                            ),
-                        )
-                        FilterChip(
-                            selected = showTerminatedTab,
-                            onClick = { showTerminatedTab = true },
-                            label = { Text("History (${terminatedTables.size})", fontWeight = FontWeight.SemiBold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold,
-                                selectedLabelColor = Color(0xFF1A1304),
-                                containerColor = PokerColors.SurfaceDark,
-                                labelColor = PokerColors.TextPrimary,
-                            ),
-                        )
-                    }
-                    if (refreshing) {
-                        Text("Syncing…", style = MaterialTheme.typography.labelSmall, color = PokerColors.TextMuted)
-                    }
-                }
-            }
-
-            if (showTerminatedTab) {
-                if (terminatedTables.isEmpty()) {
-                    item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
+                if (selectionMode) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "No terminated tables in this club yet.",
+                                text = "Select tables to combine",
+                                color = PokerColors.Gold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                            )
+                            Text(
+                                text = "Cancel",
                                 color = PokerColors.TextMuted,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(16.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        selectionMode = false
+                                        selectedTableIds = emptySet()
+                                        activeQuickPreset = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
-                    }
-                } else {
-                    items(terminatedTables, key = { it.tableId }) { table ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, PokerColors.SurfaceElevated.copy(alpha = 0.8f)),
+                        val presets = listOf(
+                            Triple("today", "Today", todayTableIds),
+                            Triple("7d", "7 Days", last7dTableIds),
+                            Triple("30d", "30 Days", last30dTableIds),
+                            Triple("all", "All", allTableIds),
+                        )
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenTableLedger(table.tableId.toString(), table.tableName) },
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                            presets.forEach { (key, label, ids) ->
+                                val enabled = ids.isNotEmpty()
+                                val isActive = enabled && activeQuickPreset == key && selectedTableIds == ids
+                                Surface(
+                                    color = when {
+                                        isActive -> PokerColors.Gold
+                                        enabled -> PokerColors.SurfaceDark
+                                        else -> PokerColors.SurfaceDark.copy(alpha = 0.45f)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = when {
+                                            isActive -> PokerColors.Gold
+                                            enabled -> PokerColors.SurfaceElevated
+                                            else -> PokerColors.SurfaceElevated.copy(alpha = 0.4f)
+                                        },
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = enabled) {
+                                            if (isActive) {
+                                                selectedTableIds = emptySet()
+                                                activeQuickPreset = null
+                                            } else {
+                                                selectedTableIds = ids
+                                                activeQuickPreset = key
+                                            }
+                                        },
                                 ) {
                                     Text(
-                                        text = table.tableName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        text = label,
+                                        color = when {
+                                            isActive -> Color(0xFF1A1304)
+                                            enabled -> PokerColors.TextPrimary
+                                            else -> PokerColors.TextMuted.copy(alpha = 0.45f)
+                                        },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(PokerColors.SurfaceElevated.copy(alpha = 0.55f))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    ) {
-                                        Text(
-                                            text = "Ended",
-                                            color = PokerColors.TextMuted,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PokerColors.TextMuted,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        OutlinedButton(
-                                            onClick = { onOpenHandHistory(table.tableId.toString(), table.tableName) },
-                                            shape = RoundedCornerShape(9.dp),
-                                            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            Icon(Icons.Default.History, contentDescription = null, tint = PokerColors.TextPrimary, modifier = Modifier.size(13.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Hands", color = PokerColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                        OutlinedButton(
-                                            onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
-                                            shape = RoundedCornerShape(9.dp),
-                                            border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(
+                            ClubTableListFilter.ALL to "All (${clubTables.size})",
+                            ClubTableListFilter.LIVE to "Live ($liveCount)",
+                            ClubTableListFilter.ENDED to "Ended ($endedCount)",
+                        ).forEach { (flt, label) ->
+                            FilterChip(
+                                selected = listFilter == flt,
+                                onClick = { listFilter = flt },
+                                label = { Text(label, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PokerColors.Gold,
+                                    selectedLabelColor = Color(0xFF1A1304),
+                                    containerColor = PokerColors.SurfaceDark,
+                                    labelColor = PokerColors.TextPrimary,
+                                ),
+                            )
+                        }
+                    }
                 }
-            } else if (runningTables.isEmpty()) {
+            }
+
+            if (groupedSections.isEmpty()) {
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
@@ -576,10 +725,11 @@ fun ClubDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (club.isAdminOrManager) {
-                                "No running tables in this club. Tap 'Launch Club Table' above to start a game."
-                            } else {
-                                "No running tables in this club right now. Pull or tap refresh when the host launches a table."
+                            text = when {
+                                listFilter == ClubTableListFilter.LIVE -> "No live tables in this club right now."
+                                listFilter == ClubTableListFilter.ENDED -> "No ended tables in this club yet."
+                                club.isAdminOrManager -> "No tables in this club yet. Tap 'Launch Club Table' above to start a game."
+                                else -> "No tables in this club yet. Pull to refresh when the host launches a table."
                             },
                             color = PokerColors.TextMuted,
                             style = MaterialTheme.typography.bodySmall,
@@ -588,120 +738,284 @@ fun ClubDetailScreen(
                     }
                 }
             } else {
-                items(runningTables, key = { it.tableId }) { table ->
-                    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, PokerColors.SurfaceElevated.copy(alpha = 0.8f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenTable(table.tableId, table.tableName) },
-                    ) {
-                        Column(
+                groupedSections.forEach { section ->
+                    item(key = "header_${section.key}") {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            if (section.isLiveSection) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(PokerColors.SignalGood),
+                                )
+                            }
+                            Text(
+                                text = section.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (section.isLiveSection) PokerColors.SignalGood else PokerColors.TextMuted,
+                            )
+                            Text(
+                                text = "(${section.tables.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PokerColors.TextMuted,
+                            )
+                            if (selectionMode) {
+                                Spacer(modifier = Modifier.weight(1f))
+                                val sectionIds = section.tables.map { it.tableId }.toSet()
+                                val allSectionSelected = sectionIds.isNotEmpty() && sectionIds.all { it in selectedTableIds }
+                                Surface(
+                                    color = if (allSectionSelected) PokerColors.Gold.copy(alpha = 0.16f) else Color.Transparent,
+                                    shape = RoundedCornerShape(7.dp),
+                                    border = if (allSectionSelected) {
+                                        BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f))
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .clickable {
+                                            selectedTableIds = if (allSectionSelected) {
+                                                selectedTableIds - sectionIds
+                                            } else {
+                                                selectedTableIds + sectionIds
+                                            }
+                                            activeQuickPreset = null
+                                        },
                                 ) {
                                     Text(
-                                        text = table.tableName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
+                                        text = if (allSectionSelected) "Selected" else "Select",
+                                        color = PokerColors.Gold,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     )
-                                    if (table.terminating) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(PokerColors.CrimsonFold.copy(alpha = 0.22f))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = "Closing",
-                                                color = PokerColors.SignalPoor,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
+                                }
+                            }
+                        }
+                    }
+                    items(section.tables, key = { it.tableId }) { table ->
+                        val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+                        val isSelected = table.tableId in selectedTableIds
+                        val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+                        val endMetaLabel = remember(table.createdAtMs, table.terminatedAtMs) {
+                            val start = if (table.createdAtMs > 0L) timeFmt.format(Date(table.createdAtMs)) else ""
+                            val endMs = table.terminatedAtMs
+                            val dur = if (table.createdAtMs > 0L && endMs != null && endMs > table.createdAtMs) {
+                                val mins = ((endMs - table.createdAtMs) / 60_000L).coerceAtLeast(1L)
+                                if (mins >= 60L) "${mins / 60L}h ${mins % 60L}m" else "${mins}m"
+                            } else {
+                                ""
+                            }
+                            listOf(start, dur).filter { it.isNotEmpty() }.joinToString(" • ").ifEmpty { "Ended" }
+                        }
+                        val toggleSelection: () -> Unit = {
+                            selectedTableIds = if (isSelected) {
+                                selectedTableIds - table.tableId
+                            } else {
+                                selectedTableIds + table.tableId
+                            }
+                            activeQuickPreset = null
+                        }
+
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (selectionMode && isSelected) {
+                                    PokerColors.FeltCenter.copy(alpha = 0.72f)
+                                } else {
+                                    PokerColors.SurfaceDark
+                                },
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                width = if (selectionMode && isSelected) 1.5.dp else 1.dp,
+                                color = if (selectionMode && isSelected) PokerColors.Gold else PokerColors.SurfaceElevated.copy(alpha = 0.8f),
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (selectionMode) {
+                                        toggleSelection()
+                                    } else if (table.isLive) {
+                                        onOpenTable(table.tableId, table.tableName)
+                                    } else {
+                                        onOpenTableLedger(table.tableId.toString(), table.tableName)
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (selectionMode) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) PokerColors.Gold else Color.Transparent)
+                                            .border(
+                                                width = 1.8.dp,
+                                                color = if (isSelected) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.6f),
+                                                shape = CircleShape,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = Color(0xFF1A1304),
+                                                modifier = Modifier.size(15.dp),
                                             )
                                         }
                                     }
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(PokerColors.SurfaceElevated.copy(alpha = 0.65f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
-                                    if (table.seatedPlayers > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(PokerColors.SignalGood),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Group,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(12.dp),
-                                            tint = PokerColors.TextMuted,
-                                        )
-                                    }
-                                    Text(
-                                        text = "${table.seatedPlayers}/${table.maxSeats}",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (table.seatedPlayers > 0) PokerColors.SignalGood else PokerColors.TextMuted,
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Buy-in ${nf.format(table.minBuyin)}–${nf.format(table.maxBuyin)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PokerColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedButton(
-                                        onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
-                                        shape = RoundedCornerShape(9.dp),
-                                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    if (table.canTerminate && !table.terminating) {
-                                        IconButton(
-                                            onClick = { terminateTarget = table },
-                                            modifier = Modifier.padding(start = 4.dp).size(32.dp),
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Terminate Table",
-                                                tint = PokerColors.CrimsonFold,
-                                                modifier = Modifier.size(18.dp),
+                                            Text(
+                                                text = table.tableName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
                                             )
+                                            if (table.terminating) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(PokerColors.CrimsonFold.copy(alpha = 0.22f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text("Closing", color = PokerColors.SignalPoor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                        if (table.isLive) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(PokerColors.SurfaceElevated.copy(alpha = 0.65f))
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            ) {
+                                                if (table.seatedPlayers > 0) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(PokerColors.SignalGood),
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Group,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(12.dp),
+                                                        tint = PokerColors.TextMuted,
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "${table.seatedPlayers}/${table.maxSeats}",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (table.seatedPlayers > 0) PokerColors.SignalGood else PokerColors.TextMuted,
+                                                )
+                                            }
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(PokerColors.SurfaceElevated.copy(alpha = 0.55f))
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = endMetaLabel,
+                                                    color = PokerColors.TextMuted,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val game = formatReadableVariantName(table.variant)
+                                        val subtitle = buildString {
+                                            append("$game • ${table.smallBlind}/${table.bigBlind}")
+                                            if (!table.isLive && table.playerCount > 0) {
+                                                append(" • ${table.playerCount} ${if (table.playerCount == 1) "player" else "players"}")
+                                            }
+                                        }
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PokerColors.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        )
+                                        if (!selectionMode) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (!table.isLive) {
+                                                    OutlinedButton(
+                                                        onClick = { onOpenHandHistory(table.tableId.toString(), table.tableName) },
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                                    ) {
+                                                        Icon(Icons.Default.History, contentDescription = null, tint = PokerColors.TextPrimary, modifier = Modifier.size(13.dp))
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        Text("Hands", color = PokerColors.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
+                                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                                ) {
+                                                    Text("Ledger", color = PokerColors.Gold, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                if (table.isLive && table.canTerminate && !table.terminating) {
+                                                    OutlinedButton(
+                                                        onClick = { terminateTarget = table },
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
+                                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                                    ) {
+                                                        Text("End", color = PokerColors.SignalPoor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -724,6 +1038,7 @@ fun ClubDetailScreen(
             api = api,
             session = session,
             club = club,
+            existingTodayTableNames = todayTableNames,
             onDismiss = { showLaunchSheet = false },
             onCreated = { tableId, tableName ->
                 showLaunchSheet = false
@@ -835,10 +1150,10 @@ fun ClubDetailScreen(
         AlertDialog(
             onDismissRequest = { if (!terminating) terminateTarget = null },
             containerColor = PokerColors.SurfaceDark,
-            title = { Text("Terminate Table?", fontWeight = FontWeight.Bold) },
+            title = { Text("End Table?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately.",
+                    text = "If a hand is currently in progress, \"${targetToTerminate.tableName}\" will finish the hand first and then close and settle all stacks to the ledger. Otherwise it will close immediately. Ledger and hand history are kept.",
                     color = PokerColors.TextMuted,
                 )
             },
@@ -856,21 +1171,21 @@ fun ClubDetailScreen(
                                 terminating = false
                                 terminateTarget = null
                                 statusNotice = if (resp.terminated) {
-                                    "\"${targetToTerminate.tableName}\" terminated."
+                                    "\"${targetToTerminate.tableName}\" ended."
                                 } else {
-                                    "\"${targetToTerminate.tableName}\" will terminate once the current hand finishes."
+                                    "\"${targetToTerminate.tableName}\" will end once the current hand finishes."
                                 }
                                 refreshClubTables()
                             }.onFailure { err ->
                                 terminating = false
                                 terminateTarget = null
-                                errorMessage = err.userFriendlyMessage("Failed to terminate table")
+                                errorMessage = err.userFriendlyMessage("Failed to end table")
                             }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CrimsonFold, contentColor = Color.White),
                 ) {
-                    Text(if (terminating) "Terminating…" else "Terminate", fontWeight = FontWeight.Bold)
+                    Text(if (terminating) "Ending…" else "End Table", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1010,7 +1325,7 @@ private fun ClubSettingsBottomSheet(
             ClubSettingToggleRow("Allow Members to Host Tables", settings.allowMembersToHost) {
                 settings = settings.copy(allowMembersToHost = it)
             }
-            ClubSettingToggleRow("Show Club Ledger to All Members", settings.showLedgerToAll) {
+            ClubSettingToggleRow("Allow Members to Combine Ledgers", settings.showLedgerToAll) {
                 settings = settings.copy(showLedgerToAll = it)
             }
             ClubSettingToggleRow("Show Members to All", settings.showMembersToAll) {

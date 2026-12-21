@@ -300,7 +300,7 @@ internal fun computeRealFeltWhisperText(
     isHeroTurn && toCall == 0L -> "Double-tap to check • Wheel ↑ Bet • Cards ↑ Fold"
     isHeroTurn && toCall > 0L -> "Wheel ↑ Call/Raise • Cards ↑ Fold"
     hasCards && street in listOf(Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER) ->
-        if (toCall == 0L) "Double-tap: Auto-Check • Cards ↑: Fold" else "Wheel ↑: Auto-Call • Cards ↑: Fold"
+        if (toCall == 0L) "Double-tap: Auto-Check • Cards ↑: Fold" else "Chip ↑: Auto-Call • Cards ↑: Fold"
     street == Street.SHOWDOWN && postHandRemainingMs > 0 -> "Next hand in ${formatCountdownSeconds(postHandRemainingMs)}s"
     street == Street.SHOWDOWN -> "Hand complete • Next hand dealing shortly"
     hasCards -> "Hold cards to peek"
@@ -591,6 +591,22 @@ internal fun buildRadialPresetWedges(
         picked.map { RadialPresetWedge(label = compact(it.label), isCall = false, amount = it.amount) }
     }
 }
+
+internal fun isRadialWedgeSelected(
+    index: Int,
+    wedge: RadialPresetWedge,
+    raiseMode: Boolean,
+    selectedWedgeIndex: Int?,
+): Boolean = if (wedge.isCall) !raiseMode else (raiseMode && selectedWedgeIndex == index)
+
+internal fun isPreActionCompactChipMode(
+    isHeroTurn: Boolean,
+    preActionActive: Boolean,
+    toCall: Long,
+): Boolean = !isHeroTurn && preActionActive && toCall > 0L
+
+internal fun computePreActionChipSizeDp(wheelSizeDp: Float): Float =
+    min(wheelSizeDp, (wheelSizeDp * 0.72f).coerceIn(112f, 128f))
 
 // -----------------------------------------------------------------------------
 // Poker-Pro Non-Linear Wheel Sizing Math
@@ -964,6 +980,9 @@ fun RealWorldSplitTableLayout(
     }
     var showOverbetBank by remember(state.handId, state.turnToken) {
         mutableStateOf(false)
+    }
+    var selectedWedgeIndex by remember(state.handId, state.turnToken, toCall == 0L, showOverbetBank) {
+        mutableStateOf<Int?>(null)
     }
     var isScrubbingArc by remember(state.handId, state.turnToken) {
         mutableStateOf(false)
@@ -1700,14 +1719,144 @@ fun RealWorldSplitTableLayout(
             }
         }
 
-        // 4. Movable Radial Casino Betting Wheel — confined strictly INSIDE action felt at rest;
-        //    crosses onto the table side ONLY when actively dragged upward to bet!
-        AnimatedVisibility(
-            visible = chipSpec != null,
-            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.88f, animationSpec = tween(160)),
-            exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.90f, animationSpec = tween(110)),
+        // 4. Movable Radial Casino Betting Wheel (or compact standalone Auto-Call casino chip off-turn)
+        //    confined strictly INSIDE action felt at rest; crosses onto the table side ONLY when dragged upward!
+        val isCompactPreAction = isPreActionCompactChipMode(
+            isHeroTurn = state.isHeroTurn,
+            preActionActive = preActionActive,
+            toCall = toCall,
+        )
+        val isAutoCallArmed = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+            state.viewerPreActionAmount >= state.currentBet
+        val compactChipSizeDp = computePreActionChipSizeDp(wheelSizeDp.value).dp
+
+        val handleCenterDragMove: (RealWorldChipActionSpec, Float, Float, Boolean) -> Unit =
+            { spec, dx, dy, isMoving ->
+                val minDx = minWheelX - restingWheelX
+                val maxDx = maxWheelX - restingWheelX
+                val maxDy = maxWheelY - restingWheelY
+                val minTableDy = (dividerYPx - wheelSizePx * 0.9f) - restingWheelY
+                val clampedDx = dx.coerceIn(minDx, maxDx)
+                val clampedDy = dy.coerceIn(minTableDy, maxDy)
+                val centerY = restingWheelY + wheelSizePx / 2f + clampedDy
+                val overTable = isWheelBetDraggedOntoTable(centerY, dividerYPx)
+                if (overTable && !wheelOverTable) {
+                    feedback.play(PokerCue.DRAG_THRESHOLD, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
+                }
+                wheelOverTable = overTable
+                wheelDragBanner = when {
+                    !isMoving -> null
+                    isCompactPreAction && overTable ->
+                        if (isAutoCallArmed) "✓ Release on table to Cancel Auto-Call"
+                        else "✓ Release on table to Auto-Call ${spec.amountLabel}"
+                    isCompactPreAction ->
+                        if (isAutoCallArmed) "Move chip • Flick up to cancel"
+                        else "Move chip • Flick up to Auto-Call"
+                    overTable -> "✓ Release on table to ${spec.title} ${spec.amountLabel}"
+                    else -> "Move wheel • Flick up to ${spec.title}"
+                }
+                scope.launch {
+                    wheelDragX.snapTo(clampedDx)
+                    wheelDragY.snapTo(clampedDy)
+                }
+            }
+
+        val handleCenterDragEnd: (RealWorldChipActionSpec, Float, Float, Float, Boolean) -> Unit =
+            { spec, dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
+                val isAllInCommit = state.isHeroTurn && spec.actionKind == ActionKind.ALL_IN
+                val finalCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
+                val flickVelThreshold = with(density) { 720.dp.toPx() }
+                val flickMinDist = with(density) { 24.dp.toPx() }
+                val draggedOverTable = isWheelBetDraggedOntoTable(finalCenterY, dividerYPx)
+                val flickCommitted = !isAllInCommit && isUpwardFlickCommit(
+                    dx = dx,
+                    dy = dy,
+                    upwardVelocityPxPerSec = upwardVelocityPxPerSec,
+                    velocityThresholdPxPerSec = flickVelThreshold,
+                    minUpwardDistancePx = flickMinDist,
+                )
+                val committedByDragOrFlick = draggedOverTable || flickCommitted
+                wheelDragBanner = null
+                wheelOverTable = false
+
+                if (committedByDragOrFlick) {
+                    feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
+                    scope.launch {
+                        launch {
+                            wheelDragY.animateTo(
+                                wheelDragY.value - with(density) { 92.dp.toPx() },
+                                tween(130, easing = FastOutLinearInEasing),
+                            )
+                        }
+                        launch {
+                            wheelTossAlpha.animateTo(0f, tween(130))
+                        }.join()
+                        if (state.isHeroTurn) {
+                            onAction(spec.actionKind, spec.commitAmount)
+                        } else if (preActionActive && toCall > 0L) {
+                            val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+                                state.viewerPreActionAmount >= state.currentBet
+                            onSetPreAction(
+                                if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
+                                if (isSame) 0L else state.currentBet,
+                            )
+                        }
+                        wheelDragX.snapTo(0f)
+                        wheelDragY.snapTo(0f)
+                        wheelTossAlpha.snapTo(1f)
+                    }
+                } else if (wasQuickTap && isAllInCommit) {
+                    // Misclick safeguard: All-In requires physically dragging the wheel onto the table
+                    if (displayPrefs.hapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    wheelDragBanner = "Drag wheel onto table to go All-In"
+                    scope.launch {
+                        wheelDragX.snapTo(0f)
+                        wheelDragY.snapTo(0f)
+                        kotlinx.coroutines.delay(1500L)
+                        if (wheelDragBanner == "Drag wheel onto table to go All-In") {
+                            wheelDragBanner = null
+                        }
+                    }
+                } else if (wasQuickTap) {
+                    feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
+                    scope.launch {
+                        wheelDragX.snapTo(0f)
+                        wheelDragY.snapTo(0f)
+                    }
+                    if (state.isHeroTurn) {
+                        onAction(spec.actionKind, spec.commitAmount)
+                    } else if (preActionActive && toCall > 0L) {
+                        val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+                            state.viewerPreActionAmount >= state.currentBet
+                        onSetPreAction(
+                            if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
+                            if (isSame) 0L else state.currentBet,
+                        )
+                    }
+                } else {
+                    // Repositioned inside the action felt — persist new clamped normalized anchor!
+                    val targetX = (restingWheelX + dx).coerceIn(minWheelX, maxWheelX)
+                    val targetY = (restingWheelY + dy).coerceIn(minWheelY, maxWheelY)
+                    val spanX = (maxWheelX - minWheelX).coerceAtLeast(1f)
+                    val spanY = (maxWheelY - minWheelY).coerceAtLeast(1f)
+                    val (nx, ny) = clampWheelNormalizedPos(
+                        (targetX - minWheelX) / spanX,
+                        (targetY - minWheelY) / spanY,
+                    )
+                    onSaveWheelPosition(nx, ny)
+                    scope.launch {
+                        wheelDragX.snapTo(0f)
+                        wheelDragY.snapTo(0f)
+                    }
+                }
+            }
+
+        Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
+                .size(wheelSizeDp)
                 .offset {
                     IntOffset(
                         x = (restingWheelX + wheelDragX.value).roundToInt(),
@@ -1721,80 +1870,73 @@ fun RealWorldSplitTableLayout(
                     scaleY = s
                 }
                 .zIndex(30f),
+            contentAlignment = Alignment.Center,
         ) {
             val spec = chipSpec
-            if (spec != null) {
-                val sliderFraction = if (canRaise && maxTotal > minRaise && raiseMode) {
-                    computeArcFractionFromAmount(
-                        amount = selectedRaise,
-                        minRaise = minRaise,
-                        maxTotal = maxTotal,
-                        potRaiseAmount = potRaiseAmount,
-                        currentBet = state.currentBet,
-                        bigBlind = bbStep,
-                        isPlo4 = isPlo4,
-                    )
-                } else {
-                    0f
-                }
-                RadialBettingWheel(
-                    wheelSize = wheelSizeDp,
-                    spec = spec,
-                    wedges = wedges,
-                    raiseMode = raiseMode,
-                    selectedRaise = selectedRaise,
-                    canRaise = canRaise && state.isHeroTurn,
-                    sliderFraction = sliderFraction,
-                    landmarks = arcLandmarks,
-                    enabled = enabled && wheelFadeAlpha > 0.5f,
-                    hapticsEnabled = displayPrefs.hapticsEnabled,
-                    feedback = feedback,
-                    onArcDragStateChange = { dragging -> isScrubbingArc = dragging },
-                    onSliderFractionChange = { frac ->
-                        if (canRaise && maxTotal > minRaise) {
-                            raiseMode = true
-                            val amount = computeArcAmountFromFraction(
-                                fraction = frac,
-                                minRaise = minRaise,
-                                maxTotal = maxTotal,
-                                potRaiseAmount = potRaiseAmount,
-                                currentBet = state.currentBet,
-                                bigBlind = bbStep,
-                                isPlo4 = isPlo4,
-                                street = state.street,
-                            )
-                            sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
-                        }
-                    },
-                    onStepDown = {
-                        if (toCall > 0L && (!raiseMode || selectedRaise <= minRaise)) {
-                            raiseMode = false
-                        } else if (canRaise) {
-                            raiseMode = true
-                            sliderValue = computeAdaptiveStepAmount(
-                                currentAmount = selectedRaise,
-                                direction = -1,
-                                minRaise = minRaise,
-                                maxTotal = maxTotal,
-                                potRaiseAmount = potRaiseAmount,
-                                currentBet = state.currentBet,
-                                bigBlind = bbStep,
-                                isPlo4 = isPlo4,
-                            ).toFloat()
-                        }
-                        if (displayPrefs.hapticsEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                    },
-                    onStepUp = {
-                        if (canRaise) {
-                            if (!raiseMode) {
+            AnimatedVisibility(
+                visible = spec != null && state.isHeroTurn,
+                enter = fadeIn(tween(170)) + scaleIn(
+                    initialScale = 0.56f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                ),
+                exit = fadeOut(tween(130)) + scaleOut(
+                    targetScale = 0.58f,
+                    animationSpec = tween(130),
+                ),
+            ) {
+                if (spec != null) {
+                    val sliderFraction = if (canRaise && maxTotal > minRaise && raiseMode) {
+                        computeArcFractionFromAmount(
+                            amount = selectedRaise,
+                            minRaise = minRaise,
+                            maxTotal = maxTotal,
+                            potRaiseAmount = potRaiseAmount,
+                            currentBet = state.currentBet,
+                            bigBlind = bbStep,
+                            isPlo4 = isPlo4,
+                        )
+                    } else {
+                        0f
+                    }
+                    RadialBettingWheel(
+                        wheelSize = wheelSizeDp,
+                        spec = spec,
+                        wedges = wedges,
+                        raiseMode = raiseMode,
+                        selectedWedgeIndex = selectedWedgeIndex,
+                        canRaise = canRaise && state.isHeroTurn,
+                        sliderFraction = sliderFraction,
+                        landmarks = arcLandmarks,
+                        enabled = enabled && wheelFadeAlpha > 0.5f,
+                        hapticsEnabled = displayPrefs.hapticsEnabled,
+                        feedback = feedback,
+                        onArcDragStateChange = { dragging -> isScrubbingArc = dragging },
+                        onSliderFractionChange = { frac ->
+                            if (canRaise && maxTotal > minRaise) {
                                 raiseMode = true
-                                sliderValue = minRaise.toFloat()
-                            } else {
+                                selectedWedgeIndex = null
+                                val amount = computeArcAmountFromFraction(
+                                    fraction = frac,
+                                    minRaise = minRaise,
+                                    maxTotal = maxTotal,
+                                    potRaiseAmount = potRaiseAmount,
+                                    currentBet = state.currentBet,
+                                    bigBlind = bbStep,
+                                    isPlo4 = isPlo4,
+                                    street = state.street,
+                                )
+                                sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
+                            }
+                        },
+                        onStepDown = {
+                            selectedWedgeIndex = null
+                            if (toCall > 0L && (!raiseMode || selectedRaise <= minRaise)) {
+                                raiseMode = false
+                            } else if (canRaise) {
+                                raiseMode = true
                                 sliderValue = computeAdaptiveStepAmount(
                                     currentAmount = selectedRaise,
-                                    direction = 1,
+                                    direction = -1,
                                     minRaise = minRaise,
                                     maxTotal = maxTotal,
                                     potRaiseAmount = potRaiseAmount,
@@ -1806,133 +1948,73 @@ fun RealWorldSplitTableLayout(
                             if (displayPrefs.hapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                        }
-                    },
-                    onSelectWedge = { wedge ->
-                        if (wedge.isCall) {
-                            raiseMode = false
-                        } else if (canRaise) {
-                            raiseMode = true
-                            sliderValue = wedge.amount.coerceIn(minRaise, maxTotal).toFloat()
-                        }
-                        if (displayPrefs.hapticsEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                    },
-                    onCenterDragMove = { dx, dy, isMoving ->
-                        val minDx = minWheelX - restingWheelX
-                        val maxDx = maxWheelX - restingWheelX
-                        val maxDy = maxWheelY - restingWheelY
-                        val minTableDy = (dividerYPx - wheelSizePx * 0.9f) - restingWheelY
-                        val clampedDx = dx.coerceIn(minDx, maxDx)
-                        val clampedDy = dy.coerceIn(minTableDy, maxDy)
-                        val centerY = restingWheelY + wheelSizePx / 2f + clampedDy
-                        val overTable = isWheelBetDraggedOntoTable(centerY, dividerYPx)
-                        if (overTable && !wheelOverTable) {
-                            feedback.play(PokerCue.DRAG_THRESHOLD, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
-                        }
-                        wheelOverTable = overTable
-                        wheelDragBanner = when {
-                            !isMoving -> null
-                            overTable -> "✓ Release on table to ${spec.title} ${spec.amountLabel}"
-                            else -> "Move wheel • Flick up to ${spec.title}"
-                        }
-                        scope.launch {
-                            wheelDragX.snapTo(clampedDx)
-                            wheelDragY.snapTo(clampedDy)
-                        }
-                    },
-                    onCenterDragEnd = { dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
-                        val isAllInCommit = state.isHeroTurn && spec.actionKind == ActionKind.ALL_IN
-                        val finalCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
-                        val flickVelThreshold = with(density) { 720.dp.toPx() }
-                        val flickMinDist = with(density) { 24.dp.toPx() }
-                        val draggedOverTable = isWheelBetDraggedOntoTable(finalCenterY, dividerYPx)
-                        val flickCommitted = !isAllInCommit && isUpwardFlickCommit(
-                            dx = dx,
-                            dy = dy,
-                            upwardVelocityPxPerSec = upwardVelocityPxPerSec,
-                            velocityThresholdPxPerSec = flickVelThreshold,
-                            minUpwardDistancePx = flickMinDist,
-                        )
-                        val committedByDragOrFlick = draggedOverTable || flickCommitted
-                        wheelDragBanner = null
-                        wheelOverTable = false
-
-                        if (committedByDragOrFlick) {
-                            feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
-                            scope.launch {
-                                launch {
-                                    wheelDragY.animateTo(
-                                        wheelDragY.value - with(density) { 92.dp.toPx() },
-                                        tween(130, easing = FastOutLinearInEasing),
-                                    )
+                        },
+                        onStepUp = {
+                            if (canRaise) {
+                                selectedWedgeIndex = null
+                                if (!raiseMode) {
+                                    raiseMode = true
+                                    sliderValue = minRaise.toFloat()
+                                } else {
+                                    sliderValue = computeAdaptiveStepAmount(
+                                        currentAmount = selectedRaise,
+                                        direction = 1,
+                                        minRaise = minRaise,
+                                        maxTotal = maxTotal,
+                                        potRaiseAmount = potRaiseAmount,
+                                        currentBet = state.currentBet,
+                                        bigBlind = bbStep,
+                                        isPlo4 = isPlo4,
+                                    ).toFloat()
                                 }
-                                launch {
-                                    wheelTossAlpha.animateTo(0f, tween(130))
-                                }.join()
-                                if (state.isHeroTurn) {
-                                    onAction(spec.actionKind, spec.commitAmount)
-                                } else if (preActionActive && toCall > 0L) {
-                                    val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
-                                        state.viewerPreActionAmount == state.currentBet
-                                    onSetPreAction(
-                                        if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
-                                        if (isSame) 0L else state.currentBet,
-                                    )
+                                if (displayPrefs.hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                wheelDragX.snapTo(0f)
-                                wheelDragY.snapTo(0f)
-                                wheelTossAlpha.snapTo(1f)
                             }
-                        } else if (wasQuickTap && isAllInCommit) {
-                            // Misclick safeguard: All-In requires physically dragging the wheel onto the table
+                        },
+                        onSelectWedge = { idx, wedge ->
+                            if (wedge.isCall) {
+                                raiseMode = false
+                                selectedWedgeIndex = null
+                            } else if (canRaise) {
+                                raiseMode = true
+                                selectedWedgeIndex = idx
+                                sliderValue = wedge.amount.coerceIn(minRaise, maxTotal).toFloat()
+                            }
                             if (displayPrefs.hapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            wheelDragBanner = "Drag wheel onto table to go All-In"
-                            scope.launch {
-                                wheelDragX.snapTo(0f)
-                                wheelDragY.snapTo(0f)
-                                kotlinx.coroutines.delay(1500L)
-                                if (wheelDragBanner == "Drag wheel onto table to go All-In") {
-                                    wheelDragBanner = null
-                                }
-                            }
-                        } else if (wasQuickTap) {
-                            feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
-                            scope.launch {
-                                wheelDragX.snapTo(0f)
-                                wheelDragY.snapTo(0f)
-                            }
-                            if (state.isHeroTurn) {
-                                onAction(spec.actionKind, spec.commitAmount)
-                            } else if (preActionActive && toCall > 0L) {
-                                val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
-                                    state.viewerPreActionAmount == state.currentBet
-                                onSetPreAction(
-                                    if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
-                                    if (isSame) 0L else state.currentBet,
-                                )
-                            }
-                        } else {
-                            // Repositioned inside the action felt — persist new clamped normalized anchor!
-                            val targetX = (restingWheelX + dx).coerceIn(minWheelX, maxWheelX)
-                            val targetY = (restingWheelY + dy).coerceIn(minWheelY, maxWheelY)
-                            val spanX = (maxWheelX - minWheelX).coerceAtLeast(1f)
-                            val spanY = (maxWheelY - minWheelY).coerceAtLeast(1f)
-                            val (nx, ny) = clampWheelNormalizedPos(
-                                (targetX - minWheelX) / spanX,
-                                (targetY - minWheelY) / spanY,
-                            )
-                            onSaveWheelPosition(nx, ny)
-                            scope.launch {
-                                wheelDragX.snapTo(0f)
-                                wheelDragY.snapTo(0f)
-                            }
-                        }
-                    },
-                )
+                        },
+                        onCenterDragMove = { dx, dy, isMoving -> handleCenterDragMove(spec, dx, dy, isMoving) },
+                        onCenterDragEnd = { dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
+                            handleCenterDragEnd(spec, dx, dy, upwardVelocityPxPerSec, wasQuickTap)
+                        },
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = spec != null && isCompactPreAction,
+                enter = fadeIn(tween(150)) + scaleIn(
+                    initialScale = 0.82f,
+                    animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+                ),
+                exit = fadeOut(tween(110)) + scaleOut(
+                    targetScale = 1.24f,
+                    animationSpec = tween(120),
+                ),
+            ) {
+                if (spec != null) {
+                    PreActionCasinoChip(
+                        chipSize = compactChipSizeDp,
+                        spec = spec,
+                        isArmed = isAutoCallArmed,
+                        enabled = enabled && wheelFadeAlpha > 0.5f,
+                        onCenterDragMove = { dx, dy, isMoving -> handleCenterDragMove(spec, dx, dy, isMoving) },
+                        onCenterDragEnd = { dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
+                            handleCenterDragEnd(spec, dx, dy, upwardVelocityPxPerSec, wasQuickTap)
+                        },
+                    )
+                }
             }
         }
 
@@ -2042,6 +2124,7 @@ fun RealWorldSplitTableLayout(
                 onDismiss = { customKeypadOpen = false },
                 onApply = { amount ->
                     raiseMode = true
+                    selectedWedgeIndex = null
                     sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
                     customKeypadOpen = false
                     if (displayPrefs.hapticsEnabled) {
@@ -2168,7 +2251,7 @@ internal fun RadialBettingWheel(
     spec: RealWorldChipActionSpec,
     wedges: List<RadialPresetWedge>,
     raiseMode: Boolean,
-    selectedRaise: Long,
+    selectedWedgeIndex: Int? = null,
     canRaise: Boolean,
     sliderFraction: Float,
     landmarks: List<ArcLandmark> = emptyList(),
@@ -2179,7 +2262,7 @@ internal fun RadialBettingWheel(
     onSliderFractionChange: (Float) -> Unit,
     onStepDown: () -> Unit,
     onStepUp: () -> Unit,
-    onSelectWedge: (RadialPresetWedge) -> Unit,
+    onSelectWedge: (Int, RadialPresetWedge) -> Unit,
     onCenterDragMove: (dx: Float, dy: Float, isMoving: Boolean) -> Unit,
     onCenterDragEnd: (dx: Float, dy: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
 ) {
@@ -2327,7 +2410,7 @@ internal fun RadialBettingWheel(
                             val wedgeList = currentWedges
                             val wedgeIdx = computeRadialWedgeIndex(a, wedgeList.size)
                             when {
-                                wedgeIdx in wedgeList.indices -> currentOnSelectWedge(wedgeList[wedgeIdx])
+                                wedgeIdx in wedgeList.indices -> currentOnSelectWedge(wedgeIdx, wedgeList[wedgeIdx])
                                 a in 154f..205f -> currentOnStepDown()
                                 a <= 26f || a >= 335f -> currentOnStepUp()
                             }
@@ -2404,11 +2487,12 @@ internal fun RadialBettingWheel(
                 val endDeg = RADIAL_WEDGE_START_DEG + RADIAL_WEDGE_SWEEP_DEG
                 wedges.forEachIndexed { idx, wedge ->
                     val startA = endDeg - (idx + 1) * perWedge
-                    val isSelected = if (wedge.isCall) {
-                        !raiseMode
-                    } else {
-                        raiseMode && selectedRaise == wedge.amount
-                    }
+                    val isSelected = isRadialWedgeSelected(
+                        index = idx,
+                        wedge = wedge,
+                        raiseMode = raiseMode,
+                        selectedWedgeIndex = selectedWedgeIndex,
+                    )
                     drawArc(
                         color = if (isSelected) PokerColors.Gold else Color(0xFF102A20),
                         startAngle = startA + 1.4f,
@@ -2425,15 +2509,17 @@ internal fun RadialBettingWheel(
             val trackR = outerR * 0.74f
             val trackTopLeft = Offset(cx - trackR, cy - trackR)
             val trackSize = Size(trackR * 2f, trackR * 2f)
-            drawArc(
-                color = Color(0xFF050E0A),
-                startAngle = RADIAL_ARC_START_DEG,
-                sweepAngle = RADIAL_ARC_SWEEP_DEG,
-                useCenter = false,
-                topLeft = trackTopLeft,
-                size = trackSize,
-                style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round),
-            )
+            if (canRaise) {
+                drawArc(
+                    color = Color(0xFF050E0A),
+                    startAngle = RADIAL_ARC_START_DEG,
+                    sweepAngle = RADIAL_ARC_SWEEP_DEG,
+                    useCenter = false,
+                    topLeft = trackTopLeft,
+                    size = trackSize,
+                    style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
             // Subtle poker landmark tick dots along the arc (Pot highlighted in gold)
             if (canRaise) {
                 landmarks.forEach { mark ->
@@ -2529,11 +2615,12 @@ internal fun RadialBettingWheel(
                 val rad = Math.toRadians(midAngleDeg.toDouble())
                 val lx = (cos(rad) * labelRadiusDp.value).dp
                 val ly = (sin(rad) * labelRadiusDp.value).dp
-                val isSelected = if (wedge.isCall) {
-                    !raiseMode
-                } else {
-                    raiseMode && selectedRaise == wedge.amount
-                }
+                val isSelected = isRadialWedgeSelected(
+                    index = idx,
+                    wedge = wedge,
+                    raiseMode = raiseMode,
+                    selectedWedgeIndex = selectedWedgeIndex,
+                )
                 Text(
                     text = wedge.label,
                     color = if (isSelected) Color(0xFF08140F) else Color(0xFFE6EFEA),
@@ -2593,6 +2680,239 @@ internal fun RadialBettingWheel(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun PreActionCasinoChip(
+    chipSize: androidx.compose.ui.unit.Dp,
+    spec: RealWorldChipActionSpec,
+    isArmed: Boolean,
+    enabled: Boolean,
+    onCenterDragMove: (dx: Float, dy: Float, isMoving: Boolean) -> Unit,
+    onCenterDragEnd: (dx: Float, dy: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val centerScale = remember { Animatable(1f) }
+    val quickTapSlopPx = with(density) { 14.dp.toPx() }
+    val currentOnCenterDragMove by rememberUpdatedState(onCenterDragMove)
+    val currentOnCenterDragEnd by rememberUpdatedState(onCenterDragEnd)
+
+    val isAllIn = spec.actionKind == ActionKind.ALL_IN
+    val eyebrowText = when {
+        isArmed && isAllIn -> "✓ ALL-IN"
+        isArmed -> "✓ AUTO CALL"
+        isAllIn -> "↑ AUTO ALL-IN"
+        else -> "↑ AUTO CALL"
+    }
+    val eyebrowColor = when {
+        isArmed -> Color(0xFFFFE599)
+        isAllIn -> Color(0xFFFFD6D9)
+        else -> PokerColors.Gold
+    }
+
+    Box(
+        modifier = Modifier
+            .size(chipSize)
+            .graphicsLayer {
+                scaleX = centerScale.value
+                scaleY = centerScale.value
+            }
+            .shadow(14.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val downTimeMs = down.uptimeMillis
+                    var lastUptimeMs = downTimeMs
+                    scope.launch { centerScale.animateTo(0.93f, tween(55)) }
+                    var curDx = 0f
+                    var curDy = 0f
+                    var maxTravelPx = 0f
+                    var moving = false
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (change != null) lastUptimeMs = change.uptimeMillis
+                            if (change == null || !change.pressed) break
+                            change.consume()
+                            val delta = change.position - change.previousPosition
+                            curDx += delta.x
+                            curDy += delta.y
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(curDx, curDy))
+                            val dist = hypot(curDx.toDouble(), curDy.toDouble()).toFloat()
+                            maxTravelPx = max(maxTravelPx, dist)
+                            if (!moving && dist > quickTapSlopPx) {
+                                moving = true
+                            }
+                            if (moving) {
+                                currentOnCenterDragMove(curDx, curDy, true)
+                            }
+                        }
+                    } finally {
+                        scope.launch {
+                            centerScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                        }
+                        val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
+                        val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
+                        val upwardVel = -velocityTracker.calculateVelocity().y
+                        currentOnCenterDragEnd(curDx, curDy, upwardVel, wasQuickTap)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension / 2f
+
+            // Base clay/metallic radial gradient fill (off-center overhead casino light)
+            val bodyColors = when {
+                isAllIn -> listOf(Color(0xFF9E1F27), Color(0xFF641016), Color(0xFF33070A))
+                isArmed -> listOf(Color(0xFF34280F), Color(0xFF1D1608), Color(0xFF0E0B04))
+                else -> listOf(Color(0xFF1B332A), Color(0xFF10201A), Color(0xFF07110D))
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = bodyColors,
+                    center = Offset(cx - r * 0.18f, cy - r * 0.22f),
+                    radius = r * 1.15f,
+                ),
+                radius = r,
+                center = Offset(cx, cy),
+            )
+
+            // 8 bold casino clay edge inlays (warm ivory + champagne-gold center accent)
+            val inlayColor = when {
+                isArmed -> Color(0xFFF6DCA0).copy(alpha = 0.92f)
+                isAllIn -> Color(0xFFF2E6CE).copy(alpha = 0.85f)
+                else -> Color(0xFFF2E6CE).copy(alpha = 0.82f)
+            }
+            val inlayR = r - 6.dp.toPx()
+            val inlayTopLeft = Offset(cx - inlayR, cy - inlayR)
+            val inlaySize = Size(inlayR * 2f, inlayR * 2f)
+            for (i in 0 until 8) {
+                drawArc(
+                    color = inlayColor,
+                    startAngle = i * 45f - 9f,
+                    sweepAngle = 18f,
+                    useCenter = false,
+                    topLeft = inlayTopLeft,
+                    size = inlaySize,
+                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Butt),
+                )
+                drawArc(
+                    color = PokerColors.Gold.copy(alpha = 0.75f),
+                    startAngle = i * 45f - 3f,
+                    sweepAngle = 6f,
+                    useCenter = false,
+                    topLeft = inlayTopLeft,
+                    size = inlaySize,
+                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Butt),
+                )
+            }
+
+            // Outer soft champagne-gold glow when armed
+            if (isArmed) {
+                drawCircle(
+                    color = PokerColors.Gold.copy(alpha = 0.34f),
+                    radius = r - 2.5.dp.toPx(),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 5.dp.toPx()),
+                )
+            }
+
+            // Crisp outer metallic champagne-gold rim stroke
+            val rimColor = when {
+                isArmed -> Color(0xFFFFE599)
+                isAllIn -> PokerColors.Gold.copy(alpha = 0.85f)
+                else -> PokerColors.Gold
+            }
+            val rimWidth = when {
+                isArmed -> 2.6.dp.toPx()
+                else -> 2.2.dp.toPx()
+            }
+            drawCircle(
+                color = rimColor,
+                radius = r - 1.5.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = rimWidth),
+            )
+
+            // Subtle top specular rim sheen
+            val sheenR = r - 3.dp.toPx()
+            drawArc(
+                color = Color.White.copy(alpha = 0.22f),
+                startAngle = 210f,
+                sweepAngle = 120f,
+                useCenter = false,
+                topLeft = Offset(cx - sheenR, cy - sheenR),
+                size = Size(sheenR * 2f, sheenR * 2f),
+                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
+            )
+
+            // Inner recessed obsidian medallion + champagne-gold border + micro-ring
+            val innerR = r * 0.69f
+            val medColors = when {
+                isAllIn -> listOf(Color(0xFF3E0A0D), Color(0xFF1C0406))
+                isArmed -> listOf(Color(0xFF211A09), Color(0xFF0E0B04))
+                else -> listOf(Color(0xFF0E2019), Color(0xFF06110D), Color(0xFF030907))
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = medColors,
+                    center = Offset(cx, cy - innerR * 0.14f),
+                    radius = innerR * 1.1f,
+                ),
+                radius = innerR,
+                center = Offset(cx, cy),
+            )
+            drawCircle(
+                color = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.78f),
+                radius = innerR,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
+            drawCircle(
+                color = PokerColors.Gold.copy(alpha = 0.28f),
+                radius = innerR * 0.89f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 0.8.dp.toPx()),
+            )
+        }
+
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                text = eyebrowText,
+                color = eyebrowColor,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = spec.amountLabel,
+                color = Color.White,
+                fontSize = 22.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

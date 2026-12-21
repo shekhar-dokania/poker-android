@@ -8,7 +8,16 @@ import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
 import com.example.clubpoker.data.extractTableRoomCode
+import com.example.clubpoker.data.ClubTableListFilter
+import com.example.clubpoker.data.ClubTableSummary
+import com.example.clubpoker.data.CombinedLedgerPlayerRow
+import com.example.clubpoker.data.CombinedLedgerResponse
+import com.example.clubpoker.data.CombinedLedgerTableItem
+import com.example.clubpoker.data.disambiguateTableName
 import com.example.clubpoker.data.formatAutoTableName
+import com.example.clubpoker.data.formatCombinedLedgerCsv
+import com.example.clubpoker.data.formatCombinedLedgerShareText
+import com.example.clubpoker.data.groupAndFilterClubTables
 import com.example.clubpoker.data.resolveNotificationDeepLink
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -136,7 +145,7 @@ class ClubGovernanceTest {
             resolveNotificationDeepLink("CLUB_ROLE_CHANGED", 7L, null),
         )
         assertEquals(
-            NotificationDeepLinkTarget.OpenClubLedger(7L),
+            NotificationDeepLinkTarget.OpenClubDetail(7L),
             resolveNotificationDeepLink("CLUB_LEDGER_CLOSED", 7L, null),
         )
         assertEquals(
@@ -176,11 +185,91 @@ class ClubGovernanceTest {
     }
 
     @Test
-    fun formatAutoTableNameFormatsVariantBlindsAndLocalTime() {
-        val sampleMillis = 1_700_000_000_000L
-        val expectedTime = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(sampleMillis))
-        assertEquals("NLH 10/20 • $expectedTime", formatAutoTableName("nlh", 10L, 20L, sampleMillis))
-        assertEquals("PLO4 25/50 • $expectedTime", formatAutoTableName("PLO4", 25L, 50L, sampleMillis))
-        assertEquals("ROE 10/20 • $expectedTime", formatAutoTableName("roe", 10L, 20L, sampleMillis))
+    fun formatAutoTableNameUsesReadableDayTimeAndGameAndDisambiguates() {
+        val friNight = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 18, 22, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val sunAfternoon = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 20, 14, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val thuEvening = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 17, 18, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        assertEquals("Friday Night Hold'em", formatAutoTableName("nlh", 10L, 20L, friNight))
+        assertEquals("Sunday Afternoon Omaha", formatAutoTableName("PLO4", 25L, 50L, sunAfternoon))
+        assertEquals("Thursday Evening Mixed", formatAutoTableName("roe", 10L, 20L, thuEvening))
+
+        assertEquals("Friday Night Hold'em", disambiguateTableName("Friday Night Hold'em", emptyList()))
+        assertEquals(
+            "Friday Night Hold'em #2",
+            disambiguateTableName("Friday Night Hold'em", listOf("friday night hold'em")),
+        )
+        assertEquals(
+            "Friday Night Hold'em #3",
+            disambiguateTableName("Friday Night Hold'em", listOf("Friday Night Hold'em", "Friday Night Hold'em #2")),
+        )
+    }
+
+    @Test
+    fun groupAndFilterClubTablesGroupsLiveTodayYesterdayAndFiltersSearch() {
+        val now = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 22, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val yesterday = now - 24L * 3_600_000L
+        val older = now - 4L * 24L * 3_600_000L
+
+        val tables = listOf(
+            ClubTableSummary(1L, "Tuesday Afternoon Hold'em", 9L, null, "Running", "NLH", 10, 20, 400, 2000, 9, 4, 4, 4000, 12, now - 600_000L, null),
+            ClubTableSummary(2L, "Tuesday Morning Omaha", 9L, null, "Terminated", "PLO4", 25, 50, 1000, 5000, 6, 0, 5, 10000, 30, now - 7_200_000L, now - 3_600_000L),
+            ClubTableSummary(3L, "Monday Night Hold'em", 9L, null, "Terminated", "NLH", 10, 20, 400, 2000, 9, 0, 6, 6000, 40, yesterday, yesterday + 3_600_000L),
+            ClubTableSummary(4L, "Friday Night Mixed", 9L, null, "Terminated", "ROE", 5, 10, 200, 1000, 6, 0, 4, 2000, 20, older, older + 3_600_000L),
+        )
+
+        val allSections = groupAndFilterClubTables(tables, ClubTableListFilter.ALL, "", now)
+        assertEquals(listOf("Live Now", "Today", "Yesterday", "Fri, Dec 18"), allSections.map { it.title })
+
+        val liveOnly = groupAndFilterClubTables(tables, ClubTableListFilter.LIVE, "", now)
+        assertEquals(listOf("Live Now"), liveOnly.map { it.title })
+
+        val endedOmaha = groupAndFilterClubTables(tables, ClubTableListFilter.ENDED, "omaha", now)
+        assertEquals(1, endedOmaha.size)
+        assertEquals(listOf(2L), endedOmaha[0].tables.map { it.tableId })
+
+        val stakeMatch = groupAndFilterClubTables(tables, ClubTableListFilter.ALL, "25/50", now)
+        assertEquals(listOf(2L), stakeMatch.flatMap { it.tables }.map { it.tableId })
+    }
+
+    @Test
+    fun formatCombinedLedgerShareTextAndCsvProduceReadableOutput() {
+        val data = CombinedLedgerResponse(
+            clubId = 7L,
+            clubName = "Friday Crew",
+            tableCount = 2,
+            hasLiveTables = true,
+            totalBuyIn = 3000L,
+            totalChipsOut = 3000L,
+            netCheck = 0L,
+            tables = listOf(
+                CombinedLedgerTableItem(1L, "Friday Night Hold'em", "Running", "NLH", 10, 20, 1000L, null, 2, 1000L, 1200L, 10L),
+                CombinedLedgerTableItem(2L, "Friday Night Omaha", "Terminated", "PLO4", 25, 50, 2000L, 5000L, 2, 2000L, 1800L, 20L),
+            ),
+            rows = listOf(
+                CombinedLedgerPlayerRow(1L, "Alice", 1500L, 2000L, 500L, 30L, 2, 2, true),
+                CombinedLedgerPlayerRow(2L, "Bob", 1500L, 1000L, -500L, 30L, 2, 2, false),
+            ),
+        )
+        val text = formatCombinedLedgerShareText(data)
+        assertTrue(text.contains("Friday Crew — Combined Ledger"))
+        assertTrue(text.contains("2 tables • 2 players • Total 3,000 • Includes live stacks"))
+        assertTrue(text.contains("Alice: +500"))
+        assertTrue(text.contains("Bob: -500"))
+        val csv = formatCombinedLedgerCsv(data)
+        assertTrue(csv.startsWith("Player,Tables Played,Hands Played,Buy-In,Out,Net"))
+        assertTrue(csv.contains("Alice,2,30,1500,2000,500"))
     }
 }

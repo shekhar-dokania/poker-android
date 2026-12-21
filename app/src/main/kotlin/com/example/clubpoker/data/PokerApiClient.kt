@@ -2363,6 +2363,114 @@ class PokerApiClient(
         },
     )
 
+    suspend fun listClubTables(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        limit: Int = 150,
+    ): Result<List<ClubTableSummary>> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tables?limit=$limit")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            obj.optObjList("tables").map { t ->
+                ClubTableSummary(
+                    tableId = t.reqLong("table_id"),
+                    tableName = t.optStringOrNull("table_name") ?: "Poker Table",
+                    clubId = t.optLongOrNull("club_id") ?: clubId,
+                    roomCode = t.optStringOrNull("room_code"),
+                    status = t.optStringOrNull("status") ?: "Terminated",
+                    variant = t.optStringOrNull("variant") ?: "NLH",
+                    smallBlind = t.optLongOrNull("small_blind") ?: 0L,
+                    bigBlind = t.optLongOrNull("big_blind") ?: 0L,
+                    minBuyin = t.optLongOrNull("min_buyin") ?: 0L,
+                    maxBuyin = t.optLongOrNull("max_buyin") ?: 0L,
+                    maxSeats = t.optIntOrNull("max_seats") ?: 9,
+                    seatedPlayers = t.optIntOrNull("seated_players") ?: 0,
+                    playerCount = t.optIntOrNull("player_count") ?: 0,
+                    totalBuyIn = t.optLongOrNull("total_buy_in") ?: 0L,
+                    handsPlayed = t.optLongOrNull("hands_played") ?: 0L,
+                    createdAtMs = t.optLongOrNull("created_at_ms") ?: 0L,
+                    terminatedAtMs = t.optLongOrNull("terminated_at_ms"),
+                    isHeroSeated = t.optBool("is_hero_seated", false),
+                    isHeroTurn = t.optBool("is_hero_turn", false),
+                    canTerminate = t.optBool("can_terminate", false),
+                    terminating = t.optBool("terminating", false),
+                )
+            }
+        },
+    )
+
+    suspend fun getCombinedClubLedger(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tableIds: List<Long>,
+    ): Result<CombinedLedgerResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                MiniJson.objOf("table_ids" to tableIds),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/ledger/combined")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val tables = obj.optObjList("tables").map { t ->
+                CombinedLedgerTableItem(
+                    tableId = t.reqLong("table_id"),
+                    tableName = t.optStringOrNull("table_name") ?: "Poker Table",
+                    status = t.optStringOrNull("status") ?: "Terminated",
+                    variant = t.optStringOrNull("variant") ?: "NLH",
+                    smallBlind = t.optLongOrNull("small_blind") ?: 0L,
+                    bigBlind = t.optLongOrNull("big_blind") ?: 0L,
+                    createdAtMs = t.optLongOrNull("created_at_ms") ?: 0L,
+                    terminatedAtMs = t.optLongOrNull("terminated_at_ms"),
+                    playerCount = t.optIntOrNull("player_count") ?: 0,
+                    totalBuyIn = t.optLongOrNull("total_buy_in") ?: 0L,
+                    totalChipsOut = t.optLongOrNull("total_chips_out") ?: 0L,
+                    handsPlayed = t.optLongOrNull("hands_played") ?: 0L,
+                )
+            }
+            val rows = obj.optObjList("rows").map { r ->
+                CombinedLedgerPlayerRow(
+                    userId = r.reqLong("user_id"),
+                    displayName = r.optStringOrNull("display_name") ?: "Player",
+                    chipsIn = r.optLongOrNull("chips_in") ?: 0L,
+                    chipsOut = r.optLongOrNull("chips_out") ?: 0L,
+                    netDelta = r.optLongOrNull("net_delta") ?: 0L,
+                    handsPlayed = r.optLongOrNull("hands_played") ?: 0L,
+                    sessionsCount = r.optIntOrNull("sessions_count") ?: 0,
+                    tablesPlayed = r.optIntOrNull("tables_played") ?: 1,
+                    isSeated = r.optBool("is_seated", false),
+                )
+            }
+            CombinedLedgerResponse(
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                clubName = obj.optStringOrNull("club_name") ?: "Club",
+                tableCount = obj.optIntOrNull("table_count") ?: tables.size,
+                hasLiveTables = obj.optBool("has_live_tables", false),
+                totalBuyIn = obj.optLongOrNull("total_buy_in") ?: 0L,
+                totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
+                netCheck = obj.optLongOrNull("net_check") ?: 0L,
+                tables = tables,
+                rows = rows,
+            )
+        },
+    )
+
     suspend fun getClubLedgerCsv(
         serverUrl: String,
         token: String,

@@ -206,7 +206,7 @@ fun resolveNotificationDeepLink(
         NotificationDeepLinkTarget.OpenClubs
     }
     "CLUB_LEDGER_CLOSED" -> if (clubId != null && clubId > 0L) {
-        NotificationDeepLinkTarget.OpenClubLedger(clubId)
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
     } else {
         NotificationDeepLinkTarget.OpenClubs
     }
@@ -312,17 +312,268 @@ data class BuyinRequestDecisionResult(
 )
 
 /**
- * Formats an automatic table name from the chosen variant, blinds, and current local time
- * (e.g. `"NLH 10/20 • 12:43 AM"`).
+ * Returns a human-readable poker variant label (`"Hold'em"`, `"Omaha"`, `"Mixed"`).
+ */
+fun formatReadableVariantName(variant: String): String = when (variant.trim().uppercase(java.util.Locale.US)) {
+    "PLO4", "OMAHA" -> "Omaha"
+    "ROE", "MIXED" -> "Mixed"
+    else -> "Hold'em"
+}
+
+/**
+ * Formats an automatic readable table name from the local day, time-of-day, and variant
+ * (e.g. `"Friday Night Hold'em"`, `"Sunday Afternoon Omaha"`, `"Thursday Evening Mixed"`).
  */
 fun formatAutoTableName(
     variant: String,
-    smallBlind: Long,
-    bigBlind: Long,
+    smallBlind: Long = 0L,
+    bigBlind: Long = 0L,
     nowMillis: Long = System.currentTimeMillis(),
 ): String {
-    val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(nowMillis))
-    return "${variant.trim().uppercase()} $smallBlind/$bigBlind • $time"
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val day = when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+        java.util.Calendar.SUNDAY -> "Sunday"
+        java.util.Calendar.MONDAY -> "Monday"
+        java.util.Calendar.TUESDAY -> "Tuesday"
+        java.util.Calendar.WEDNESDAY -> "Wednesday"
+        java.util.Calendar.THURSDAY -> "Thursday"
+        java.util.Calendar.FRIDAY -> "Friday"
+        else -> "Saturday"
+    }
+    val timeOfDay = when (cal.get(java.util.Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Morning"
+        in 12..16 -> "Afternoon"
+        in 17..20 -> "Evening"
+        else -> "Night"
+    }
+    val game = formatReadableVariantName(variant)
+    return "$day $timeOfDay $game"
+}
+
+/**
+ * Appends a short `#2`, `#3`, ... suffix when [baseName] already exists on the same local day.
+ */
+fun disambiguateTableName(
+    baseName: String,
+    existingNamesOnSameDay: Collection<String>,
+): String {
+    val trimmedBase = baseName.trim().ifEmpty { "Poker Table" }
+    val taken = existingNamesOnSameDay.map { it.trim().lowercase(java.util.Locale.US) }.toSet()
+    if (trimmedBase.lowercase(java.util.Locale.US) !in taken) return trimmedBase
+    var n = 2
+    while ("$trimmedBase #$n".lowercase(java.util.Locale.US) in taken) {
+        n++
+    }
+    return "$trimmedBase #$n"
+}
+
+fun isSameLocalCalendarDay(aMillis: Long, bMillis: Long): Boolean {
+    if (aMillis <= 0L || bMillis <= 0L) return false
+    val a = java.util.Calendar.getInstance().apply { timeInMillis = aMillis }
+    val b = java.util.Calendar.getInstance().apply { timeInMillis = bMillis }
+    return a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
+        a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+}
+
+data class ClubTableSummary(
+    val tableId: Long,
+    val tableName: String,
+    val clubId: Long,
+    val roomCode: String?,
+    val status: String,
+    val variant: String,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val minBuyin: Long,
+    val maxBuyin: Long,
+    val maxSeats: Int,
+    val seatedPlayers: Int,
+    val playerCount: Int,
+    val totalBuyIn: Long,
+    val handsPlayed: Long,
+    val createdAtMs: Long,
+    val terminatedAtMs: Long?,
+    val isHeroSeated: Boolean = false,
+    val isHeroTurn: Boolean = false,
+    val canTerminate: Boolean = false,
+    val terminating: Boolean = false,
+) {
+    val isLive: Boolean
+        get() = status.equals("Running", ignoreCase = true) ||
+            status.equals("Terminating", ignoreCase = true) ||
+            status.equals("Active", ignoreCase = true)
+}
+
+enum class ClubTableListFilter(val label: String) {
+    ALL("All"),
+    LIVE("Live"),
+    ENDED("Ended"),
+}
+
+data class ClubTableDateSection(
+    val key: String,
+    val title: String,
+    val isLiveSection: Boolean,
+    val tables: List<ClubTableSummary>,
+)
+
+fun groupAndFilterClubTables(
+    tables: List<ClubTableSummary>,
+    filter: ClubTableListFilter,
+    query: String,
+    nowMillis: Long = System.currentTimeMillis(),
+): List<ClubTableDateSection> {
+    val q = query.trim().lowercase(java.util.Locale.US)
+    val filtered = tables.filter { tbl ->
+        val matchesFilter = when (filter) {
+            ClubTableListFilter.ALL -> true
+            ClubTableListFilter.LIVE -> tbl.isLive
+            ClubTableListFilter.ENDED -> !tbl.isLive
+        }
+        if (!matchesFilter) return@filter false
+        if (q.isEmpty()) return@filter true
+        val readableGame = formatReadableVariantName(tbl.variant).lowercase(java.util.Locale.US)
+        val stakes = "${tbl.smallBlind}/${tbl.bigBlind}"
+        tbl.tableName.lowercase(java.util.Locale.US).contains(q) ||
+            tbl.variant.lowercase(java.util.Locale.US).contains(q) ||
+            readableGame.contains(q) ||
+            stakes.contains(q)
+    }
+
+    val sections = mutableListOf<ClubTableDateSection>()
+    val live = filtered.filter { it.isLive }.sortedByDescending { it.createdAtMs }
+    if (live.isNotEmpty()) {
+        sections += ClubTableDateSection(
+            key = "live",
+            title = "Live Now",
+            isLiveSection = true,
+            tables = live,
+        )
+    }
+
+    val ended = filtered.filter { !it.isLive }.sortedByDescending { it.terminatedAtMs ?: it.createdAtMs }
+    if (ended.isNotEmpty()) {
+        val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val yestCal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val sameYearFmt = SimpleDateFormat("EEE, MMM d", java.util.Locale.US)
+        val diffYearFmt = SimpleDateFormat("EEE, MMM d, yyyy", java.util.Locale.US)
+        val grouped = linkedMapOf<String, Pair<String, MutableList<ClubTableSummary>>>()
+        ended.forEach { tbl ->
+            val ts = tbl.createdAtMs.takeIf { it > 0L } ?: (tbl.terminatedAtMs ?: nowMillis)
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = ts }
+            val key = "${cal.get(java.util.Calendar.YEAR)}-${cal.get(java.util.Calendar.DAY_OF_YEAR)}"
+            val title = when {
+                cal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
+                    cal.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR) -> "Today"
+                cal.get(java.util.Calendar.YEAR) == yestCal.get(java.util.Calendar.YEAR) &&
+                    cal.get(java.util.Calendar.DAY_OF_YEAR) == yestCal.get(java.util.Calendar.DAY_OF_YEAR) -> "Yesterday"
+                cal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) -> sameYearFmt.format(java.util.Date(ts))
+                else -> diffYearFmt.format(java.util.Date(ts))
+            }
+            val bucket = grouped.getOrPut(key) { title to mutableListOf() }
+            bucket.second += tbl
+        }
+        grouped.forEach { (key, pair) ->
+            sections += ClubTableDateSection(
+                key = key,
+                title = pair.first,
+                isLiveSection = false,
+                tables = pair.second,
+            )
+        }
+    }
+    return sections
+}
+
+data class CombinedLedgerTableItem(
+    val tableId: Long,
+    val tableName: String,
+    val status: String,
+    val variant: String,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val createdAtMs: Long,
+    val terminatedAtMs: Long?,
+    val playerCount: Int,
+    val totalBuyIn: Long,
+    val totalChipsOut: Long,
+    val handsPlayed: Long,
+) {
+    val isLive: Boolean
+        get() = status.equals("Running", ignoreCase = true) ||
+            status.equals("Terminating", ignoreCase = true)
+}
+
+data class CombinedLedgerPlayerRow(
+    val userId: Long,
+    val displayName: String,
+    val chipsIn: Long,
+    val chipsOut: Long,
+    val netDelta: Long,
+    val handsPlayed: Long,
+    val sessionsCount: Int,
+    val tablesPlayed: Int,
+    val isSeated: Boolean,
+)
+
+data class CombinedLedgerResponse(
+    val clubId: Long,
+    val clubName: String,
+    val tableCount: Int,
+    val hasLiveTables: Boolean,
+    val totalBuyIn: Long,
+    val totalChipsOut: Long,
+    val netCheck: Long,
+    val tables: List<CombinedLedgerTableItem>,
+    val rows: List<CombinedLedgerPlayerRow>,
+)
+
+fun formatCombinedLedgerShareText(data: CombinedLedgerResponse): String = buildString {
+    val fmt = { n: Long -> String.format(java.util.Locale.US, "%,d", n) }
+    val sorted = data.rows.sortedWith(
+        compareByDescending<CombinedLedgerPlayerRow> { it.netDelta }
+            .thenBy { it.displayName.lowercase(java.util.Locale.US) },
+    )
+    appendLine("♠️ ${data.clubName} — Combined Ledger")
+    val meta = buildList {
+        add("${data.tableCount} table${if (data.tableCount == 1) "" else "s"}")
+        add("${sorted.size} player${if (sorted.size == 1) "" else "s"}")
+        add("Total ${fmt(data.totalBuyIn)}")
+        if (data.hasLiveTables) add("Includes live stacks")
+    }
+    appendLine(meta.joinToString(" • "))
+    appendLine()
+    sorted.forEach { r ->
+        val dot = when {
+            r.netDelta > 0L -> "🟢"
+            r.netDelta < 0L -> "🔴"
+            else -> "⚪️"
+        }
+        val net = if (r.netDelta > 0L) "+${fmt(r.netDelta)}" else fmt(r.netDelta)
+        appendLine("$dot ${r.displayName}: $net")
+        val tableSuffix = if (r.tablesPlayed > 1) " • ${r.tablesPlayed}t" else ""
+        val handsSuffix = if (r.handsPlayed > 0L) " • ${r.handsPlayed}h" else ""
+        appendLine("   In ${fmt(r.chipsIn)} → Out ${fmt(r.chipsOut)}$tableSuffix$handsSuffix")
+    }
+    if (data.netCheck != 0L) {
+        val diff = if (data.netCheck > 0L) "+${fmt(data.netCheck)}" else fmt(data.netCheck)
+        appendLine()
+        appendLine("⚠️ Unbalanced: $diff")
+    }
+    appendLine()
+    append("Shared from Ace Kicker")
+}
+
+fun formatCombinedLedgerCsv(data: CombinedLedgerResponse): String = buildString {
+    fun esc(s: String): String =
+        if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"${s.replace("\"", "\"\"")}\"" else s
+    appendLine("Player,Tables Played,Hands Played,Buy-In,Out,Net")
+    data.rows.sortedByDescending { it.netDelta }.forEach { r ->
+        appendLine("${esc(r.displayName)},${r.tablesPlayed},${r.handsPlayed},${r.chipsIn},${r.chipsOut},${r.netDelta}")
+    }
 }
 
 data class CreatedClub(
@@ -837,7 +1088,6 @@ enum class ClubLeaderboardWindow(val wire: String, val shortLabel: String) {
     DAY("24h", "24H"),
     WEEK("7d", "7D"),
     MONTH("30d", "30D"),
-    CYCLE("cycle", "Cycle"),
     ALL_TIME("all_time", "All Time");
 
     companion object {

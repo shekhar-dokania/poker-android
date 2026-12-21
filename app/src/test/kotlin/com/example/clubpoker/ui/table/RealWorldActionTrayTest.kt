@@ -963,4 +963,60 @@ class RealWorldActionTrayTest {
         val ploOverbets = buildOverbetPresetWedges(minRaise, potRaise, potRaise, 0L, bb, true)
         assertTrue(ploOverbets.isEmpty())
     }
+
+    @Test
+    fun radialWedgeSelectionDoesNotLinkEqualAmounts() {
+        val callWedge = RadialPresetWedge(label = "Call", isCall = true, amount = 20L)
+        val threeXWedge = RadialPresetWedge(label = "3x", isCall = false, amount = 150L)
+        val potWedge = RadialPresetWedge(label = "Pot", isCall = false, amount = 150L)
+        val allWedge = RadialPresetWedge(label = "All", isCall = false, amount = 2000L)
+
+        // Selecting 3x (index 1) highlights ONLY index 1, never Pot (index 2)
+        assertFalse(isRadialWedgeSelected(0, callWedge, raiseMode = true, selectedWedgeIndex = 1))
+        assertTrue(isRadialWedgeSelected(1, threeXWedge, raiseMode = true, selectedWedgeIndex = 1))
+        assertFalse(isRadialWedgeSelected(2, potWedge, raiseMode = true, selectedWedgeIndex = 1))
+        assertFalse(isRadialWedgeSelected(3, allWedge, raiseMode = true, selectedWedgeIndex = 1))
+
+        // Selecting Pot (index 2) highlights ONLY index 2
+        assertFalse(isRadialWedgeSelected(1, threeXWedge, raiseMode = true, selectedWedgeIndex = 2))
+        assertTrue(isRadialWedgeSelected(2, potWedge, raiseMode = true, selectedWedgeIndex = 2))
+
+        // Clearing selectedWedgeIndex (arc drag / stepper / # Exact) highlights neither preset
+        assertFalse(isRadialWedgeSelected(1, threeXWedge, raiseMode = true, selectedWedgeIndex = null))
+        assertFalse(isRadialWedgeSelected(2, potWedge, raiseMode = true, selectedWedgeIndex = null))
+
+        // Call wedge highlights iff !raiseMode
+        assertTrue(isRadialWedgeSelected(0, callWedge, raiseMode = false, selectedWedgeIndex = null))
+        assertFalse(isRadialWedgeSelected(1, threeXWedge, raiseMode = false, selectedWedgeIndex = 1))
+    }
+
+    @Test
+    fun preActionCompactChipModeAndSizingAndWhisperText() {
+        assertTrue(isPreActionCompactChipMode(isHeroTurn = false, preActionActive = true, toCall = 20L))
+        assertFalse(isPreActionCompactChipMode(isHeroTurn = false, preActionActive = true, toCall = 0L))
+        assertFalse(isPreActionCompactChipMode(isHeroTurn = true, preActionActive = true, toCall = 20L))
+        assertFalse(isPreActionCompactChipMode(isHeroTurn = false, preActionActive = false, toCall = 20L))
+
+        assertEquals(120.96f, computePreActionChipSizeDp(168f), 0.01f)
+        assertEquals(126.72f, computePreActionChipSizeDp(176f), 0.01f)
+        assertEquals(128f, computePreActionChipSizeDp(200f), 0.01f)
+        assertEquals(110f, computePreActionChipSizeDp(110f), 0.01f)
+        assertEquals(80f, computePreActionChipSizeDp(80f), 0.01f)
+
+        assertEquals(
+            "Chip ↑: Auto-Call • Cards ↑: Fold",
+            computeRealFeltWhisperText(
+                isHeroTurn = false,
+                toCall = 20L,
+                hasCards = true,
+                postHandRemainingMs = 0,
+                street = Street.PREFLOP,
+                isPaused = false,
+                tableTerminated = false,
+                heroSeated = true,
+                actingPlayerName = "Villain",
+                seatedCount = 2,
+            ),
+        )
+    }
 }
