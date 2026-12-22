@@ -15,6 +15,9 @@ import com.example.clubpoker.proto.RitChoiceKind
 import com.example.clubpoker.proto.RitDecisionKind
 import com.example.clubpoker.proto.SeatStatus
 import com.example.clubpoker.proto.SeatView
+import com.example.clubpoker.proto.SeedCeremonyEvent
+import com.example.clubpoker.proto.SeedCeremonyPhase
+import com.example.clubpoker.proto.SeedCeremonyResponse
 import com.example.clubpoker.proto.ServerEnvelope
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
@@ -282,6 +285,11 @@ data class TableUiState(
     val viewerPreAction: PreActionKind = PreActionKind.PRE_ACTION_NONE,
     val viewerPreActionAmount: Long = 0L,
     val fairnessHash: String = "",
+    val seedCeremonyHandId: Long = 0L,
+    val heroParticipatedInShuffle: Boolean = false,
+    val seedCeremonyContributorCount: Int = 0,
+    val serverSeedCommitHex: String = "",
+    val heroClientCommitHex: String = "",
     val viewerRatholeMinBuyin: Long = 0L,
     val viewerRatholeExpiresAtMs: Long = 0L,
     val tableCreatedAtMs: Long = 0L,
@@ -627,8 +635,64 @@ object TableStateReducer {
 
             is ServerPayload.SeedCeremony -> state
         }
-        return clearFinishedHandIfPausedOrTerminated(reduced)
+        val cleaned = clearFinishedHandIfPausedOrTerminated(reduced)
+        val resetCeremony = cleaned.seedCeremonyHandId > 0L &&
+            (cleaned.handId == 0L || (cleaned.handId != state.handId && cleaned.handId != cleaned.seedCeremonyHandId))
+        return if (resetCeremony) {
+            cleaned.copy(
+                seedCeremonyHandId = 0L,
+                heroParticipatedInShuffle = false,
+                seedCeremonyContributorCount = 0,
+                serverSeedCommitHex = "",
+                heroClientCommitHex = "",
+            )
+        } else {
+            cleaned
+        }
     }
+
+    fun recordSeedCeremony(
+        state: TableUiState,
+        event: SeedCeremonyEvent,
+        response: SeedCeremonyResponse?,
+    ): TableUiState {
+        if (event.handId <= 0L) return state
+        val serverHex = if (event.serverCommit.isNotEmpty()) {
+            event.serverCommit.toLowerHex()
+        } else {
+            if (state.seedCeremonyHandId == event.handId) state.serverSeedCommitHex else ""
+        }
+        return when (event.phase) {
+            SeedCeremonyPhase.SEED_CEREMONY_COMMIT -> {
+                val commitResp = response as? SeedCeremonyResponse.Commit
+                state.copy(
+                    seedCeremonyHandId = event.handId,
+                    heroParticipatedInShuffle = commitResp != null,
+                    seedCeremonyContributorCount = maxOf(event.clientCommits.size, if (commitResp != null) 1 else 0),
+                    serverSeedCommitHex = serverHex,
+                    heroClientCommitHex = commitResp?.clientCommit?.toLowerHex().orEmpty(),
+                )
+            }
+
+            SeedCeremonyPhase.SEED_CEREMONY_REVEAL -> {
+                val sameHand = state.seedCeremonyHandId == event.handId
+                val revealResp = response as? SeedCeremonyResponse.Reveal
+                val prevHeroParticipated = sameHand && state.heroParticipatedInShuffle
+                val prevCount = if (sameHand) state.seedCeremonyContributorCount else 0
+                state.copy(
+                    seedCeremonyHandId = event.handId,
+                    heroParticipatedInShuffle = prevHeroParticipated || revealResp != null,
+                    seedCeremonyContributorCount = maxOf(prevCount, event.clientCommits.size, if (revealResp != null) 1 else 0),
+                    serverSeedCommitHex = serverHex,
+                    heroClientCommitHex = if (sameHand) state.heroClientCommitHex else "",
+                )
+            }
+
+            SeedCeremonyPhase.SEED_CEREMONY_UNSPECIFIED -> state
+        }
+    }
+
+    private fun ByteArray.toLowerHex(): String = joinToString(separator = "") { "%02x".format(it) }
 
     /**
      * When a table is paused or terminated and no active hand is in progress (`WAITING` or

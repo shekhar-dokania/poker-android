@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
@@ -220,6 +221,7 @@ fun HandHistoryScreen(
     var hasMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var shareHandId by remember { mutableStateOf<Long?>(null) }
+    var showFairDealGuide by remember { mutableStateOf(false) }
 
     fun loadFirstPage() {
         scope.launch {
@@ -323,6 +325,13 @@ fun HandHistoryScreen(
                         serverUrl = session.serverUrl,
                         modifier = Modifier.padding(end = 4.dp),
                     )
+                    IconButton(onClick = { showFairDealGuide = true }) {
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = "Fair Deal & Hand Security",
+                            tint = PokerColors.SignalGood,
+                        )
+                    }
                     IconButton(onClick = { loadFirstPage() }, enabled = !loadingInitial) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -350,6 +359,33 @@ fun HandHistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item { Spacer(modifier = Modifier.height(6.dp)) }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PokerColors.SignalGood.copy(alpha = 0.09f))
+                            .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                            .clickable { showFairDealGuide = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = null,
+                            tint = PokerColors.SignalGood,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "Every hand is sealed before the flop — tap Step Replay to verify.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
 
                 if (errorMessage != null) {
                     item {
@@ -462,6 +498,13 @@ fun HandHistoryScreen(
                 item { Spacer(modifier = Modifier.height(24.dp + bottomOverlayPadding)) }
             }
         }
+    }
+
+    if (showFairDealGuide) {
+        com.example.clubpoker.ui.components.FairDealSecuritySheet(
+            liveContext = null,
+            onDismiss = { showFairDealGuide = false },
+        )
     }
 
     val pendingShareId = shareHandId

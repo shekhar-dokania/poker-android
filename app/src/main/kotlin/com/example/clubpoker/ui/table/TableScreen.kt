@@ -1075,6 +1075,10 @@ fun TableScreen(
                 settingsOpen = false
                 onOpenGrievance()
             },
+            onOpenFairness = {
+                settingsOpen = false
+                showFairnessDialog = true
+            },
             onLeaveTable = {
                 settingsOpen = false
                 if (state.isQuickSeat) {
@@ -1202,64 +1206,23 @@ fun TableScreen(
         )
     }
 
-    if (showFairnessDialog && state.fairnessHash.isNotBlank()) {
-        @Suppress("DEPRECATION")
-        val clipboardManager = LocalClipboardManager.current
-        AlertDialog(
-            onDismissRequest = { showFairnessDialog = false },
-            containerColor = PokerColors.SurfaceDark,
-            icon = {
-                Icon(
-                    Icons.Default.VerifiedUser,
-                    contentDescription = null,
-                    tint = PokerColors.SignalGood,
-                )
-            },
-            title = {
-                Text("Provably Fair Commitment", fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Published before the flop/runout. This SHA-256 hash locks the upcoming community card sequence for Hand #${state.handId} without revealing any player's hole cards. After the hand finishes, inspect Hand Replay to reveal and verify the preimage.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PokerColors.TextMuted,
-                    )
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, PokerColors.SignalGood.copy(alpha = 0.35f)),
-                    ) {
-                        Text(
-                            text = state.fairnessHash,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = PokerColors.Gold,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(state.fairnessHash))
-                        fairnessCopied = true
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.EmeraldAction,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (fairnessCopied) "Copied!" else "Copy Hash", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFairnessDialog = false }) {
-                    Text("Close", color = PokerColors.TextMuted)
-                }
+    if (showFairnessDialog) {
+        val ceremonyMatchesHand = state.handId > 0L && state.seedCeremonyHandId == state.handId
+        val liveContext = com.example.clubpoker.ui.components.FairDealLiveHandContext(
+            handId = state.handId,
+            fairnessHash = state.fairnessHash,
+            isQuickSeat = state.isQuickSeat,
+            heroParticipatedInShuffle = ceremonyMatchesHand && state.heroParticipatedInShuffle,
+            contributorCount = if (ceremonyMatchesHand) state.seedCeremonyContributorCount else 0,
+            serverSeedCommitHex = if (ceremonyMatchesHand) state.serverSeedCommitHex else "",
+            heroClientCommitHex = if (ceremonyMatchesHand) state.heroClientCommitHex else "",
+        )
+        com.example.clubpoker.ui.components.FairDealSecuritySheet(
+            liveContext = liveContext,
+            onDismiss = { showFairnessDialog = false },
+            onOpenHandHistory = {
+                val historyTarget = state.numericTableId?.toString() ?: state.tableIdOrCode
+                onOpenHandHistory(historyTarget, state.tableName)
             },
         )
     }
@@ -1839,15 +1802,14 @@ private fun TableTopBar(
             }
         }
 
-        if (state.fairnessHash.isNotBlank()) {
-            IconButton(onClick = onOpenFairness, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
-                Icon(
-                    Icons.Default.VerifiedUser,
-                    contentDescription = "Provably Fair Hash",
-                    tint = PokerColors.SignalGood,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+        val isHandSealed = state.fairnessHash.isNotBlank()
+        IconButton(onClick = onOpenFairness, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
+            Icon(
+                Icons.Default.VerifiedUser,
+                contentDescription = "Fair Deal & Hand Security",
+                tint = if (isHandSealed) PokerColors.SignalGood else PokerColors.TextMuted.copy(alpha = 0.72f),
+                modifier = Modifier.size(18.dp),
+            )
         }
 
         if (!state.isQuickSeat) {
@@ -5022,6 +4984,7 @@ private fun TableSettingsBottomSheet(
     onOpenFloorControls: () -> Unit = {},
     onRequestTerminate: () -> Unit = {},
     onOpenGrievance: () -> Unit = {},
+    onOpenFairness: () -> Unit = {},
     onLeaveTable: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -5281,6 +5244,12 @@ private fun TableSettingsBottomSheet(
                 color = PokerColors.Gold,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.8.sp,
+            )
+            TableMenuActionRow(
+                title = "Fair Deal & Hand Security",
+                icon = Icons.Default.VerifiedUser,
+                tint = PokerColors.SignalGood,
+                onClick = onOpenFairness,
             )
             TableMenuActionRow(
                 title = "Report Issue",

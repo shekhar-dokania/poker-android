@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -198,6 +199,7 @@ fun LobbyScreen(
     var myClubs by remember(session.serverUrl) { mutableStateOf(sessionStore.savedClubs(session.serverUrl)) }
     var hasLoadedLobby by remember(session.userId, session.serverUrl) { mutableStateOf(false) }
     var showAccountMenu by remember { mutableStateOf(false) }
+    var showFairDealGuide by remember { mutableStateOf(false) }
     var infoNotice by remember { mutableStateOf<String?>(null) }
     var activeTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
     var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
@@ -1329,6 +1331,10 @@ fun LobbyScreen(
                 showAccountMenu = false
                 showAvatarPicker = true
             },
+            onOpenFairDeal = {
+                showAccountMenu = false
+                showFairDealGuide = true
+            },
             onOpenSupport = {
                 showAccountMenu = false
                 onOpenGrievance()
@@ -1338,6 +1344,13 @@ fun LobbyScreen(
                 onSignOut()
             },
             onDismiss = { showAccountMenu = false },
+        )
+    }
+
+    if (showFairDealGuide) {
+        com.example.clubpoker.ui.components.FairDealSecuritySheet(
+            liveContext = null,
+            onDismiss = { showFairDealGuide = false },
         )
     }
 
@@ -2333,6 +2346,7 @@ private fun LobbyAccountMenuBottomSheet(
     walletLabel: String,
     onOpenWallet: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenFairDeal: () -> Unit,
     onOpenSupport: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
@@ -2381,6 +2395,13 @@ private fun LobbyAccountMenuBottomSheet(
                 icon = Icons.Default.Person,
                 tint = PokerColors.TextPrimary,
                 onClick = onOpenProfile,
+            )
+            LobbyMenuRow(
+                title = "Fair Deal & Security",
+                subtitle = "How every hand is shuffled & verified",
+                icon = Icons.Default.VerifiedUser,
+                tint = PokerColors.SignalGood,
+                onClick = onOpenFairDeal,
             )
             LobbyMenuRow(
                 title = "Support & Help",

@@ -113,6 +113,7 @@ fun AuthScreen(
     var serverUrl by remember(resolvedInitialUrl) { mutableStateOf(resolvedInitialUrl) }
     var serverUrlError by remember(resolvedInitialUrl) { mutableStateOf<String?>(null) }
     var showSandboxEnvDialog by remember { mutableStateOf(false) }
+    var showFairDealGuide by remember { mutableStateOf(false) }
     var logoTapCount by remember { mutableStateOf(0) }
     var lastLogoTapMs by remember { mutableStateOf(0L) }
     var providers by remember {
@@ -343,6 +344,10 @@ fun AuthScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = PokerColors.TextMuted,
                             textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        com.example.clubpoker.ui.components.FairDealTrustPill(
+                            onClick = { showFairDealGuide = true },
                         )
                         if (!BuildConfig.DEBUG && BuildConfig.ALLOW_ENV_SWITCH && activePreset == ServerPreset.FLY) {
                             Spacer(modifier = Modifier.height(8.dp))
@@ -741,6 +746,13 @@ fun AuthScreen(
                 }
             }
         }
+    }
+
+    if (showFairDealGuide) {
+        com.example.clubpoker.ui.components.FairDealSecuritySheet(
+            liveContext = null,
+            onDismiss = { showFairDealGuide = false },
+        )
     }
 
     // Sandbox <-> Prod environment switcher dialog (hidden 5-tap trigger in sandbox builds)

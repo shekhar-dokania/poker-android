@@ -153,11 +153,13 @@ class TableViewModel(
             ws.envelopes.collect { env ->
                 val ceremonyPayload = env.payload as? ServerPayload.SeedCeremony
                 if (ceremonyPayload != null) {
-                    when (val resp = seedCeremonyResponder.onEvent(ceremonyPayload.event)) {
+                    val resp = seedCeremonyResponder.onEvent(ceremonyPayload.event)
+                    when (resp) {
                         is SeedCeremonyResponse.Commit -> ws.sendSeedCommit(resp.handId, resp.clientCommit)
                         is SeedCeremonyResponse.Reveal -> ws.sendSeedReveal(resp.handId, resp.clientSecret)
                         null -> Unit
                     }
+                    _uiState.update { TableStateReducer.recordSeedCeremony(it, ceremonyPayload.event, resp) }
                     return@collect
                 }
                 val prevBanner = _uiState.value.noticeBanner
