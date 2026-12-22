@@ -107,6 +107,8 @@ internal const val BILLING_HISTORY_PAGE_SIZE = 30
 const val HOSTING_CREDITS_DISCLOSURE =
     "Hosting Credits pay for private table hosting time only; no cash value, cannot be exchanged for chips or cash"
 
+val ALLOW_DEV_BILLING_OPTIONS: Boolean = BuildConfig.DEBUG || BuildConfig.ALLOW_ENV_SWITCH
+
 enum class PurchaseMode {
     StoreIap,
     BetaSandbox,
@@ -116,9 +118,10 @@ enum class PurchaseMode {
 fun resolvePurchaseMode(
     hasStoreProduct: Boolean,
     betaPurchaseEnabled: Boolean,
+    allowDevBilling: Boolean = ALLOW_DEV_BILLING_OPTIONS,
 ): PurchaseMode = when {
     hasStoreProduct -> PurchaseMode.StoreIap
-    betaPurchaseEnabled -> PurchaseMode.BetaSandbox
+    allowDevBilling && betaPurchaseEnabled -> PurchaseMode.BetaSandbox
     else -> PurchaseMode.Unavailable
 }
 
@@ -461,10 +464,11 @@ fun BillingRunwayScreen(
     }
 
     fun executeStorePackPurchase(pack: CreditPackItem, betaEnabled: Boolean) {
+        val effectiveBeta = ALLOW_DEV_BILLING_OPTIONS && betaEnabled
         val hostActivity = activity
         val billing = storeBilling
         if (hostActivity == null || billing == null) {
-            if (betaEnabled) {
+            if (effectiveBeta) {
                 confirmPack = pack
             } else {
                 purchaseError = "Google Play Billing is unavailable in this context."
@@ -491,7 +495,7 @@ fun BillingRunwayScreen(
                     purchaseSuccess = "Purchase pending Google Play confirmation. Credits will appear once confirmed."
                 }
                 StorePurchaseResult.Unavailable -> {
-                    if (betaEnabled) {
+                    if (effectiveBeta) {
                         confirmPack = pack
                     } else {
                         purchaseError = "Google Play Billing is unavailable on this device."
@@ -509,7 +513,8 @@ fun BillingRunwayScreen(
         loadBilling()
     }
 
-    confirmPack?.let { pack ->
+    if (ALLOW_DEV_BILLING_OPTIONS) {
+        confirmPack?.let { pack ->
         val rateCenti = catalog?.hourlyRateCentiCredits ?: DEFAULT_HOURLY_RATE_CENTI_CREDITS
         val hours = if (pack.estimatedHours > 0L) {
             pack.estimatedHours
@@ -560,6 +565,7 @@ fun BillingRunwayScreen(
                 }
             },
         )
+    }
     }
 
     Scaffold(
@@ -804,11 +810,12 @@ fun BillingRunwayScreen(
                     }
                 }
 
-                // 3. Redeem Promo / Voucher Code Card
+                // 3. Redeem Promo / Voucher Code Card (Debug / Sandbox only)
                 val playStoreActive = catalog?.packs?.any { storeProducts[it.sku] != null } == true
-                val betaPurchasesActive = catalog?.betaPurchaseEnabled == true
-                val promoPrimaryInBeta = !playStoreActive && !betaPurchasesActive
-                Card(
+                val effectiveBetaEnabled = ALLOW_DEV_BILLING_OPTIONS && (catalog?.betaPurchaseEnabled == true)
+                val promoPrimaryInBeta = !playStoreActive && !effectiveBetaEnabled
+                if (ALLOW_DEV_BILLING_OPTIONS) {
+                    Card(
                     colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
@@ -936,6 +943,7 @@ fun BillingRunwayScreen(
                         }
                     }
                 }
+                }
 
                 // 4. Top-Up Credit Packs Card
                 Card(
@@ -985,7 +993,7 @@ fun BillingRunwayScreen(
                                         color = PokerColors.Gold,
                                     )
                                 }
-                            } else if (catalog?.betaPurchaseEnabled == true) {
+                            } else if (effectiveBetaEnabled) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
@@ -999,7 +1007,7 @@ fun BillingRunwayScreen(
                                         color = PokerColors.Gold,
                                     )
                                 }
-                            } else if (catalog != null) {
+                            } else if (ALLOW_DEV_BILLING_OPTIONS && catalog != null) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
@@ -1051,7 +1059,7 @@ fun BillingRunwayScreen(
                             }
                             else -> {
                                 val anyStoreProduct = currentCatalog.packs.any { storeProducts[it.sku] != null }
-                                if (!anyStoreProduct && !currentCatalog.betaPurchaseEnabled) {
+                                if (!anyStoreProduct && !effectiveBetaEnabled) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1061,7 +1069,11 @@ fun BillingRunwayScreen(
                                             .padding(12.dp),
                                     ) {
                                         Text(
-                                            text = "Google Play Store purchases aren't active in this beta build yet. Use Redeem Promo / Voucher Code above to add Hosting Credits.",
+                                            text = if (ALLOW_DEV_BILLING_OPTIONS) {
+                                                "Google Play Store purchases aren't active in this beta build yet. Use Redeem Promo / Voucher Code above to add Hosting Credits."
+                                            } else {
+                                                "Google Play Billing is temporarily unavailable on this device. Please ensure you are signed in to Google Play and try refreshing."
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = PokerColors.TextPrimary,
                                         )
@@ -1080,7 +1092,7 @@ fun BillingRunwayScreen(
                                     val isBuyingThis = purchasingSku == pack.sku
                                     val purchaseMode = resolvePurchaseMode(
                                         hasStoreProduct = storeProducts[pack.sku] != null,
-                                        betaPurchaseEnabled = currentCatalog.betaPurchaseEnabled,
+                                        betaPurchaseEnabled = effectiveBetaEnabled,
                                     )
                                     val displayPrice = resolvePackDisplayPrice(pack, storeProducts)
                                     CreditPackRow(
@@ -1095,9 +1107,9 @@ fun BillingRunwayScreen(
                                             purchaseSuccess = null
                                             when (purchaseMode) {
                                                 PurchaseMode.StoreIap ->
-                                                    executeStorePackPurchase(pack, currentCatalog.betaPurchaseEnabled)
+                                                    executeStorePackPurchase(pack, effectiveBetaEnabled)
                                                 PurchaseMode.BetaSandbox ->
-                                                    confirmPack = pack
+                                                    if (ALLOW_DEV_BILLING_OPTIONS) confirmPack = pack
                                                 PurchaseMode.Unavailable -> Unit
                                             }
                                         },
@@ -1371,7 +1383,13 @@ private fun CreditPackRow(
                 )
             } else {
                 Text(
-                    text = if (purchaseMode != PurchaseMode.Unavailable) "Top Up" else "Beta Soon",
+                    text = if (purchaseMode != PurchaseMode.Unavailable) {
+                        "Top Up"
+                    } else if (ALLOW_DEV_BILLING_OPTIONS) {
+                        "Beta Soon"
+                    } else {
+                        "Unavailable"
+                    },
                     fontWeight = FontWeight.Bold,
                 )
             }

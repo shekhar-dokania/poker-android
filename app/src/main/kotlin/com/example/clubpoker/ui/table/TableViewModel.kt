@@ -21,6 +21,7 @@ import com.example.clubpoker.proto.SeedCeremonyResponse
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.TableDeltaKind
+import com.example.clubpoker.ui.billing.ALLOW_DEV_BILLING_OPTIONS
 import com.example.clubpoker.ui.billing.PurchaseMode
 import com.example.clubpoker.ui.billing.TopUpIdempotencyTracker
 import com.example.clubpoker.ui.billing.formatBillingErrorMessage
@@ -706,7 +707,7 @@ class TableViewModel(
         val st = _uiState.value
         if (!st.isFundingOwner || st.refillSubmitting) return
         val hasStoreProduct = storeProducts.value[pack.sku] != null
-        val betaEnabled = st.refillCatalog?.betaPurchaseEnabled == true
+        val betaEnabled = ALLOW_DEV_BILLING_OPTIONS && (st.refillCatalog?.betaPurchaseEnabled == true)
         when (resolvePurchaseMode(hasStoreProduct = hasStoreProduct, betaPurchaseEnabled = betaEnabled)) {
             PurchaseMode.StoreIap -> {
                 val billing = storeBilling
@@ -762,10 +763,12 @@ class TableViewModel(
                     }
                 }
             }
-            PurchaseMode.BetaSandbox -> executeBetaRefillPurchase(pack)
+            PurchaseMode.BetaSandbox -> {
+                if (ALLOW_DEV_BILLING_OPTIONS) executeBetaRefillPurchase(pack)
+            }
             PurchaseMode.Unavailable -> {
                 _uiState.update {
-                    it.copy(refillError = "Direct pack purchases are unavailable on this server.")
+                    it.copy(refillError = "In-app purchases are currently unavailable on this device.")
                 }
             }
         }
@@ -804,6 +807,7 @@ class TableViewModel(
     }
 
     fun redeemRefillPromo(rawCode: String) {
+        if (!ALLOW_DEV_BILLING_OPTIONS) return
         val st = _uiState.value
         if (!st.isFundingOwner || st.refillSubmitting) return
         val validationErr = validatePromoCodeInput(rawCode)

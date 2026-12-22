@@ -156,6 +156,18 @@ class BillingUiLogicTest {
             PurchaseMode.Unavailable,
             resolvePurchaseMode(hasStoreProduct = false, betaPurchaseEnabled = false),
         )
+        assertEquals(
+            PurchaseMode.Unavailable,
+            resolvePurchaseMode(hasStoreProduct = false, betaPurchaseEnabled = true, allowDevBilling = false),
+        )
+        assertEquals(
+            PurchaseMode.StoreIap,
+            resolvePurchaseMode(hasStoreProduct = true, betaPurchaseEnabled = true, allowDevBilling = false),
+        )
+        assertEquals(
+            PurchaseMode.BetaSandbox,
+            resolvePurchaseMode(hasStoreProduct = false, betaPurchaseEnabled = true, allowDevBilling = true),
+        )
     }
 
     @Test

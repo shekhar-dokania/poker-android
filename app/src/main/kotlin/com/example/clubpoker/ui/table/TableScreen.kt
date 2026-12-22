@@ -179,6 +179,7 @@ import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.SignalQuality
 import com.example.clubpoker.proto.Street
+import com.example.clubpoker.ui.billing.ALLOW_DEV_BILLING_OPTIONS
 import com.example.clubpoker.ui.billing.HOSTING_CREDITS_DISCLOSURE
 import com.example.clubpoker.ui.billing.PurchaseMode
 import com.example.clubpoker.ui.billing.findActivity
@@ -1491,15 +1492,16 @@ private fun InTableRefillBottomSheet(
                 )
 
                 val anyStoreProduct = catalog.packs.any { storeProducts[it.sku] != null }
+                val effectiveBetaEnabled = ALLOW_DEV_BILLING_OPTIONS && catalog.betaPurchaseEnabled
                 val anyPackAvailable = catalog.packs.any {
                     resolvePurchaseMode(
                         hasStoreProduct = storeProducts[it.sku] != null,
-                        betaPurchaseEnabled = catalog.betaPurchaseEnabled,
+                        betaPurchaseEnabled = effectiveBetaEnabled,
                     ) != PurchaseMode.Unavailable
                 }
                 if (anyPackAvailable) {
                     Text(
-                        text = if (anyStoreProduct) "Quick Top-Up (Google Play)" else "Quick Top-Up (Beta Sandbox)",
+                        text = if (anyStoreProduct || !ALLOW_DEV_BILLING_OPTIONS) "Quick Top-Up (Google Play)" else "Quick Top-Up (Beta Sandbox)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = PokerColors.TextPrimary,
@@ -1511,7 +1513,7 @@ private fun InTableRefillBottomSheet(
                         catalog.packs.forEach { pack ->
                             val purchaseMode = resolvePurchaseMode(
                                 hasStoreProduct = storeProducts[pack.sku] != null,
-                                betaPurchaseEnabled = catalog.betaPurchaseEnabled,
+                                betaPurchaseEnabled = effectiveBetaEnabled,
                             )
                             val displayPrice = resolvePackDisplayPrice(pack, storeProducts)
                             OutlinedButton(
@@ -1560,7 +1562,11 @@ private fun InTableRefillBottomSheet(
                             .padding(12.dp),
                     ) {
                         Text(
-                            text = "Google Play Store purchases aren't active in this beta build yet. Redeem a promo or voucher code below to refill immediately.",
+                            text = if (ALLOW_DEV_BILLING_OPTIONS) {
+                                "Google Play Store purchases aren't active in this beta build yet. Redeem a promo or voucher code below to refill immediately."
+                            } else {
+                                "Google Play Billing is currently unavailable on this device. Please ensure you are signed in to Google Play and try again."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = PokerColors.TextPrimary,
                         )
@@ -1574,61 +1580,63 @@ private fun InTableRefillBottomSheet(
                 )
             }
 
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            if (ALLOW_DEV_BILLING_OPTIONS) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            Text(
-                text = "Or Redeem Promo / Voucher Code",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = PokerColors.TextPrimary,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = promoCode,
-                    onValueChange = { promoCode = it.uppercase(Locale.US) },
-                    label = { Text("Promo code") },
-                    placeholder = { Text("e.g. HOMEGAME10") },
-                    singleLine = true,
-                    enabled = !submitting,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Characters,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (!submitting && promoCode.isNotBlank()) onRedeemPromo(promoCode) },
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PokerColors.Gold,
-                        unfocusedBorderColor = PokerColors.SurfaceElevated,
-                        focusedTextColor = PokerColors.TextPrimary,
-                        unfocusedTextColor = PokerColors.TextPrimary,
-                        focusedLabelColor = PokerColors.Gold,
-                        unfocusedLabelColor = PokerColors.TextMuted,
-                    ),
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = "Or Redeem Promo / Voucher Code",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
                 )
-                Button(
-                    onClick = { onRedeemPromo(promoCode) },
-                    enabled = !submitting && promoCode.isNotBlank(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (submitting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = Color(0xFF1A1304),
-                        )
-                    } else {
-                        Text("Redeem", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = promoCode,
+                        onValueChange = { promoCode = it.uppercase(Locale.US) },
+                        label = { Text("Promo code") },
+                        placeholder = { Text("e.g. HOMEGAME10") },
+                        singleLine = true,
+                        enabled = !submitting,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (!submitting && promoCode.isNotBlank()) onRedeemPromo(promoCode) },
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PokerColors.Gold,
+                            unfocusedBorderColor = PokerColors.SurfaceElevated,
+                            focusedTextColor = PokerColors.TextPrimary,
+                            unfocusedTextColor = PokerColors.TextPrimary,
+                            focusedLabelColor = PokerColors.Gold,
+                            unfocusedLabelColor = PokerColors.TextMuted,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = { onRedeemPromo(promoCode) },
+                        enabled = !submitting && promoCode.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.Gold,
+                            contentColor = Color(0xFF1A1304),
+                        ),
+                    ) {
+                        if (submitting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF1A1304),
+                            )
+                        } else {
+                            Text("Redeem", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
