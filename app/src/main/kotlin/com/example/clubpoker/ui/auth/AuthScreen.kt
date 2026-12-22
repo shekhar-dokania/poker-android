@@ -726,7 +726,7 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold.copy(alpha = 0.85f),
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/terms")
+                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/terms")
                             },
                         )
                         Text(
@@ -739,7 +739,7 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold.copy(alpha = 0.85f),
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/privacy")
+                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/privacy")
                             },
                         )
                     }
@@ -865,7 +865,7 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.Gold,
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/terms")
+                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/terms")
                             },
                         )
                         Text("•", color = PokerColors.TextMuted)
@@ -875,7 +875,7 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.Gold,
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.FLY_URL}/privacy")
+                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/privacy")
                             },
                         )
                     }
