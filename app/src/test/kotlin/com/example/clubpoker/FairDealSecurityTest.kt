@@ -171,4 +171,40 @@ class FairDealSecurityTest {
         assertEquals("Flop, Turn & River matched the pre-flop seal" to true, checklist[1])
         assertEquals("Folded & mucked cards stayed private" to true, checklist[2])
     }
+
+    @Test
+    fun formatUserFriendlyErrorHandlesInsufficientCreditsAndBillingError() {
+        val friendly = "You don't have enough hosting credits. Top up your wallet to join or launch a table."
+        assertEquals(
+            friendly,
+            com.example.clubpoker.data.formatUserFriendlyError(
+                raw = "InsufficientCredits { required: 100, available: 0 }",
+                errorCode = "billing_error",
+                statusCode = 402,
+            ),
+        )
+        assertEquals(
+            friendly,
+            com.example.clubpoker.data.formatUserFriendlyError(
+                raw = "not enough",
+                errorCode = "insufficient_credits",
+                statusCode = 402,
+            ),
+        )
+        assertEquals(
+            friendly,
+            com.example.clubpoker.data.formatUserFriendlyError(
+                raw = "InsufficientCredits { required: 100, available: 0 }",
+                statusCode = 402,
+            ),
+        )
+        assertEquals(
+            "Quick Seat tables are temporarily full. Please try again shortly.",
+            com.example.clubpoker.data.formatUserFriendlyError(
+                raw = "Quick Seat tables are temporarily full. Please try again shortly.",
+                errorCode = "billing_error",
+                statusCode = 402,
+            ),
+        )
+    }
 }

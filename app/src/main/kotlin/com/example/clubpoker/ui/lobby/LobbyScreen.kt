@@ -316,12 +316,11 @@ fun LobbyScreen(
         quickSeatLookupDurationMs = durationMs
         quickSeatLookupActive = true
         quickSeatLaunchJob = scope.launch {
-            val result = coroutineScope {
-                val apiDeferred = async {
-                    api.launchQuickSeatTable(session.serverUrl, session.accessToken, variant, maxSeats)
-                }
-                delay(durationMs)
-                apiDeferred.await()
+            val startedAt = System.currentTimeMillis()
+            val result = api.launchQuickSeatTable(session.serverUrl, session.accessToken, variant, maxSeats)
+            if (result.isSuccess) {
+                val remainingMs = (durationMs - (System.currentTimeMillis() - startedAt)).coerceAtLeast(0L)
+                if (remainingMs > 0L) delay(remainingMs)
             }
             quickSeatLaunchJob = null
             launchingQuickSeat = false
@@ -901,13 +900,59 @@ fun LobbyScreen(
                 }
             }
 
-            if (statusError != null) {
+            val errText = statusError
+            if (errText != null) {
                 item {
-                    Text(
-                        text = statusError.orEmpty(),
-                        color = Color(0xFFFFB4AB),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    val isBillingErr = errText.contains("credit", ignoreCase = true) ||
+                        errText.contains("wallet", ignoreCase = true)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0x28B22A30)),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = errText,
+                                color = Color(0xFFFFD0CB),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isBillingErr) {
+                                TextButton(
+                                    onClick = {
+                                        statusError = null
+                                        onOpenBilling()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(PokerColors.Gold),
+                                ) {
+                                    Text(
+                                        text = "Top Up",
+                                        color = Color(0xFF1A1405),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "×",
+                                color = PokerColors.TextMuted,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier
+                                    .clickable { statusError = null }
+                                    .padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
 

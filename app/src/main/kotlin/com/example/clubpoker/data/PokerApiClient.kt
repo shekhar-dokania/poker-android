@@ -58,7 +58,17 @@ fun formatUserFriendlyError(
         when (normCode) {
             "age_verification_required" -> return "Please confirm you are 18+ to continue."
             "not_a_club_member" -> return "Only approved members of this club can access this."
-            "insufficient_credits" -> return "You don't have enough hosting credits."
+            "insufficient_credits" -> return "You don't have enough hosting credits. Top up your wallet to join or launch a table."
+            "manager_cap_exceeded" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Your club hosting spend limit has been reached."
+            "billing_error" -> {
+                if ("insufficientcredits" in lower || "insufficient credits" in lower) {
+                    return "You don't have enough hosting credits. Top up your wallet to join or launch a table."
+                }
+                if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) {
+                    return stripped
+                }
+                return "You don't have enough hosting credits. Top up your wallet to continue."
+            }
             "promo_not_found" -> return "Promo code not found. Check the spelling and try again."
             "invalid_promo_code" -> return "Invalid promo code."
             "promo_already_redeemed" -> return "You have already redeemed this promo code."
@@ -102,6 +112,11 @@ fun formatUserFriendlyError(
     if (statusCode != null) {
         if (statusCode >= 500) return "Something went wrong on our end. Please try again."
         if (statusCode == 401) return "Your session has expired. Please sign in again."
+        if (statusCode == 402) {
+            if ("insufficientcredits" in lower || looksTechnicalError(stripped) || stripped.isEmpty()) {
+                return "You don't have enough hosting credits. Top up your wallet to join or launch a table."
+            }
+        }
         if (statusCode == 429) return "Too many requests. Please wait a moment and try again."
     }
 
