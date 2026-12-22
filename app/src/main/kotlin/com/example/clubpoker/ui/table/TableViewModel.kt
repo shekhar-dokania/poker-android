@@ -110,6 +110,10 @@ class TableViewModel(
     private val refillIdempotencyTracker = TopUpIdempotencyTracker()
     private val seedCeremonyResponder = SeedCeremonyResponder()
 
+    fun applyRemoteConfig(config: com.example.clubpoker.data.RemoteConfig) {
+        ws.applyRemoteConfig(config)
+    }
+
     init {
         viewModelScope.launch {
             ws.connectionState.collect { conn ->
@@ -806,8 +810,8 @@ class TableViewModel(
         }
     }
 
-    fun redeemRefillPromo(rawCode: String) {
-        if (!ALLOW_DEV_BILLING_OPTIONS) return
+    fun redeemRefillPromo(rawCode: String, allowRemotePromo: Boolean = false) {
+        if (!ALLOW_DEV_BILLING_OPTIONS && !allowRemotePromo) return
         val st = _uiState.value
         if (!st.isFundingOwner || st.refillSubmitting) return
         val validationErr = validatePromoCodeInput(rawCode)

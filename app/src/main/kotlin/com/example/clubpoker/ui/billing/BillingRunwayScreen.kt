@@ -156,10 +156,12 @@ fun formatSignedCreditDelta(deltaCentiCredits: Long): String {
 fun formatHourlyRateSubtitle(
     hourlyRateCentiCredits: Long = DEFAULT_HOURLY_RATE_CENTI_CREDITS,
     tickCostCentiCredits: Long = DEFAULT_TICK_COST_CENTI_CREDITS,
+    tickDurationSecs: Long = 900L,
 ): String {
     val hourly = formatCredits(hourlyRateCentiCredits)
     val tick = formatCredits(tickCostCentiCredits)
-    return "Rate: $hourly Credit/hr ($tick / 15m)"
+    val mins = maxOf(1L, tickDurationSecs / 60L)
+    return "Rate: $hourly Credit/hr ($tick / ${mins}m)"
 }
 
 fun computePackHostingHours(
@@ -242,6 +244,7 @@ fun BillingRunwayScreen(
     session: UserSession,
     onBack: () -> Unit,
     storeBilling: StoreBillingPort? = null,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -720,7 +723,12 @@ fun BillingRunwayScreen(
                         )
 
                         Text(
-                            text = formatHourlyRateSubtitle(hourlyRateCenti, tickCostCenti),
+                            text = formatHourlyRateSubtitle(
+                                hourlyRateCentiCredits = hourlyRateCenti,
+                                tickCostCentiCredits = tickCostCenti,
+                                tickDurationSecs = catalog?.tickDurationSecs?.takeIf { it > 0L }
+                                    ?: remoteConfig.billing.rates.tickDurationSecs,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.TextPrimary,
@@ -810,11 +818,12 @@ fun BillingRunwayScreen(
                     }
                 }
 
-                // 3. Redeem Promo / Voucher Code Card (Debug / Sandbox only)
+                // 3. Redeem Promo / Voucher Code Card (Debug / Sandbox or remote promo flag)
                 val playStoreActive = catalog?.packs?.any { storeProducts[it.sku] != null } == true
                 val effectiveBetaEnabled = ALLOW_DEV_BILLING_OPTIONS && (catalog?.betaPurchaseEnabled == true)
+                val promoEnabled = ALLOW_DEV_BILLING_OPTIONS || remoteConfig.billing.promoRedemptionEnabled.android
                 val promoPrimaryInBeta = !playStoreActive && !effectiveBetaEnabled
-                if (ALLOW_DEV_BILLING_OPTIONS) {
+                if (promoEnabled) {
                     Card(
                     colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                     shape = RoundedCornerShape(16.dp),
@@ -870,7 +879,7 @@ fun BillingRunwayScreen(
 
                         if (promoPrimaryInBeta) {
                             Text(
-                                text = "Have a beta voucher code from your host? Enter it below to add Hosting Credits instantly.",
+                                text = remoteConfig.billing.promoBannerCopy,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PokerColors.TextMuted,
                             )
@@ -888,7 +897,7 @@ fun BillingRunwayScreen(
                                     promoError = null
                                 },
                                 label = { Text("Voucher code") },
-                                placeholder = { Text("e.g. HOMEGAME10") },
+                                placeholder = { Text(remoteConfig.billing.promoPlaceholder) },
                                 singleLine = true,
                                 enabled = !promoSubmitting,
                                 keyboardOptions = KeyboardOptions(
@@ -925,6 +934,32 @@ fun BillingRunwayScreen(
                                     )
                                 } else {
                                     Text("Redeem", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        if (remoteConfig.billing.promoHints.isNotEmpty()) {
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                remoteConfig.billing.promoHints.forEach { hint ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = promoInput.equals(hint, ignoreCase = true),
+                                        onClick = {
+                                            promoInput = hint
+                                            promoError = null
+                                        },
+                                        enabled = !promoSubmitting,
+                                        label = {
+                                            Text(
+                                                text = hint,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1072,7 +1107,7 @@ fun BillingRunwayScreen(
                                             text = if (ALLOW_DEV_BILLING_OPTIONS) {
                                                 "Google Play Store purchases aren't active in this beta build yet. Use Redeem Promo / Voucher Code above to add Hosting Credits."
                                             } else {
-                                                "Google Play Billing is temporarily unavailable on this device. Please ensure you are signed in to Google Play and try refreshing."
+                                                remoteConfig.billing.iapUnavailableCopy.android
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = PokerColors.TextPrimary,
@@ -1102,6 +1137,7 @@ fun BillingRunwayScreen(
                                         purchaseMode = purchaseMode,
                                         isLoading = isBuyingThis,
                                         anyBuying = purchasingSku != null,
+                                        unavailableLabel = remoteConfig.billing.iapUnavailableButtonLabel,
                                         onTopUpClick = {
                                             purchaseError = null
                                             purchaseSuccess = null
@@ -1117,7 +1153,7 @@ fun BillingRunwayScreen(
                                 }
 
                                 Text(
-                                    text = HOSTING_CREDITS_DISCLOSURE,
+                                    text = remoteConfig.billing.hostingCreditsDisclosure,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = PokerColors.TextMuted,
                                 )
@@ -1303,6 +1339,7 @@ private fun CreditPackRow(
     purchaseMode: PurchaseMode,
     isLoading: Boolean,
     anyBuying: Boolean,
+    unavailableLabel: String = "Unavailable",
     onTopUpClick: () -> Unit,
 ) {
     Row(
@@ -1388,7 +1425,7 @@ private fun CreditPackRow(
                     } else if (ALLOW_DEV_BILLING_OPTIONS) {
                         "Beta Soon"
                     } else {
-                        "Unavailable"
+                        unavailableLabel
                     },
                     fontWeight = FontWeight.Bold,
                 )

@@ -77,6 +77,7 @@ fun GrievanceScreen(
     session: UserSession,
     initialCategory: String = "Gameplay",
     onBack: () -> Unit,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
 ) {
     val scope = rememberCoroutineScope()
     val normalizedInitial = remember(initialCategory) {
@@ -240,15 +241,18 @@ fun GrievanceScreen(
                             color = PokerColors.Gold,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        val categories = remoteConfig.limits.grievanceCategories
+                        val maxSubj = remoteConfig.limits.grievanceSubjectMaxLen
+                        val maxDesc = remoteConfig.limits.grievanceDescriptionMaxLen
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            GRIEVANCE_CATEGORIES.forEach { category ->
+                            categories.forEach { category ->
                                 FilterChip(
-                                    selected = selectedCategory == category,
-                                    onClick = { selectedCategory = category },
-                                    label = { Text(category) },
+                                    selected = selectedCategory == category.id,
+                                    onClick = { selectedCategory = category.id },
+                                    label = { Text(category.label) },
                                 )
                             }
                         }
@@ -256,14 +260,14 @@ fun GrievanceScreen(
                         OutlinedTextField(
                             value = subject,
                             onValueChange = {
-                                subject = it.take(MAX_SUBJECT_LEN)
+                                subject = it.take(maxSubj)
                                 errorMessage = null
                             },
                             label = { Text("Subject") },
                             placeholder = { Text("Brief summary of the issue") },
                             singleLine = true,
                             supportingText = {
-                                Text("${subject.trim().length}/$MAX_SUBJECT_LEN")
+                                Text("${subject.trim().length}/$maxSubj")
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -271,7 +275,7 @@ fun GrievanceScreen(
                         OutlinedTextField(
                             value = description,
                             onValueChange = {
-                                description = it.take(MAX_DESCRIPTION_LEN)
+                                description = it.take(maxDesc)
                                 errorMessage = null
                             },
                             label = { Text("Description") },
@@ -279,7 +283,7 @@ fun GrievanceScreen(
                             minLines = 5,
                             maxLines = 10,
                             supportingText = {
-                                Text("${description.trim().length}/$MAX_DESCRIPTION_LEN")
+                                Text("${description.trim().length}/$maxDesc")
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )

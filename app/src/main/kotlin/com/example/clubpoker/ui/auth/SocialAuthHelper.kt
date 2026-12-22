@@ -111,6 +111,7 @@ object PkceAuthHelper {
         state: String,
         codeChallenge: String,
         scopes: List<String> = listOf("public_profile", "email"),
+        oauthDialogUrl: String = "https://www.facebook.com/v21.0/dialog/oauth",
     ): String {
         val params = linkedMapOf(
             "response_type" to "code",
@@ -121,7 +122,7 @@ object PkceAuthHelper {
             "code_challenge" to codeChallenge,
             "code_challenge_method" to "S256",
         )
-        return buildUrl("https://www.facebook.com/v20.0/dialog/oauth", params)
+        return buildUrl(oauthDialogUrl, params)
     }
 
     private fun buildUrl(base: String, params: Map<String, String>): String {

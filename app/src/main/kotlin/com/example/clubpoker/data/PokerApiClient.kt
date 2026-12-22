@@ -228,6 +228,18 @@ class PokerApiClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("X-Platform", "android")
+                .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
+                .header("X-App-Build", com.example.clubpoker.BuildConfig.VERSION_CODE.toString())
+                .header(
+                    "User-Agent",
+                    "AceKicker-Android/${com.example.clubpoker.BuildConfig.VERSION_NAME} (${com.example.clubpoker.BuildConfig.VERSION_CODE})",
+                )
+                .build()
+            chain.proceed(req)
+        }
         .build(),
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -826,6 +838,42 @@ class PokerApiClient(
             },
             parseResponse = { _, _ -> Unit },
         )
+
+    suspend fun fetchRemoteConfig(
+        serverUrl: String,
+        etag: String? = null,
+    ): RemoteConfigFetchResult = withContext(Dispatchers.IO) {
+        val root = normalizeAndValidateServerUrl(serverUrl).getOrElse {
+            return@withContext RemoteConfigFetchResult.Failure(it.message ?: "Invalid server URL")
+        }
+        val reqBuilder = Request.Builder()
+            .url("$root/v1/config")
+            .get()
+        val cleanEtag = etag?.trim().orEmpty()
+        if (cleanEtag.isNotEmpty()) {
+            reqBuilder.header("If-None-Match", cleanEtag)
+        }
+        runCatching {
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code == 304) {
+                    return@withContext RemoteConfigFetchResult.NotModified
+                }
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext RemoteConfigFetchResult.Failure("HTTP ${resp.code}")
+                }
+                val parsed = parseRemoteConfig(bodyStr)
+                    ?: return@withContext RemoteConfigFetchResult.Failure("Invalid remote config payload")
+                RemoteConfigFetchResult.Updated(
+                    rawJson = bodyStr,
+                    config = parsed,
+                    etag = resp.header("ETag"),
+                )
+            }
+        }.getOrElse { err ->
+            RemoteConfigFetchResult.Failure(err.message ?: "Network error")
+        }
+    }
 
     suspend fun getWalletCentiCredits(baseUrl: String, authJwt: String): Result<Long> =
         getWallet(baseUrl, authJwt).map { it.balanceCentiCredits }

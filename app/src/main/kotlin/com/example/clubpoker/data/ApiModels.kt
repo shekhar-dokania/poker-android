@@ -42,7 +42,7 @@ data class AuthProvidersResponse(
         fun fallback(googleWebClientId: String = ""): AuthProvidersResponse {
             val cleanGoogleId = googleWebClientId.trim().takeIf { it.isNotEmpty() }
             return AuthProvidersResponse(
-                devLoginEnabled = true,
+                devLoginEnabled = false,
                 google = GoogleProviderConfig(
                     enabled = cleanGoogleId != null,
                     clientId = cleanGoogleId,
@@ -245,7 +245,11 @@ private val SHARED_HAND_LINK_REGEX = Regex(
  * Maps API hostnames to their public non-API web share domain (`acekicker.app` / `staging.acekicker.app`)
  * so shared hand, club invite, and table invite links use clean web/App-Link URLs.
  */
-fun canonicalShareBaseUrl(rawUrl: String): String {
+fun canonicalShareBaseUrl(rawUrl: String, overrideBaseUrl: String? = null): String {
+    val cleanOverride = overrideBaseUrl?.trim()?.trimEnd('/')
+    if (!cleanOverride.isNullOrEmpty() && cleanOverride.startsWith("https://")) {
+        return cleanOverride
+    }
     val trimmed = rawUrl.trim().trimEnd('/')
     if (trimmed.isEmpty()) return "https://acekicker.app"
     return trimmed
@@ -1492,6 +1496,9 @@ internal fun Map<String, Any?>.optStringOrNull(key: String): String? {
 
 internal fun Map<String, Any?>.reqString(key: String): String =
     (this[key] as? String) ?: throw IllegalArgumentException("Missing string field '$key'")
+
+internal fun Map<String, Any?>.optString(key: String, default: String = ""): String =
+    optStringOrNull(key) ?: default
 
 internal fun Map<String, Any?>.optLongOrNull(key: String): Long? =
     (this[key] as? Number)?.toLong()

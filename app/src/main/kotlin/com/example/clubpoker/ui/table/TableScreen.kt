@@ -212,9 +212,13 @@ fun TableScreen(
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenGrievance: () -> Unit = {},
     onTableEndedNotice: (String) -> Unit = {},
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onLeaveTable: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(remoteConfig) {
+        viewModel.applyRemoteConfig(remoteConfig)
+    }
     var didAutoLeaveMissingTable by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(state.tableNotFound) {
         if (state.tableNotFound && !didAutoLeaveMissingTable) {
@@ -525,7 +529,7 @@ fun TableScreen(
                         val heroSeatObj = heroSeatIdx?.let { idx -> state.seats.firstOrNull { it.seat == idx } }
                         if (state.isQuickSeat && heroSeatObj != null && heroSeatObj.stack == 0L && heroSeatObj.status != SeatStatus.ACTIVE && heroSeatObj.status != SeatStatus.ALL_IN) {
                             Button(
-                                onClick = { viewModel.reloadQuickSeatChips(2000L) },
+                                onClick = { viewModel.reloadQuickSeatChips(remoteConfig.quickSeat.reloadAmount) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = PokerColors.Gold,
                                     contentColor = Color(0xFF1A1304),
@@ -1273,7 +1277,10 @@ fun TableScreen(
             onDismiss = { viewModel.closeRefillSheet() },
             onRetryLoad = { viewModel.reloadRefillData() },
             onPurchasePack = { pack -> viewModel.purchaseRefillPack(pack, activity) },
-            onRedeemPromo = { code -> viewModel.redeemRefillPromo(code) },
+            onRedeemPromo = { code ->
+                viewModel.redeemRefillPromo(code, allowRemotePromo = remoteConfig.billing.promoRedemptionEnabled.android)
+            },
+            remoteConfig = remoteConfig,
         )
     }
 }
@@ -1363,6 +1370,7 @@ private fun InTableRefillBottomSheet(
     onRetryLoad: () -> Unit,
     onPurchasePack: (CreditPackItem) -> Unit,
     onRedeemPromo: (String) -> Unit,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var promoCode by remember { mutableStateOf("") }
@@ -1486,6 +1494,8 @@ private fun InTableRefillBottomSheet(
                     text = formatHourlyRateSubtitle(
                         hourlyRateCentiCredits = catalog.hourlyRateCentiCredits,
                         tickCostCentiCredits = catalog.tickCostCentiCredits,
+                        tickDurationSecs = catalog.tickDurationSecs.takeIf { it > 0L }
+                            ?: remoteConfig.billing.rates.tickDurationSecs,
                     ),
                     style = MaterialTheme.typography.labelMedium,
                     color = PokerColors.TextMuted,
@@ -1565,7 +1575,7 @@ private fun InTableRefillBottomSheet(
                             text = if (ALLOW_DEV_BILLING_OPTIONS) {
                                 "Google Play Store purchases aren't active in this beta build yet. Redeem a promo or voucher code below to refill immediately."
                             } else {
-                                "Google Play Billing is currently unavailable on this device. Please ensure you are signed in to Google Play and try again."
+                                remoteConfig.billing.iapUnavailableCopy.android
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = PokerColors.TextPrimary,
@@ -1574,13 +1584,13 @@ private fun InTableRefillBottomSheet(
                 }
 
                 Text(
-                    text = HOSTING_CREDITS_DISCLOSURE,
+                    text = remoteConfig.billing.hostingCreditsDisclosure,
                     style = MaterialTheme.typography.labelSmall,
                     color = PokerColors.TextMuted,
                 )
             }
 
-            if (ALLOW_DEV_BILLING_OPTIONS) {
+            if (ALLOW_DEV_BILLING_OPTIONS || remoteConfig.billing.promoRedemptionEnabled.android) {
                 HorizontalDivider(color = PokerColors.SurfaceElevated)
 
                 Text(
@@ -1599,7 +1609,7 @@ private fun InTableRefillBottomSheet(
                         value = promoCode,
                         onValueChange = { promoCode = it.uppercase(Locale.US) },
                         label = { Text("Promo code") },
-                        placeholder = { Text("e.g. HOMEGAME10") },
+                        placeholder = { Text(remoteConfig.billing.promoPlaceholder) },
                         singleLine = true,
                         enabled = !submitting,
                         keyboardOptions = KeyboardOptions(

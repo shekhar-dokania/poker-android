@@ -55,6 +55,7 @@ sealed interface StorePurchaseResult {
 interface StoreBillingPort {
     val products: StateFlow<Map<String, StoreProductInfo>>
     suspend fun queryProductDetails(): Map<String, StoreProductInfo>
+    suspend fun queryProductDetails(overrideSkus: List<String>?): Map<String, StoreProductInfo> = queryProductDetails()
     suspend fun launchPurchase(activity: Activity, session: UserSession, sku: String): StorePurchaseResult
     suspend fun recoverUnconsumedPurchases(session: UserSession): List<PurchaseCreditsResponse>
 }
@@ -307,12 +308,21 @@ class GooglePlayBillingManager internal constructor(
         latestSession = session
     }
 
-    override suspend fun queryProductDetails(): Map<String, StoreProductInfo> {
+    override suspend fun queryProductDetails(): Map<String, StoreProductInfo> =
+        queryProductDetails(overrideSkus = null)
+
+    override suspend fun queryProductDetails(overrideSkus: List<String>?): Map<String, StoreProductInfo> {
         val conn = gateway.ensureConnected()
         if (conn.responseCode != BillingClient.BillingResponseCode.OK) {
             return _products.value
         }
-        val queryResult = gateway.queryProductDetails(skus)
+        val activeSkus = overrideSkus
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?: skus
+        val queryResult = gateway.queryProductDetails(activeSkus)
         if (queryResult.responseCode == BillingClient.BillingResponseCode.OK && queryResult.products.isNotEmpty()) {
             val updated = queryResult.products.associateBy { it.sku }
             _products.value = updated

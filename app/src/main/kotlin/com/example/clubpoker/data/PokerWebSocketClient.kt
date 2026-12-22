@@ -83,6 +83,13 @@ class PokerWebSocketClient(
     @Volatile private var targetBaseUrl = ""
     @Volatile private var targetTableId = ""
     @Volatile private var targetJwt = ""
+    @Volatile private var wsConfig: RemoteWsConfig = RemoteWsConfig()
+    @Volatile private var connectivityProbeUrl: String = "https://cp.cloudflare.com/generate_204"
+
+    fun applyRemoteConfig(config: RemoteConfig) {
+        wsConfig = config.limits.ws
+        connectivityProbeUrl = config.urls.connectivityProbeUrl
+    }
     @Volatile private var activeTokenProvider: (suspend (failedJwt: String?) -> String?)? = defaultTokenProvider
     @Volatile private var receivedFrameSinceOpen = false
     @Volatile private var lastDisconnectMayBeAuth = false
@@ -119,7 +126,7 @@ class PokerWebSocketClient(
      * forces a fresh socket if no server frames arrived within [staleThresholdMs], or sends an
      * immediate ping to detect silently half-open connections.
      */
-    fun reconnectIfDisconnectedOrStale(staleThresholdMs: Long = 20_000L) {
+    fun reconnectIfDisconnectedOrStale(staleThresholdMs: Long = wsConfig.staleTimeoutMs) {
         if (closedByUser || targetBaseUrl.isBlank() || targetTableId.isBlank()) return
         val currentWs = synchronized(socketLock) { socket }
         val state = _connectionState.value
@@ -223,7 +230,16 @@ class PokerWebSocketClient(
         if (closedByUser || openAttemptCounter.get() != attemptId) return
 
         val url = toWebSocketUrl(targetBaseUrl, targetTableId)
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder()
+            .url(url)
+            .header("X-Platform", "android")
+            .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
+            .header("X-App-Build", com.example.clubpoker.BuildConfig.VERSION_CODE.toString())
+            .header(
+                "User-Agent",
+                "AceKicker-Android/${com.example.clubpoker.BuildConfig.VERSION_NAME} (${com.example.clubpoker.BuildConfig.VERSION_CODE})",
+            )
+            .build()
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -448,7 +464,8 @@ class PokerWebSocketClient(
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (isActive && isCurrentSocket(ws) && !closedByUser) {
                 val now = System.currentTimeMillis()
-                if (lastInboundFrameMs > 0L && (now - lastInboundFrameMs) > STALE_SOCKET_TIMEOUT_MS) {
+                val staleLimitMs = wsConfig.staleTimeoutMs.coerceIn(8_000L, 60_000L)
+                if (lastInboundFrameMs > 0L && (now - lastInboundFrameMs) > staleLimitMs) {
                     logWarn("WS heartbeat timeout (${now - lastInboundFrameMs}ms since last frame); reconnecting")
                     ws.cancel()
                     if (!closedByUser && isCurrentSocket(ws)) {
@@ -464,7 +481,7 @@ class PokerWebSocketClient(
                     }
                     return@launch
                 }
-                delay(HEARTBEAT_INTERVAL_MS)
+                delay(wsConfig.heartbeatIntervalMs.coerceIn(2_000L, 30_000L))
             }
         }
     }
@@ -608,7 +625,7 @@ class PokerWebSocketClient(
             if (healthOk) return@launch
 
             val internetUp = runCatching {
-                val netReq = Request.Builder().url("https://cp.cloudflare.com/generate_204").get().build()
+                val netReq = Request.Builder().url(connectivityProbeUrl).get().build()
                 probeClient.newCall(netReq).execute().use { resp -> resp.code in 200..399 }
             }.getOrDefault(false)
 

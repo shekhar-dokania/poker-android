@@ -58,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -382,6 +383,9 @@ private fun ClubPokerRoot(
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
     val sessionStore = remember { SessionStore(context.applicationContext) }
+    val remoteConfigStore = remember {
+        com.example.clubpoker.data.RemoteConfigStore(context.applicationContext)
+    }
     val api = remember { PokerApiClient() }
     val authSessionManager = remember(sessionStore, api) {
         AuthSessionManager(sessionStore, api).also { api.attachSessionManager(it) }
@@ -389,6 +393,9 @@ private fun ClubPokerRoot(
     val playBilling = remember { GooglePlayBillingManager(context.applicationContext, api) }
 
     var session by remember { mutableStateOf(authSessionManager.currentSession()) }
+    remember(session.serverUrl) { remoteConfigStore.loadForServer(session.serverUrl) }
+    val remoteConfig by remoteConfigStore.config.collectAsState()
+    var softUpdateDismissedBuild by remember { mutableStateOf(0) }
     var recentCodes by remember { mutableStateOf(sessionStore.recentRoomCodes(session.serverUrl)) }
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
     var unreadNotificationsCount by remember { mutableStateOf(0) }
@@ -477,8 +484,26 @@ private fun ClubPokerRoot(
         recentTables = sessionStore.recentTableIds(session.serverUrl)
     }
 
-    LaunchedEffect(playBilling) {
-        playBilling.queryProductDetails()
+    LaunchedEffect(playBilling, remoteConfig.billing.packs) {
+        val dynamicSkus = remoteConfig.billing.packs.map { it.sku }.filter { it.isNotBlank() }.distinct()
+        playBilling.queryProductDetails(dynamicSkus.takeIf { it.isNotEmpty() })
+    }
+
+    LaunchedEffect(session.serverUrl) {
+        remoteConfigStore.refresh(api, session.serverUrl, force = false)
+    }
+
+    val appLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(appLifecycleOwner, session.serverUrl, remoteConfigStore) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                appScope.launch {
+                    remoteConfigStore.refresh(api, session.serverUrl, force = false)
+                }
+            }
+        }
+        appLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(session.serverUrl, session.userId, session.accessToken, session.ageVerified) {
@@ -952,6 +977,7 @@ private fun ClubPokerRoot(
                 recentTables = sessionStore.recentTableIds(authed.serverUrl)
                 setBackStack(listOf(AppRoute.Lobby))
             },
+            remoteConfig = remoteConfig,
         )
 
         AppRoute.Lobby -> LobbyScreen(
@@ -1002,6 +1028,7 @@ private fun ClubPokerRoot(
             onSignOut = {
                 performSignOutAndSwitchServer(null)
             },
+            remoteConfig = remoteConfig,
             onDeleteAccount = {
                 performDeleteMyAccount()
             },
@@ -1144,6 +1171,7 @@ private fun ClubPokerRoot(
                     viewModel = vm,
                     heroDisplayName = session.displayName,
                     currentAvatarId = session.avatarId,
+                    remoteConfig = remoteConfig,
                     onSaveProfile = { nextName, chosenAvatar ->
                         api.updateMyProfile(session.serverUrl, session.accessToken, nextName, chosenAvatar)
                             .onSuccess { saved ->
@@ -1206,6 +1234,7 @@ private fun ClubPokerRoot(
             session = session,
             onBack = { popRoute() },
             storeBilling = playBilling,
+            remoteConfig = remoteConfig,
         )
 
         is AppRoute.Grievance -> GrievanceScreen(
@@ -1213,9 +1242,32 @@ private fun ClubPokerRoot(
             session = session,
             initialCategory = r.initialCategory,
             onBack = { popRoute() },
+            remoteConfig = remoteConfig,
         )
     }
     }
+
+    val isInActiveTable = currentRoute is AppRoute.Table
+    val rawGate = com.example.clubpoker.data.evaluateAppGate(
+        config = remoteConfig,
+        currentBuild = BuildConfig.VERSION_CODE,
+        isInActiveTable = isInActiveTable,
+    )
+    val visibleGate = if (
+        rawGate is com.example.clubpoker.data.AppGateState.SoftUpdate &&
+        (remoteConfigStore.isSoftUpdateDismissed(rawGate.recommendedBuild) || softUpdateDismissedBuild >= rawGate.recommendedBuild)
+    ) {
+        com.example.clubpoker.data.AppGateState.None
+    } else {
+        rawGate
+    }
+    com.example.clubpoker.ui.common.RemoteConfigGateOverlay(
+        gate = visibleGate,
+        onDismissSoftUpdate = { build ->
+            softUpdateDismissedBuild = build
+            remoteConfigStore.dismissSoftUpdate(build)
+        },
+    )
 
     LaunchedEffect(activeSeatedBanner, currentRoute) {
         val banner = activeSeatedBanner

@@ -190,6 +190,7 @@ fun LobbyScreen(
     onSwitchServer: (targetServerUrl: String) -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: suspend () -> Result<Unit> = { Result.failure(IllegalStateException("Not configured")) },
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -209,8 +210,12 @@ fun LobbyScreen(
     var joining by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showQuickSeatSheet by remember { mutableStateOf(false) }
-    var quickSeatVariant by remember { mutableStateOf("NLH") }
-    var quickSeatMaxSeats by remember { mutableStateOf(9) }
+    var quickSeatVariant by remember(remoteConfig.quickSeat.defaultVariant) {
+        mutableStateOf(remoteConfig.quickSeat.defaultVariant)
+    }
+    var quickSeatMaxSeats by remember(remoteConfig.quickSeat.defaultMaxSeats) {
+        mutableStateOf(remoteConfig.quickSeat.defaultMaxSeats)
+    }
     var launchingQuickSeat by remember { mutableStateOf(false) }
     var quickSeatLookupActive by remember { mutableStateOf(false) }
     var quickSeatLookupDurationMs by remember { mutableStateOf(4_500L) }
@@ -297,7 +302,7 @@ fun LobbyScreen(
 
     fun launchQuickSeat(
         variant: String = quickSeatVariant,
-        maxSeats: Int = 9,
+        maxSeats: Int = quickSeatMaxSeats,
         forceSwitch: Boolean = false,
     ) {
         if (launchingQuickSeat) return
@@ -312,7 +317,13 @@ fun LobbyScreen(
         infoNotice = null
         onDismissLobbyNotice()
         showQuickSeatSheet = false
-        val durationMs = kotlin.random.Random.nextLong(4_000L, 6_801L)
+        val minLookup = remoteConfig.quickSeat.lookupMinMs.coerceIn(0L, 15_000L)
+        val maxLookup = remoteConfig.quickSeat.lookupMaxMs.coerceIn(minLookup, 15_000L)
+        val durationMs = if (maxLookup > minLookup) {
+            kotlin.random.Random.nextLong(minLookup, maxLookup + 1L)
+        } else {
+            minLookup
+        }
         quickSeatLookupDurationMs = durationMs
         quickSeatLookupActive = true
         quickSeatLaunchJob = scope.launch {

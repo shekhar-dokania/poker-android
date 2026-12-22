@@ -96,6 +96,7 @@ fun AuthScreen(
     onServerUrlChanged: (String) -> Unit = {},
     onAuthenticated: (UserSession) -> Unit,
     socialAuthClient: SocialAuthClient? = null,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -357,9 +358,9 @@ fun AuthScreen(
                 }
 
                 // Sign In card grouping social CTAs
-                val showGoogle = providers.google.enabled || BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()
-                val showApple = providers.apple.enabled
-                val showFacebook = BuildConfig.DEBUG && providers.facebook.enabled && providers.facebook.oauthSupported
+                val showGoogle = providers.google.enabled && remoteConfig.auth.googleEnabled
+                val showApple = providers.apple.enabled && remoteConfig.auth.appleEnabled
+                val showFacebook = (BuildConfig.DEBUG || remoteConfig.auth.facebookEnabled) && providers.facebook.enabled && providers.facebook.oauthSupported
 
                 if (showGoogle || showApple || showFacebook) {
                     Card(
@@ -726,7 +727,7 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold.copy(alpha = 0.85f),
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/terms")
+                                runCatching { uriHandler.openUri(remoteConfig.urls.termsUrl) }
                             },
                         )
                         Text(
@@ -739,7 +740,7 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold.copy(alpha = 0.85f),
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/privacy")
+                                runCatching { uriHandler.openUri(remoteConfig.urls.privacyUrl) }
                             },
                         )
                     }
@@ -853,7 +854,7 @@ fun AuthScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Ace Kicker hosts private play-chip poker games with zero real-world cash value. By continuing, you confirm you are at least 18 years old and agree to our Terms of Service and Privacy Policy, including zero tolerance for objectionable content or abusive behavior.",
+                        remoteConfig.auth.ageGateCopy,
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -865,7 +866,7 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.Gold,
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/terms")
+                                runCatching { uriHandler.openUri(remoteConfig.urls.termsUrl) }
                             },
                         )
                         Text("•", color = PokerColors.TextMuted)
@@ -875,7 +876,7 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.Gold,
                             modifier = Modifier.clickable {
-                                uriHandler.openUri("${ServerEnvironment.PUBLIC_WEB_URL}/privacy")
+                                runCatching { uriHandler.openUri(remoteConfig.urls.privacyUrl) }
                             },
                         )
                     }
