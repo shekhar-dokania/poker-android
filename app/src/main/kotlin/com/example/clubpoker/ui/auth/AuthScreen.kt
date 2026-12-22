@@ -59,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -252,6 +253,19 @@ fun AuthScreen(
                         radius = glowRadius,
                     ),
                 ),
+        )
+
+        com.example.clubpoker.ui.common.TopMessageBanner(
+            message = gateState.errorMessage,
+            tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+            opaqueBackground = true,
+            maxWidth = 460.dp,
+            onDismiss = { gateState = gateState.copy(errorMessage = null) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .zIndex(20f),
         )
 
         Column(
@@ -477,22 +491,6 @@ fun AuthScreen(
                     },
                 ) {
                     Text("Cancel sign-in", color = PokerColors.TextMuted)
-                }
-            }
-
-            val errMsg = gateState.errorMessage
-            if (errMsg != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = errMsg,
-                        color = Color(0xFFFFB4AB),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp),
-                    )
                 }
             }
 

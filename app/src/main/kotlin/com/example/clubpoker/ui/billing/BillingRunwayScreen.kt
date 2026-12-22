@@ -619,13 +619,38 @@ fun BillingRunwayScreen(
             )
         },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding(),
-            contentAlignment = Alignment.TopCenter,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val activeTopError = errorMessage ?: purchaseError ?: promoError ?: catalogError
+            if (activeTopError != null) {
+                com.example.clubpoker.ui.common.TopMessageBanner(
+                    message = activeTopError,
+                    tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                    maxWidth = 640.dp,
+                    actionLabel = if (errorMessage != null) "Retry" else null,
+                    onAction = if (errorMessage != null) ({ loadBilling() }) else null,
+                    onDismiss = {
+                        when {
+                            errorMessage != null -> errorMessage = null
+                            purchaseError != null -> purchaseError = null
+                            promoError != null -> promoError = null
+                            catalogError != null -> catalogError = null
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -634,32 +659,6 @@ fun BillingRunwayScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (errorMessage != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            color = Color(0xFFFFB4AB),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { loadBilling() }) {
-                            Text("Retry", color = PokerColors.Gold)
-                        }
-                    }
-                }
-            }
-
             if (loading && wallet == null && runway == null) {
                 Box(
                     modifier = Modifier
@@ -964,12 +963,6 @@ fun BillingRunwayScreen(
                             }
                         }
 
-                        if (promoError != null) {
-                            InlineFeedbackPill(
-                                text = promoError.orEmpty(),
-                                isSuccess = false,
-                            )
-                        }
                         if (promoSuccess != null) {
                             InlineFeedbackPill(
                                 text = promoSuccess.orEmpty(),
@@ -1059,9 +1052,6 @@ fun BillingRunwayScreen(
                             }
                         }
 
-                        if (purchaseError != null) {
-                            InlineFeedbackPill(text = purchaseError.orEmpty(), isSuccess = false)
-                        }
                         if (purchaseSuccess != null) {
                             InlineFeedbackPill(text = purchaseSuccess.orEmpty(), isSuccess = true)
                         }
@@ -1326,6 +1316,7 @@ fun BillingRunwayScreen(
             }
 
             Spacer(modifier = Modifier.height(20.dp))
+        }
         }
         }
     }

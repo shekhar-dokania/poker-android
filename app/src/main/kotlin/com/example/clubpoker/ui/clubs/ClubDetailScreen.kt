@@ -405,6 +405,31 @@ fun ClubDetailScreen(
             }
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
+            if (statusNotice != null || errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = statusNotice,
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.SUCCESS,
+                        maxWidth = 720.dp,
+                        onDismiss = { statusNotice = null },
+                    )
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = errorMessage,
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                        maxWidth = 720.dp,
+                        actionLabel = "Retry",
+                        onAction = { refreshClubTables() },
+                        onDismiss = { errorMessage = null },
+                    )
+                }
+            }
+
             if (selectedClubTab == 2 && club.isActive) {
                 ClubLeaderboardContent(
                     api = api,
@@ -538,62 +563,6 @@ fun ClubDetailScreen(
                             }
                         }
                     }
-
-            if (statusNotice != null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x2E1D8A5E)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = statusNotice.orEmpty(),
-                                color = PokerColors.SignalGood,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { statusNotice = null }) {
-                                Text("OK", color = PokerColors.Gold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (errorMessage != null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                color = Color(0xFFFFB4AB),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { refreshClubTables() }) {
-                                Text("Retry", color = PokerColors.Gold)
-                            }
-                        }
-                    }
-                }
-            }
 
             // Filter row OR Multi-select toolbar
             item {

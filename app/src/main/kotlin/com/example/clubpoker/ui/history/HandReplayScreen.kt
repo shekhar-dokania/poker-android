@@ -227,12 +227,27 @@ fun HandReplayScreen(
             )
         },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentAlignment = Alignment.TopCenter,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            com.example.clubpoker.ui.common.TopMessageBanner(
+                message = errorMessage,
+                tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                maxWidth = 760.dp,
+                actionLabel = "Retry",
+                onAction = { loadReplay() },
+                onDismiss = { errorMessage = null },
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -241,32 +256,6 @@ fun HandReplayScreen(
                 .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + bottomOverlayPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (errorMessage != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            color = Color(0xFFFFB4AB),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { loadReplay() }) {
-                            Text("Retry", color = PokerColors.Gold)
-                        }
-                    }
-                }
-            }
-
             if (loading && replay == null) {
                 Box(
                     modifier = Modifier
@@ -839,6 +828,7 @@ fun HandReplayScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
         }
         }
     }

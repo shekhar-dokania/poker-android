@@ -177,12 +177,27 @@ fun TableLedgerScreen(
             )
         },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentAlignment = Alignment.TopCenter,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (errorMessage != null && ledger != null) {
+                com.example.clubpoker.ui.common.TopMessageBanner(
+                    message = errorMessage,
+                    tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                    maxWidth = 720.dp,
+                    onDismiss = { errorMessage = null },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -338,6 +353,7 @@ fun TableLedgerScreen(
                     }
                 }
             }
+        }
         }
         }
     }

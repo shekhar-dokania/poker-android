@@ -228,13 +228,43 @@ fun ClubsScreen(
             )
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = loading,
-            onRefresh = { refreshClubs() },
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (statusNotice != null || errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = statusNotice,
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.SUCCESS,
+                        maxWidth = 720.dp,
+                        onDismiss = { statusNotice = null },
+                    )
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = errorMessage,
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                        maxWidth = 720.dp,
+                        actionLabel = "Retry",
+                        onAction = { refreshClubs() },
+                        onDismiss = { errorMessage = null },
+                    )
+                }
+            }
+            PullToRefreshBox(
+                isRefreshing = loading,
+                onRefresh = { refreshClubs() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
@@ -284,62 +314,6 @@ fun ClubsScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Join Club", color = PokerColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            if (statusNotice != null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x331D8A5E)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = statusNotice.orEmpty(),
-                                color = PokerColors.SignalGood,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { statusNotice = null }) {
-                                Text("OK", color = PokerColors.Gold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (errorMessage != null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                color = Color(0xFFFFB4AB),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { refreshClubs() }) {
-                                Text("Retry", color = PokerColors.Gold)
-                            }
-                        }
                     }
                 }
             }
@@ -418,6 +392,7 @@ fun ClubsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
         }
         }
         }

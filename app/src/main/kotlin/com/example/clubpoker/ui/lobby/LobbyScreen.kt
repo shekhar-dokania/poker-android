@@ -448,13 +448,60 @@ fun LobbyScreen(
             }
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { refreshLobby() },
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val activeNotice = infoNotice ?: lobbyNotice
+            val errText = statusError
+            if (activeNotice != null || errText != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = activeNotice,
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.NOTICE,
+                        maxWidth = 720.dp,
+                        onDismiss = {
+                            infoNotice = null
+                            onDismissLobbyNotice()
+                        },
+                    )
+                    val isBillingErr = errText != null && (
+                        errText.contains("credit", ignoreCase = true) ||
+                            errText.contains("wallet", ignoreCase = true)
+                        )
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = errText,
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                        maxWidth = 720.dp,
+                        actionLabel = if (isBillingErr) "Top Up" else null,
+                        actionStylePill = isBillingErr,
+                        onAction = if (isBillingErr) {
+                            {
+                                statusError = null
+                                onOpenBilling()
+                            }
+                        } else {
+                            null
+                        },
+                        onDismiss = { statusError = null },
+                    )
+                }
+            }
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = { refreshLobby() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
@@ -870,103 +917,6 @@ fun LobbyScreen(
                 }
             }
 
-            val activeNotice = infoNotice ?: lobbyNotice
-            if (activeNotice != null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp)),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = activeNotice,
-                                color = PokerColors.Gold,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "×",
-                                color = PokerColors.TextMuted,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clickable {
-                                        infoNotice = null
-                                        onDismissLobbyNotice()
-                                    }
-                                    .padding(horizontal = 4.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            val errText = statusError
-            if (errText != null) {
-                item {
-                    val isBillingErr = errText.contains("credit", ignoreCase = true) ||
-                        errText.contains("wallet", ignoreCase = true)
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0x28B22A30)),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = errText,
-                                color = Color(0xFFFFD0CB),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isBillingErr) {
-                                TextButton(
-                                    onClick = {
-                                        statusError = null
-                                        onOpenBilling()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(PokerColors.Gold),
-                                ) {
-                                    Text(
-                                        text = "Top Up",
-                                        color = Color(0xFF1A1405),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "×",
-                                color = PokerColors.TextMuted,
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier
-                                    .clickable { statusError = null }
-                                    .padding(horizontal = 4.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             // Active & Terminated Tables Section
             item {
                 Row(
@@ -1303,6 +1253,7 @@ fun LobbyScreen(
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
         }
         }
         }

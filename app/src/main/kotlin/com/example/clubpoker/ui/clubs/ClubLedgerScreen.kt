@@ -216,13 +216,28 @@ fun ClubLedgerScreen(
             )
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = loading,
-            onRefresh = { loadLedger() },
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            com.example.clubpoker.ui.common.TopMessageBanner(
+                message = errorMessage,
+                tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                maxWidth = 720.dp,
+                actionLabel = "Retry",
+                onAction = { loadLedger() },
+                onDismiss = { errorMessage = null },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            PullToRefreshBox(
+                isRefreshing = loading,
+                onRefresh = { loadLedger() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
@@ -262,32 +277,6 @@ fun ClubLedgerScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = if (selected) Color(0xFF1A1304) else PokerColors.TextMuted,
                                 )
-                            }
-                        }
-                    }
-
-                    if (errorMessage != null) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    color = Color(0xFFFFB4AB),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { loadLedger() }) {
-                                    Text("Retry", color = PokerColors.Gold)
-                                }
                             }
                         }
                     }
@@ -641,6 +630,7 @@ fun ClubLedgerScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
             }
+        }
         }
     }
 }

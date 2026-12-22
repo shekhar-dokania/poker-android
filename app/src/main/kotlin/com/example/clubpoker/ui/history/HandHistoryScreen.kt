@@ -349,6 +349,15 @@ fun HandHistoryScreen(
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            com.example.clubpoker.ui.common.TopMessageBanner(
+                message = errorMessage,
+                tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                maxWidth = 720.dp,
+                actionLabel = "Retry",
+                onAction = { loadFirstPage() },
+                onDismiss = { errorMessage = null },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
             // Full-height scrollable list of enriched hand cards
             LazyColumn(
                 modifier = Modifier
@@ -384,34 +393,6 @@ fun HandHistoryScreen(
                             color = PokerColors.TextPrimary,
                             modifier = Modifier.weight(1f),
                         )
-                    }
-                }
-
-                if (errorMessage != null) {
-                    item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    color = Color(0xFFFFB4AB),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { loadFirstPage() }) {
-                                    Text("Retry", color = PokerColors.Gold)
-                                }
-                            }
-                        }
                     }
                 }
 

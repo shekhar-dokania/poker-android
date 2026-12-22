@@ -133,13 +133,26 @@ fun GrievanceScreen(
             )
         },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding(),
-            contentAlignment = Alignment.TopCenter,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            com.example.clubpoker.ui.common.TopMessageBanner(
+                message = errorMessage,
+                tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                maxWidth = 640.dp,
+                onDismiss = { errorMessage = null },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -288,21 +301,6 @@ fun GrievanceScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        if (errorMessage != null) {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    color = Color(0xFFFFB4AB),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(10.dp),
-                                )
-                            }
-                        }
-
                         Button(
                             onClick = {
                                 val cleanSubject = subject.trim()
@@ -372,6 +370,7 @@ fun GrievanceScreen(
             }
 
             Spacer(modifier = Modifier.height(20.dp))
+        }
         }
         }
     }
