@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.HandReplayView
 import com.example.clubpoker.data.HandSummaryItem
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
@@ -215,10 +217,19 @@ fun HandHistoryScreen(
     val context = LocalContext.current
     val fourColorDeck = remember(context) { UserPreferencesStore(context).loadDisplayPrefs().fourColorDeck }
 
-    var hands by remember { mutableStateOf<List<HandSummaryItem>>(emptyList()) }
-    var loadingInitial by remember { mutableStateOf(false) }
+    val cachedHands = remember(session.userId, session.serverUrl, tableIdOrCode) {
+        ScreenDataCache.getTableHands(session.serverUrl, session.userId, tableIdOrCode)
+    }
+    var hands by remember(session.userId, session.serverUrl, tableIdOrCode) {
+        mutableStateOf(cachedHands.orEmpty())
+    }
+    var loadingInitial by remember(session.userId, session.serverUrl, tableIdOrCode) {
+        mutableStateOf(cachedHands == null)
+    }
     var loadingOlder by remember { mutableStateOf(false) }
-    var hasMore by remember { mutableStateOf(false) }
+    var hasMore by remember(session.userId, session.serverUrl, tableIdOrCode) {
+        mutableStateOf(cachedHands != null && hasMoreHandHistoryPages(cachedHands.size))
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var shareHandId by remember { mutableStateOf<Long?>(null) }
     var showFairDealGuide by remember { mutableStateOf(false) }
@@ -231,6 +242,7 @@ fun HandHistoryScreen(
                 .onSuccess { list ->
                     hands = list
                     hasMore = hasMoreHandHistoryPages(list.size)
+                    ScreenDataCache.putTableHands(session.serverUrl, session.userId, tableIdOrCode, list)
                 }
                 .onFailure { err ->
                     val raw = err.message.orEmpty()
@@ -260,8 +272,10 @@ fun HandHistoryScreen(
                     if (fresh.isEmpty()) {
                         hasMore = false
                     } else {
-                        hands = hands + fresh
+                        val merged = hands + fresh
+                        hands = merged
                         hasMore = hasMoreHandHistoryPages(older.size)
+                        ScreenDataCache.putTableHands(session.serverUrl, session.userId, tableIdOrCode, merged)
                     }
                 }
                 .onFailure { err ->
@@ -404,7 +418,7 @@ fun HandHistoryScreen(
                                 .padding(vertical = 40.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(color = PokerColors.Gold)
+                            DelayedLoadingSpinner(visible = true)
                         }
                     }
                 } else if (hands.isEmpty()) {

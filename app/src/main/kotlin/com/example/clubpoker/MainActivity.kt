@@ -773,6 +773,7 @@ private fun ClubPokerRoot(
         }
         unavailableTableInstanceIds.clear()
         lastPersistedTableInstanceId = null
+        com.example.clubpoker.data.ScreenDataCache.clear()
         sessionStore.clearActiveTable(previous.serverUrl)
         authSessionManager.clearSession()
         if (!targetServerUrl.isNullOrBlank()) {
@@ -809,6 +810,7 @@ private fun ClubPokerRoot(
         if (result.isSuccess) {
             unavailableTableInstanceIds.clear()
             lastPersistedTableInstanceId = null
+            com.example.clubpoker.data.ScreenDataCache.clear()
             sessionStore.clearActiveTable(current.serverUrl)
             authSessionManager.clearSession()
             val nextSession = authSessionManager.currentSession()

@@ -16,6 +16,8 @@ import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.ui.table.ConnectivityTone
 import com.example.clubpoker.ui.table.LowCreditsAlert
 import com.example.clubpoker.ui.table.PausedTableCardAction
+import com.example.clubpoker.ui.table.TABLE_TOP_BAR_ICON_BUTTON_COUNT
+import com.example.clubpoker.ui.table.TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
 import com.example.clubpoker.ui.table.TableViewModel
@@ -896,5 +898,27 @@ class UiLogicAndValidationTest {
         assertEquals(0, blindsNoStr.sbSeat)
         assertEquals(1, blindsNoStr.bbSeat)
         assertNull(blindsNoStr.straddleSeat)
+    }
+
+    @Test
+    fun tableTopBarEnforcesWcagMinTouchTargetWithoutClippingTitle() {
+        assertTrue(
+            "WCAG 2.2 AA / Material 3 requires >= 48dp touch targets",
+            TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP >= 48,
+        )
+        assertEquals(4, TABLE_TOP_BAR_ICON_BUTTON_COUNT)
+
+        val totalIconWidthDp = TABLE_TOP_BAR_ICON_BUTTON_COUNT * TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP
+        val outerHorizontalPaddingDp = 8
+        val remainingOnCompact360Dp = 360 - totalIconWidthDp - outerHorizontalPaddingDp
+        val remainingOnSamsung412Dp = 412 - totalIconWidthDp - outerHorizontalPaddingDp
+        assertTrue(
+            "Expected >= 160dp for table title & meta on 360dp phone, got ${remainingOnCompact360Dp}dp",
+            remainingOnCompact360Dp >= 160,
+        )
+        assertTrue(
+            "Expected >= 212dp for table title & meta on 412dp phone, got ${remainingOnSamsung412Dp}dp",
+            remainingOnSamsung412Dp >= 212,
+        )
     }
 }

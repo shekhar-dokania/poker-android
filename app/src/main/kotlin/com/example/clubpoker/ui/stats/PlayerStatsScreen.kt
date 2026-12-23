@@ -31,7 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -77,7 +76,9 @@ import com.example.clubpoker.data.formatBbPer100
 import com.example.clubpoker.data.formatCompactNumber
 import com.example.clubpoker.data.formatStatsPct
 import com.example.clubpoker.data.formatStatsTierLabel
+import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
@@ -112,29 +113,53 @@ fun PlayerStatsScreen(
 
     var selectedFormat by remember { mutableStateOf("all") }
     var selectedVariant by remember { mutableStateOf("all") }
-    var fetchedClubs by remember(session.userId, session.serverUrl) { mutableStateOf<List<ClubSummary>?>(null) }
+    val cachedStatsClubs = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getStatsClubs(session.serverUrl, session.userId)
+    }
+    var fetchedClubs by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedStatsClubs)
+    }
     val availableClubs = remember(clubs, fetchedClubs) { filterActiveStatsClubs(fetchedClubs ?: clubs) }
     var selectedClubId by remember(session.userId, session.serverUrl) { mutableStateOf<Long?>(null) }
-    var stats by remember { mutableStateOf<MyStatsResponse?>(null) }
-    var entitlement by remember { mutableStateOf<StatsEntitlement?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    val initialStats = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getPlayerStats(session.serverUrl, session.userId, "all", "all", null)
+    }
+    val initialEntitlement = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getStatsEntitlement(session.serverUrl, session.userId)
+    }
+    var stats by remember(session.userId, session.serverUrl) { mutableStateOf(initialStats) }
+    var entitlement by remember(session.userId, session.serverUrl) { mutableStateOf(initialEntitlement) }
+    var loading by remember(session.userId, session.serverUrl) { mutableStateOf(initialStats == null) }
     var refreshing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var noticeMsg by remember { mutableStateOf<String?>(null) }
     var showPaywall by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    suspend fun loadData(isRefresh: Boolean = false, reloadClubs: Boolean = false) {
-        if (isRefresh) refreshing = true else if (stats == null) loading = true
+    suspend fun loadData(userPull: Boolean = false, reloadClubs: Boolean = false) {
+        val reqFormat = selectedFormat
+        val reqVariant = selectedVariant
+        val reqClubId = selectedClubId
+        val cachedForFilter = ScreenDataCache.getPlayerStats(
+            serverUrl = session.serverUrl,
+            userId = session.userId,
+            format = reqFormat,
+            variant = reqVariant,
+            clubId = reqClubId,
+        )
+        if (!userPull && cachedForFilter != null) {
+            stats = cachedForFilter
+        }
+        if (userPull) refreshing = true else if (stats == null) loading = true
         errorMsg = null
         coroutineScope {
             val statsDef = async {
                 api.getMyStats(
                     serverUrl = session.serverUrl,
                     token = session.accessToken,
-                    clubId = selectedClubId,
-                    variant = selectedVariant,
-                    format = selectedFormat,
+                    clubId = reqClubId,
+                    variant = reqVariant,
+                    format = reqFormat,
                 )
             }
             val entDef = async {
@@ -149,12 +174,32 @@ fun PlayerStatsScreen(
             val entRes = entDef.await()
             val clubsRes = clubsDef?.await()
             statsRes
-                .onSuccess { stats = it }
-                .onFailure { errorMsg = it.userFriendlyMessage("Unable to load player stats.") }
-            entRes.onSuccess { entitlement = it }
+                .onSuccess { loaded ->
+                    ScreenDataCache.putPlayerStats(
+                        serverUrl = session.serverUrl,
+                        userId = session.userId,
+                        format = reqFormat,
+                        variant = reqVariant,
+                        clubId = reqClubId,
+                        stats = loaded,
+                    )
+                    if (selectedFormat == reqFormat && selectedVariant == reqVariant && selectedClubId == reqClubId) {
+                        stats = loaded
+                    }
+                }
+                .onFailure {
+                    if (selectedFormat == reqFormat && selectedVariant == reqVariant && selectedClubId == reqClubId) {
+                        errorMsg = it.userFriendlyMessage("Unable to load player stats.")
+                    }
+                }
+            entRes.onSuccess { loaded ->
+                entitlement = loaded
+                ScreenDataCache.putStatsEntitlement(session.serverUrl, session.userId, loaded)
+            }
             clubsRes?.onSuccess { fetched ->
                 val active = filterActiveStatsClubs(fetched)
                 fetchedClubs = active
+                ScreenDataCache.putStatsClubs(session.serverUrl, session.userId, active)
                 val nextSelected = resolveSelectedStatsClubId(selectedClubId, active)
                 if (nextSelected != selectedClubId) {
                     selectedClubId = nextSelected
@@ -166,7 +211,7 @@ fun PlayerStatsScreen(
     }
 
     LaunchedEffect(selectedFormat, selectedVariant, selectedClubId, reloadNonce, session.userId, session.serverUrl) {
-        loadData(isRefresh = stats != null)
+        loadData(userPull = false)
     }
 
     val isPro = entitlement?.isPro ?: stats?.isPro ?: false
@@ -220,7 +265,7 @@ fun PlayerStatsScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { scope.launch { loadData(isRefresh = true, reloadClubs = true) } }) {
+                        IconButton(onClick = { scope.launch { loadData(userPull = false, reloadClubs = true) } }) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh stats",
@@ -262,7 +307,7 @@ fun PlayerStatsScreen(
 
             PullToRefreshBox(
                 isRefreshing = refreshing,
-                onRefresh = { scope.launch { loadData(isRefresh = true, reloadClubs = true) } },
+                onRefresh = { scope.launch { loadData(userPull = true, reloadClubs = true) } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -388,7 +433,7 @@ fun PlayerStatsScreen(
                                         .padding(vertical = 48.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    CircularProgressIndicator(color = PokerColors.Gold)
+                                    DelayedLoadingSpinner(visible = true)
                                 }
                             }
                         } else if (data != null) {

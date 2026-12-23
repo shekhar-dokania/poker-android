@@ -49,7 +49,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -97,6 +96,8 @@ import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.ClubInviteResponse
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.data.ScreenDataCacheStore
 import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.SessionStore
@@ -109,8 +110,11 @@ import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.disambiguateTableName
 import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.notifications.NotificationBellButton
 import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
@@ -134,9 +138,17 @@ fun ClubsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var clubs by remember(session.serverUrl) { mutableStateOf(sessionStore.savedClubs(session.serverUrl)) }
-    var liveTableCounts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
-    var loading by remember { mutableStateOf(false) }
+    val cachedClubs = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getClubs(session.serverUrl, session.userId)
+    }
+    var clubs by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedClubs?.clubs ?: sessionStore.savedClubs(session.serverUrl))
+    }
+    var liveTableCounts by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedClubs?.liveTableCounts.orEmpty())
+    }
+    var loading by remember(session.userId, session.serverUrl) { mutableStateOf(clubs.isEmpty()) }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -154,24 +166,45 @@ fun ClubsScreen(
         }
     }
 
-    fun refreshClubs() {
+    fun refreshClubs(userPull: Boolean = false) {
         scope.launch {
             loading = true
+            if (userPull) pullRefreshing = true
             errorMessage = null
-            api.listClubs(session.serverUrl, session.accessToken)
-                .onSuccess { remote ->
-                    clubs = remote
-                    sessionStore.replaceSavedClubs(remote, session.serverUrl)
+            coroutineScope {
+                val clubsDef = async { api.listClubs(session.serverUrl, session.accessToken) }
+                val activeDef = async { api.listActiveTables(session.serverUrl, session.accessToken) }
+                val clubsRes = clubsDef.await()
+                val activeRes = activeDef.await()
+
+                var nextClubs = clubs
+                var nextCounts = liveTableCounts
+                clubsRes
+                    .onSuccess { remote ->
+                        nextClubs = remote
+                        clubs = remote
+                        sessionStore.replaceSavedClubs(remote, session.serverUrl)
+                    }
+                    .onFailure { err ->
+                        nextClubs = sessionStore.savedClubs(session.serverUrl)
+                        clubs = nextClubs
+                        errorMessage = err.userFriendlyMessage("Failed to load clubs")
+                    }
+                activeRes.onSuccess { tables ->
+                    nextCounts = tables.mapNotNull { it.clubId }.groupingBy { it }.eachCount()
+                    liveTableCounts = nextCounts
                 }
-                .onFailure { err ->
-                    clubs = sessionStore.savedClubs(session.serverUrl)
-                    errorMessage = err.userFriendlyMessage("Failed to load clubs")
-                }
-            api.listActiveTables(session.serverUrl, session.accessToken)
-                .onSuccess { tables ->
-                    liveTableCounts = tables.mapNotNull { it.clubId }.groupingBy { it }.eachCount()
-                }
+                ScreenDataCache.putClubs(
+                    serverUrl = session.serverUrl,
+                    userId = session.userId,
+                    snapshot = ScreenDataCacheStore.ClubsSnapshot(
+                        clubs = nextClubs,
+                        liveTableCounts = nextCounts,
+                    ),
+                )
+            }
             loading = false
+            pullRefreshing = false
         }
     }
 
@@ -262,8 +295,8 @@ fun ClubsScreen(
                 }
             }
             PullToRefreshBox(
-                isRefreshing = loading,
-                onRefresh = { refreshClubs() },
+                isRefreshing = pullRefreshing,
+                onRefresh = { refreshClubs(userPull = true) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -329,7 +362,7 @@ fun ClubsScreen(
                             .padding(vertical = 36.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(color = PokerColors.Gold)
+                        DelayedLoadingSpinner(visible = true)
                     }
                 }
             } else if (clubs.isEmpty()) {

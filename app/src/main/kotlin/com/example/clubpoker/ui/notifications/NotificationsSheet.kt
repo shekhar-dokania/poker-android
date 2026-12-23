@@ -99,6 +99,9 @@ import com.example.clubpoker.data.TournamentDirectorAction
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.notifications.ClubPokerPushManager
+import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.data.ScreenDataCacheStore
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
@@ -171,13 +174,36 @@ fun NotificationsSheet(
 
     var showingPrefs by remember { mutableStateOf(false) }
     var pushEnabled by remember { mutableStateOf(arePushNotificationsEnabled(context)) }
-    var loading by remember { mutableStateOf(true) }
-    var notifications by remember { mutableStateOf<List<NotificationItem>>(emptyList()) }
+    val cachedNotifications = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getNotifications(session.serverUrl, session.userId)
+    }
+    var loading by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedNotifications == null)
+    }
+    var notifications by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedNotifications?.items.orEmpty())
+    }
     var selectedFilter by remember { mutableStateOf(NotificationTrayFilter.ALL) }
     var busyNotificationIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var prefs by remember { mutableStateOf(NotificationPreferences()) }
+    var prefs by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedNotifications?.prefs ?: NotificationPreferences())
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    fun saveNotificationsCache(
+        items: List<NotificationItem> = notifications,
+        currentPrefs: NotificationPreferences = prefs,
+    ) {
+        ScreenDataCache.putNotifications(
+            serverUrl = session.serverUrl,
+            userId = session.userId,
+            snapshot = ScreenDataCacheStore.NotificationsSnapshot(
+                items = items,
+                prefs = currentPrefs,
+            ),
+        )
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -200,11 +226,15 @@ fun NotificationsSheet(
             api.listNotifications(session.serverUrl, session.accessToken)
                 .onSuccess { res ->
                     notifications = res.notifications
+                    saveNotificationsCache(items = res.notifications)
                     onUnreadCountChanged(res.unreadCount)
                 }
                 .onFailure { errorMessage = it.userFriendlyMessage("Failed to load notifications") }
             api.getNotificationPreferences(session.serverUrl, session.accessToken)
-                .onSuccess { prefs = it }
+                .onSuccess {
+                    prefs = it
+                    saveNotificationsCache(currentPrefs = it)
+                }
             loading = false
         }
     }
@@ -215,9 +245,13 @@ fun NotificationsSheet(
 
     fun updatePrefs(next: NotificationPreferences) {
         prefs = next
+        saveNotificationsCache(currentPrefs = next)
         scope.launch {
             api.updateNotificationPreferences(session.serverUrl, session.accessToken, next)
-                .onSuccess { prefs = it }
+                .onSuccess {
+                    prefs = it
+                    saveNotificationsCache(currentPrefs = it)
+                }
         }
     }
 
@@ -275,6 +309,7 @@ fun NotificationsSheet(
                             row
                         }
                     }
+                    saveNotificationsCache()
                     statusMessage = "Request $label."
                     api.markNotificationsRead(
                         session.serverUrl,
@@ -292,6 +327,7 @@ fun NotificationsSheet(
                         api.listNotifications(session.serverUrl, session.accessToken)
                             .onSuccess { res ->
                                 notifications = res.notifications
+                                saveNotificationsCache(items = res.notifications)
                                 onUnreadCountChanged(res.unreadCount)
                             }
                     } else {
@@ -361,6 +397,7 @@ fun NotificationsSheet(
                                         notifications = notifications.map { row ->
                                             if (row.isUnresolvedAction) row else row.copy(isRead = true)
                                         }
+                                        saveNotificationsCache()
                                         onUnreadCountChanged(unread)
                                     }
                             }
@@ -508,7 +545,7 @@ fun NotificationsSheet(
                         .padding(vertical = 36.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = PokerColors.Gold)
+                    DelayedLoadingSpinner(visible = true)
                 }
             } else if (filteredNotifications.isEmpty()) {
                 Box(
@@ -552,6 +589,10 @@ fun NotificationsSheet(
                                 isBusy = item.notificationId in busyNotificationIds,
                                 onOpen = {
                                     if (!item.isRead) {
+                                        notifications = notifications.map { row ->
+                                            if (row.notificationId == item.notificationId) row.copy(isRead = true) else row
+                                        }
+                                        saveNotificationsCache()
                                         scope.launch {
                                             api.markNotificationsRead(
                                                 session.serverUrl,
@@ -586,6 +627,10 @@ fun NotificationsSheet(
                                 isBusy = item.notificationId in busyNotificationIds,
                                 onOpen = {
                                     if (!item.isRead) {
+                                        notifications = notifications.map { row ->
+                                            if (row.notificationId == item.notificationId) row.copy(isRead = true) else row
+                                        }
+                                        saveNotificationsCache()
                                         scope.launch {
                                             api.markNotificationsRead(
                                                 session.serverUrl,

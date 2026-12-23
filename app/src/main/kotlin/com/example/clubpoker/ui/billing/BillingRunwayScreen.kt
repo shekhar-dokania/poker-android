@@ -1,6 +1,9 @@
 package com.example.clubpoker.ui.billing
 
+import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.data.ScreenDataCacheStore
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -253,14 +256,21 @@ fun BillingRunwayScreen(
     val storeProductsState = storeBilling?.products?.collectAsStateWithLifecycle()
     val storeProducts = storeProductsState?.value ?: emptyMap()
     val scope = rememberCoroutineScope()
-    var wallet by remember { mutableStateOf<WalletSnapshot?>(null) }
-    var runway by remember { mutableStateOf<RunwayEstimate?>(null) }
-    var catalog by remember { mutableStateOf<CreditCatalogResponse?>(null) }
-    var history by remember { mutableStateOf<CreditHistoryResponse?>(null) }
-    var historyEntries by remember { mutableStateOf<List<CreditLedgerEntryItem>>(emptyList()) }
+    val cachedBilling = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getBilling(session.serverUrl, session.userId, BillingHistoryFilter.ALL.name)
+    }
+    var wallet by remember(session.userId, session.serverUrl) { mutableStateOf(cachedBilling?.wallet) }
+    var runway by remember(session.userId, session.serverUrl) { mutableStateOf(cachedBilling?.runway) }
+    var catalog by remember(session.userId, session.serverUrl) { mutableStateOf(cachedBilling?.catalog) }
+    var history by remember(session.userId, session.serverUrl) { mutableStateOf(cachedBilling?.history) }
+    var historyEntries by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedBilling?.entries.orEmpty())
+    }
     var selectedFilter by remember { mutableStateOf(BillingHistoryFilter.ALL) }
 
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedBilling?.wallet == null && cachedBilling?.runway == null)
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var catalogError by remember { mutableStateOf<String?>(null) }
 
@@ -281,6 +291,21 @@ fun BillingRunwayScreen(
     var historyLoading by remember { mutableStateOf(false) }
     var historyLoadingMore by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf<String?>(null) }
+
+    fun saveBillingCache(filter: BillingHistoryFilter = selectedFilter) {
+        ScreenDataCache.putBilling(
+            serverUrl = session.serverUrl,
+            userId = session.userId,
+            filterKey = filter.name,
+            snapshot = ScreenDataCacheStore.BillingSnapshot(
+                wallet = wallet,
+                runway = runway,
+                catalog = catalog,
+                history = history,
+                entries = historyEntries,
+            ),
+        )
+    }
 
     suspend fun refreshWalletRunwayAndHistory(filter: BillingHistoryFilter = selectedFilter) {
         val (walletRes, runwayRes, historyRes) = coroutineScope {
@@ -306,9 +331,11 @@ fun BillingRunwayScreen(
         }.onFailure { err ->
             historyError = formatBillingErrorMessage(err.message)
         }
+        saveBillingCache(filter)
     }
 
     fun loadBilling() {
+        val reqFilter = selectedFilter
         scope.launch {
             loading = true
             errorMessage = null
@@ -324,7 +351,7 @@ fun BillingRunwayScreen(
                             token = session.accessToken,
                             limit = BILLING_HISTORY_PAGE_SIZE,
                             beforeEntryId = null,
-                            kind = selectedFilter.apiKind,
+                            kind = reqFilter.apiKind,
                         )
                     }
                     listOf(w.await(), r.await(), c.await(), h.await())
@@ -343,11 +370,26 @@ fun BillingRunwayScreen(
                 cRes.onSuccess { catalog = it }
                     .onFailure { catalogError = formatBillingErrorMessage(it.message) }
                 hRes.onSuccess { page ->
-                    history = page
-                    historyEntries = page.entries
-                    historyError = null
+                    if (selectedFilter == reqFilter) {
+                        history = page
+                        historyEntries = page.entries
+                        historyError = null
+                    }
+                    ScreenDataCache.putBilling(
+                        serverUrl = session.serverUrl,
+                        userId = session.userId,
+                        filterKey = reqFilter.name,
+                        snapshot = ScreenDataCacheStore.BillingSnapshot(
+                            wallet = wallet,
+                            runway = runway,
+                            catalog = catalog,
+                            history = page,
+                            entries = page.entries,
+                        ),
+                    )
                 }.onFailure { err ->
                     historyError = formatBillingErrorMessage(err.message)
+                    saveBillingCache(reqFilter)
                 }
 
                 val firstCoreErr = wRes.exceptionOrNull() ?: rRes.exceptionOrNull()
@@ -372,8 +414,13 @@ fun BillingRunwayScreen(
     fun switchHistoryFilter(filter: BillingHistoryFilter) {
         if (filter == selectedFilter && history != null) return
         selectedFilter = filter
+        val cached = ScreenDataCache.getBilling(session.serverUrl, session.userId, filter.name)
+        if (cached != null) {
+            history = cached.history
+            historyEntries = cached.entries
+        }
         scope.launch {
-            historyLoading = true
+            historyLoading = cached == null
             historyError = null
             api.getBillingHistory(
                 serverUrl = session.serverUrl,
@@ -382,16 +429,33 @@ fun BillingRunwayScreen(
                 beforeEntryId = null,
                 kind = filter.apiKind,
             ).onSuccess { page ->
-                history = page
-                historyEntries = page.entries
+                if (selectedFilter == filter) {
+                    history = page
+                    historyEntries = page.entries
+                }
+                ScreenDataCache.putBilling(
+                    serverUrl = session.serverUrl,
+                    userId = session.userId,
+                    filterKey = filter.name,
+                    snapshot = ScreenDataCacheStore.BillingSnapshot(
+                        wallet = wallet,
+                        runway = runway,
+                        catalog = catalog,
+                        history = page,
+                        entries = page.entries,
+                    ),
+                )
             }.onFailure { err ->
-                historyError = formatBillingErrorMessage(err.message)
+                if (selectedFilter == filter) {
+                    historyError = formatBillingErrorMessage(err.message)
+                }
             }
             historyLoading = false
         }
     }
 
     fun loadMoreHistory() {
+        val reqFilter = selectedFilter
         val cursor = history?.nextCursor ?: return
         if (historyLoadingMore || history?.hasMore != true) return
         scope.launch {
@@ -402,12 +466,27 @@ fun BillingRunwayScreen(
                 token = session.accessToken,
                 limit = BILLING_HISTORY_PAGE_SIZE,
                 beforeEntryId = cursor,
-                kind = selectedFilter.apiKind,
+                kind = reqFilter.apiKind,
             ).onSuccess { page ->
-                history = page
                 val seenIds = historyEntries.asSequence().map { it.entryId }.toHashSet()
                 val appended = page.entries.filter { it.entryId !in seenIds }
-                historyEntries = historyEntries + appended
+                val merged = historyEntries + appended
+                if (selectedFilter == reqFilter) {
+                    history = page
+                    historyEntries = merged
+                }
+                ScreenDataCache.putBilling(
+                    serverUrl = session.serverUrl,
+                    userId = session.userId,
+                    filterKey = reqFilter.name,
+                    snapshot = ScreenDataCacheStore.BillingSnapshot(
+                        wallet = wallet,
+                        runway = runway,
+                        catalog = catalog,
+                        history = page,
+                        entries = merged,
+                    ),
+                )
             }.onFailure { err ->
                 historyError = formatBillingErrorMessage(err.message)
             }
@@ -670,7 +749,7 @@ fun BillingRunwayScreen(
                         .padding(vertical = 48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = PokerColors.Gold)
+                    DelayedLoadingSpinner(visible = true)
                 }
             } else {
                 val balanceCenti = runway?.balanceCentiCredits ?: wallet?.balanceCentiCredits ?: 0L

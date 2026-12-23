@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,9 +54,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.TableLedgerPlayerRow
 import com.example.clubpoker.data.TableLedgerResponse
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -74,8 +75,15 @@ fun TableLedgerScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var ledger by remember { mutableStateOf<TableLedgerResponse?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    val cachedLedger = remember(session.userId, session.serverUrl, tableIdOrCode) {
+        ScreenDataCache.getTableLedger(session.serverUrl, session.userId, tableIdOrCode)
+    }
+    var ledger by remember(session.userId, session.serverUrl, tableIdOrCode) {
+        mutableStateOf(cachedLedger)
+    }
+    var loading by remember(session.userId, session.serverUrl, tableIdOrCode) {
+        mutableStateOf(cachedLedger == null)
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     fun loadLedger() {
@@ -83,7 +91,10 @@ fun TableLedgerScreen(
             loading = true
             errorMessage = null
             api.getTableLedger(session.serverUrl, session.accessToken, tableIdOrCode)
-                .onSuccess { ledger = it }
+                .onSuccess {
+                    ledger = it
+                    ScreenDataCache.putTableLedger(session.serverUrl, session.userId, tableIdOrCode, it)
+                }
                 .onFailure { err ->
                     val raw = err.message.orEmpty()
                     val isNotFound = raw.contains("404") ||
@@ -207,7 +218,7 @@ fun TableLedgerScreen(
         ) {
             if (loading && ledger == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PokerColors.Gold)
+                    DelayedLoadingSpinner(visible = true)
                 }
             } else if (errorMessage != null && ledger == null) {
                 Card(

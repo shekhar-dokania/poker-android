@@ -114,6 +114,8 @@ import com.example.clubpoker.data.ActiveTableSummary
 import com.example.clubpoker.data.CreateTableParams
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.RecentTableEntry
+import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.data.ScreenDataCacheStore
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.SessionStore
@@ -132,6 +134,8 @@ import com.example.clubpoker.ui.common.AvatarPickerBottomSheet
 import com.example.clubpoker.ui.common.PokerAvatarBadge
 import com.example.clubpoker.ui.notifications.NotificationBellButton
 import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 internal fun formatLobbyWalletLabel(walletCenti: Long?): String =
@@ -207,16 +211,27 @@ fun LobbyScreen(
     val context = LocalContext.current
     val userPrefs = remember(context) { UserPreferencesStore(context) }
     val sessionStore = remember(context) { SessionStore(context) }
-    var walletCenti by remember { mutableStateOf<Long?>(null) }
-    var myClubs by remember(session.serverUrl) { mutableStateOf(sessionStore.savedClubs(session.serverUrl)) }
-    var hasLoadedLobby by remember(session.userId, session.serverUrl) { mutableStateOf(false) }
+    val cachedLobby = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getLobby(session.serverUrl, session.userId)
+    }
+    var walletCenti by remember(session.userId, session.serverUrl) { mutableStateOf(cachedLobby?.walletCenti) }
+    var myClubs by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedLobby?.clubs ?: sessionStore.savedClubs(session.serverUrl))
+    }
+    var hasLoadedLobby by remember(session.userId, session.serverUrl) { mutableStateOf(cachedLobby != null) }
     var showAccountMenu by remember { mutableStateOf(false) }
     var showFairDealGuide by remember { mutableStateOf(false) }
     var infoNotice by remember { mutableStateOf<String?>(null) }
-    var activeTables by remember { mutableStateOf<List<ActiveTableSummary>>(emptyList()) }
-    var terminatedTables by remember { mutableStateOf<List<TerminatedTableSummary>>(emptyList()) }
+    var activeTables by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedLobby?.activeTables.orEmpty())
+    }
+    var terminatedTables by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedLobby?.terminatedTables.orEmpty())
+    }
     var showAllTournaments by remember { mutableStateOf(false) }
-    var myTournaments by remember { mutableStateOf<List<com.example.clubpoker.data.MyTournamentItem>>(emptyList()) }
+    var myTournaments by remember(session.userId, session.serverUrl) {
+        mutableStateOf(cachedLobby?.myTournaments.orEmpty())
+    }
     var showTerminatedTab by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
     var joinError by remember { mutableStateOf<String?>(null) }
@@ -245,17 +260,41 @@ fun LobbyScreen(
     }
     var statusError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var terminateTarget by remember { mutableStateOf<ActiveTableSummary?>(null) }
     var terminating by remember { mutableStateOf(false) }
 
-    fun refreshLobby() {
+    fun refreshLobby(userPull: Boolean = false) {
         scope.launch {
             refreshing = true
+            if (userPull) pullRefreshing = true
             statusError = null
-            api.getWalletCentiCredits(session.serverUrl, session.accessToken)
-                .onSuccess { walletCenti = it }
-            api.getMyProfile(session.serverUrl, session.accessToken)
-                .onSuccess { fetched ->
+            coroutineScope {
+                val walletDef = async { api.getWalletCentiCredits(session.serverUrl, session.accessToken) }
+                val profileDef = async { api.getMyProfile(session.serverUrl, session.accessToken) }
+                val activeDef = async { api.listActiveTables(session.serverUrl, session.accessToken) }
+                val terminatedDef = async { api.listTerminatedTables(session.serverUrl, session.accessToken) }
+                val tournamentsDef = async { api.getMyTournaments(session.serverUrl, session.accessToken) }
+                val clubsDef = async { api.listClubs(session.serverUrl, session.accessToken) }
+
+                val walletRes = walletDef.await()
+                val profileRes = profileDef.await()
+                val activeRes = activeDef.await()
+                val terminatedRes = terminatedDef.await()
+                val tournamentsRes = tournamentsDef.await()
+                val clubsRes = clubsDef.await()
+
+                var nextWallet = walletCenti
+                var nextActive = activeTables
+                var nextTerminated = terminatedTables
+                var nextTournaments = myTournaments
+                var nextClubs = myClubs
+
+                walletRes.onSuccess {
+                    nextWallet = it
+                    walletCenti = it
+                }
+                profileRes.onSuccess { fetched ->
                     val nameChanged = fetched.displayName.isNotEmpty() && fetched.displayName != session.displayName
                     val avatarChanged = fetched.avatarId != session.avatarId
                     if (nameChanged || avatarChanged) {
@@ -265,25 +304,48 @@ fun LobbyScreen(
                         )
                     }
                 }
-            api.listActiveTables(session.serverUrl, session.accessToken)
-                .onSuccess { activeTables = it }
-                .onFailure { statusError = it.userFriendlyMessage("Unable to refresh tables") }
-            api.listTerminatedTables(session.serverUrl, session.accessToken)
-                .onSuccess { terminatedTables = it }
-            api.getMyTournaments(session.serverUrl, session.accessToken)
-                .onSuccess { myTournaments = it }
-            api.listClubs(session.serverUrl, session.accessToken)
-                .onSuccess {
-                    sessionStore.replaceSavedClubs(it, session.serverUrl)
-                    myClubs = it
-                }
-                .onFailure {
-                    if (myClubs.isEmpty()) {
-                        myClubs = sessionStore.savedClubs(session.serverUrl)
+                activeRes
+                    .onSuccess {
+                        nextActive = it
+                        activeTables = it
                     }
+                    .onFailure { statusError = it.userFriendlyMessage("Unable to refresh tables") }
+                terminatedRes.onSuccess {
+                    nextTerminated = it
+                    terminatedTables = it
                 }
+                tournamentsRes.onSuccess {
+                    nextTournaments = it
+                    myTournaments = it
+                }
+                clubsRes
+                    .onSuccess {
+                        sessionStore.replaceSavedClubs(it, session.serverUrl)
+                        nextClubs = it
+                        myClubs = it
+                    }
+                    .onFailure {
+                        if (nextClubs.isEmpty()) {
+                            nextClubs = sessionStore.savedClubs(session.serverUrl)
+                            myClubs = nextClubs
+                        }
+                    }
+
+                ScreenDataCache.putLobby(
+                    serverUrl = session.serverUrl,
+                    userId = session.userId,
+                    snapshot = ScreenDataCacheStore.LobbySnapshot(
+                        walletCenti = nextWallet,
+                        activeTables = nextActive,
+                        terminatedTables = nextTerminated,
+                        myTournaments = nextTournaments,
+                        clubs = nextClubs,
+                    ),
+                )
+            }
             hasLoadedLobby = true
             refreshing = false
+            pullRefreshing = false
         }
     }
 
@@ -511,8 +573,8 @@ fun LobbyScreen(
                 }
             }
             PullToRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = { refreshLobby() },
+                isRefreshing = pullRefreshing,
+                onRefresh = { refreshLobby(userPull = true) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),

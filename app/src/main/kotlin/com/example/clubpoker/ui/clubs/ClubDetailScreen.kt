@@ -41,7 +41,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -89,6 +88,7 @@ import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.ClubTableListFilter
 import com.example.clubpoker.data.ClubTableSummary
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.TournamentListResponse
 import com.example.clubpoker.data.TournamentStatus
 import com.example.clubpoker.data.TournamentSummary
@@ -100,9 +100,12 @@ import com.example.clubpoker.data.formatTournamentFormatBadges
 import com.example.clubpoker.data.formatTournamentVariantLabel
 import com.example.clubpoker.data.groupAndFilterClubTables
 import com.example.clubpoker.data.isSameLocalCalendarDay
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.theme.PokerColors
 import java.text.SimpleDateFormat
 import java.util.Date
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,9 +125,25 @@ fun ClubDetailScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var clubTables by remember { mutableStateOf<List<ClubTableSummary>>(emptyList()) }
-    var tournamentList by remember { mutableStateOf<TournamentListResponse?>(null) }
-    var tournamentsLoading by remember { mutableStateOf(false) }
+    val cachedTables = remember(session.userId, session.serverUrl, club.clubId) {
+        ScreenDataCache.getClubTables(session.serverUrl, session.userId, club.clubId)
+    }
+    val cachedSettings = remember(session.userId, session.serverUrl, club.clubId) {
+        ScreenDataCache.getClubSettings(session.serverUrl, session.userId, club.clubId)
+    }
+    val cachedTournaments = remember(session.userId, session.serverUrl, club.clubId) {
+        ScreenDataCache.getClubTournaments(session.serverUrl, session.userId, club.clubId)
+    }
+    var clubTables by remember(session.userId, session.serverUrl, club.clubId) {
+        mutableStateOf(cachedTables.orEmpty())
+    }
+    var tournamentList by remember(session.userId, session.serverUrl, club.clubId) {
+        mutableStateOf(cachedTournaments)
+    }
+    var tournamentsLoading by remember(session.userId, session.serverUrl, club.clubId) {
+        mutableStateOf(cachedTournaments == null)
+    }
+    var tournamentsPullRefreshing by remember { mutableStateOf(false) }
     var showCreateTournamentSheet by remember { mutableStateOf(false) }
     var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members, 2 = Ranks, 3 = Tournaments
     var pendingMembersCount by remember { mutableStateOf(0) }
@@ -133,6 +152,7 @@ fun ClubDetailScreen(
     var selectedTableIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var activeQuickPreset by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    var tablesPullRefreshing by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -140,9 +160,15 @@ fun ClubDetailScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showDeleteClubDialog by remember { mutableStateOf(false) }
     var showLeaveClubDialog by remember { mutableStateOf(false) }
-    var clubSettings by remember { mutableStateOf(com.example.clubpoker.data.ClubSettings(clubId = club.clubId)) }
-    var clubSettingsLoaded by remember { mutableStateOf(false) }
-    var clubName by remember(club.clubId, club.name) { mutableStateOf(club.name) }
+    var clubSettings by remember(session.userId, session.serverUrl, club.clubId) {
+        mutableStateOf(cachedSettings ?: com.example.clubpoker.data.ClubSettings(clubId = club.clubId))
+    }
+    var clubSettingsLoaded by remember(session.userId, session.serverUrl, club.clubId) {
+        mutableStateOf(cachedSettings != null)
+    }
+    var clubName by remember(club.clubId, club.name) {
+        mutableStateOf(cachedSettings?.name?.trim()?.takeIf { it.isNotEmpty() } ?: club.name)
+    }
     var inviteData by remember { mutableStateOf<ClubInviteResponse?>(null) }
     var terminateTarget by remember { mutableStateOf<ClubTableSummary?>(null) }
     var terminating by remember { mutableStateOf(false) }
@@ -176,39 +202,54 @@ fun ClubDetailScreen(
         clubTables.filter { it.tableId in selectedTableIds }.sumOf { it.totalBuyIn }
     }
 
-    fun refreshClubTables() {
+    fun refreshClubTables(userPull: Boolean = false) {
         scope.launch {
             refreshing = true
+            if (userPull) tablesPullRefreshing = true
             errorMessage = null
-            api.listClubTables(session.serverUrl, session.accessToken, club.clubId)
-                .onSuccess { list ->
-                    clubTables = list
-                    val validIds = list.map { it.tableId }.toSet()
-                    selectedTableIds = selectedTableIds.intersect(validIds)
-                }
-                .onFailure { errorMessage = it.userFriendlyMessage("Failed to load club tables") }
-            api.getClubSettings(session.serverUrl, session.accessToken, club.clubId)
-                .onSuccess { loaded ->
+            coroutineScope {
+                val tablesDef = async { api.listClubTables(session.serverUrl, session.accessToken, club.clubId) }
+                val settingsDef = async { api.getClubSettings(session.serverUrl, session.accessToken, club.clubId) }
+                val tablesRes = tablesDef.await()
+                val settingsRes = settingsDef.await()
+
+                tablesRes
+                    .onSuccess { list ->
+                        clubTables = list
+                        ScreenDataCache.putClubTables(session.serverUrl, session.userId, club.clubId, list)
+                        val validIds = list.map { it.tableId }.toSet()
+                        selectedTableIds = selectedTableIds.intersect(validIds)
+                    }
+                    .onFailure { errorMessage = it.userFriendlyMessage("Failed to load club tables") }
+                settingsRes.onSuccess { loaded ->
                     clubSettings = loaded
                     clubSettingsLoaded = true
+                    ScreenDataCache.putClubSettings(session.serverUrl, session.userId, club.clubId, loaded)
                     loaded.name?.trim()?.takeIf { it.isNotEmpty() }?.let { clubName = it }
                 }
+            }
             refreshing = false
+            tablesPullRefreshing = false
         }
     }
 
-    fun refreshClubTournaments() {
+    fun refreshClubTournaments(userPull: Boolean = false) {
         if (!remoteConfig.tournaments.enabled) return
         scope.launch {
             tournamentsLoading = true
+            if (userPull) tournamentsPullRefreshing = true
             api.listClubTournaments(session.serverUrl, session.accessToken, club.clubId)
-                .onSuccess { tournamentList = it }
+                .onSuccess {
+                    tournamentList = it
+                    ScreenDataCache.putClubTournaments(session.serverUrl, session.userId, club.clubId, it)
+                }
                 .onFailure { err ->
                     if (selectedClubTab == 3) {
                         errorMessage = err.userFriendlyMessage("Failed to load tournaments")
                     }
                 }
             tournamentsLoading = false
+            tournamentsPullRefreshing = false
         }
     }
 
@@ -489,7 +530,8 @@ fun ClubDetailScreen(
                     club = club,
                     tournamentList = tournamentList,
                     loading = tournamentsLoading,
-                    onRefresh = { refreshClubTournaments() },
+                    pullRefreshing = tournamentsPullRefreshing,
+                    onRefresh = { refreshClubTournaments(userPull = true) },
                     onHostTournament = { showCreateTournamentSheet = true },
                     onOpenTournament = { tId ->
                         onOpenTournament(club.clubId, clubName, tId, club.isAdminOrManager)
@@ -547,8 +589,8 @@ fun ClubDetailScreen(
                 }
             } else {
                 PullToRefreshBox(
-                    isRefreshing = refreshing,
-                    onRefresh = { refreshClubTables() },
+                    isRefreshing = tablesPullRefreshing,
+                    onRefresh = { refreshClubTables(userPull = true) },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                 Box(
@@ -1548,18 +1590,43 @@ private fun ClubLeaderboardContent(
     val scope = rememberCoroutineScope()
     var selectedWindow by remember { mutableStateOf(ClubLeaderboardWindow.WEEK) }
     var sortMetric by remember { mutableStateOf(LeaderboardSortMetric.NET_PROFIT) }
-    var response by remember { mutableStateOf<ClubLeaderboardResponse?>(null) }
-    var loading by remember { mutableStateOf(false) }
+    val initialLeaderboard = remember(session.userId, session.serverUrl, clubId) {
+        ScreenDataCache.getClubLeaderboard(session.serverUrl, session.userId, clubId, ClubLeaderboardWindow.WEEK)
+    }
+    var response by remember(session.userId, session.serverUrl, clubId) {
+        mutableStateOf(initialLeaderboard)
+    }
+    var loading by remember(session.userId, session.serverUrl, clubId) {
+        mutableStateOf(initialLeaderboard == null)
+    }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    fun loadLeaderboard(window: ClubLeaderboardWindow = selectedWindow) {
+    fun loadLeaderboard(window: ClubLeaderboardWindow = selectedWindow, userPull: Boolean = false) {
+        val cached = ScreenDataCache.getClubLeaderboard(session.serverUrl, session.userId, clubId, window)
+        if (!userPull && cached != null) {
+            response = cached
+        }
         scope.launch {
             loading = true
+            if (userPull) pullRefreshing = true
             errorMessage = null
             api.getClubLeaderboard(session.serverUrl, session.accessToken, clubId, window)
-                .onSuccess { response = it }
-                .onFailure { errorMessage = it.userFriendlyMessage("Failed to load leaderboard") }
-            loading = false
+                .onSuccess {
+                    ScreenDataCache.putClubLeaderboard(session.serverUrl, session.userId, clubId, window, it)
+                    if (selectedWindow == window) {
+                        response = it
+                    }
+                }
+                .onFailure {
+                    if (selectedWindow == window) {
+                        errorMessage = it.userFriendlyMessage("Failed to load leaderboard")
+                    }
+                }
+            if (selectedWindow == window) {
+                loading = false
+            }
+            pullRefreshing = false
         }
     }
 
@@ -1592,8 +1659,8 @@ private fun ClubLeaderboardContent(
     }
 
     PullToRefreshBox(
-        isRefreshing = loading,
-        onRefresh = { loadLeaderboard(selectedWindow) },
+        isRefreshing = pullRefreshing,
+        onRefresh = { loadLeaderboard(selectedWindow, userPull = true) },
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
@@ -1684,7 +1751,7 @@ private fun ClubLeaderboardContent(
                             .padding(vertical = 48.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(color = PokerColors.Gold)
+                        DelayedLoadingSpinner(visible = true)
                     }
                 }
             } else if (errorMessage != null) {
@@ -1955,6 +2022,7 @@ private fun ClubTournamentsTabContent(
     club: ClubSummary,
     tournamentList: TournamentListResponse?,
     loading: Boolean,
+    pullRefreshing: Boolean,
     onRefresh: () -> Unit,
     onHostTournament: () -> Unit,
     onOpenTournament: (tournamentId: Long) -> Unit,
@@ -1972,7 +2040,7 @@ private fun ClubTournamentsTabContent(
     val isEmpty = live.isEmpty() && upcoming.isEmpty() && completed.isEmpty()
 
     PullToRefreshBox(
-        isRefreshing = loading,
+        isRefreshing = pullRefreshing,
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -2011,7 +2079,7 @@ private fun ClubTournamentsTabContent(
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
                             contentAlignment = Alignment.Center,
-                        ) { CircularProgressIndicator(color = PokerColors.Gold) }
+                        ) { DelayedLoadingSpinner(visible = true) }
                     }
                 } else if (isEmpty) {
                     item {

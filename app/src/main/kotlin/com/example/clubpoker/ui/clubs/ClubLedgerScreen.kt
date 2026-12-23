@@ -39,7 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,7 +76,9 @@ import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.formatCombinedLedgerCsv
 import com.example.clubpoker.data.formatCombinedLedgerShareText
 import com.example.clubpoker.data.formatReadableVariantName
+import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -110,24 +111,40 @@ fun ClubLedgerScreen(
     val scope = rememberCoroutineScope()
 
     var mode by remember { mutableStateOf(LedgerViewMode.SUMMARY) }
-    var loading by remember { mutableStateOf(false) }
+    val cachedLedger = remember(session.userId, session.serverUrl, clubId, tableIds) {
+        if (tableIds.isEmpty()) null
+        else ScreenDataCache.getClubLedger(session.serverUrl, session.userId, clubId, tableIds)
+    }
+    var loading by remember(session.userId, session.serverUrl, clubId, tableIds) {
+        mutableStateOf(cachedLedger == null && tableIds.isNotEmpty())
+    }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var ledgerData by remember { mutableStateOf<CombinedLedgerResponse?>(null) }
+    var ledgerData by remember(session.userId, session.serverUrl, clubId, tableIds) {
+        mutableStateOf(cachedLedger)
+    }
 
-    fun loadLedger() {
+    fun loadLedger(userPull: Boolean = false) {
         if (tableIds.isEmpty()) {
             errorMessage = "No tables selected."
+            loading = false
+            pullRefreshing = false
             return
         }
         scope.launch {
             loading = true
+            if (userPull) pullRefreshing = true
             errorMessage = null
             api.getCombinedClubLedger(session.serverUrl, session.accessToken, clubId, tableIds)
-                .onSuccess { ledgerData = it }
+                .onSuccess {
+                    ledgerData = it
+                    ScreenDataCache.putClubLedger(session.serverUrl, session.userId, clubId, tableIds, it)
+                }
                 .onFailure { err ->
                     errorMessage = err.userFriendlyMessage("Failed to load combined ledger")
                 }
             loading = false
+            pullRefreshing = false
         }
     }
 
@@ -232,8 +249,8 @@ fun ClubLedgerScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             PullToRefreshBox(
-                isRefreshing = loading,
-                onRefresh = { loadLedger() },
+                isRefreshing = pullRefreshing,
+                onRefresh = { loadLedger(userPull = true) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -288,7 +305,7 @@ fun ClubLedgerScreen(
                                 .padding(vertical = 48.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(color = PokerColors.Gold)
+                            DelayedLoadingSpinner(visible = true)
                         }
                     } else {
                         val data = ledgerData

@@ -51,7 +51,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -98,6 +97,7 @@ import com.example.clubpoker.data.DirectorActionRequest
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.TournamentActiveTable
 import com.example.clubpoker.data.TournamentDirectorAction
+import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.TournamentEntryStatus
 import com.example.clubpoker.data.TournamentLobbyResponse
 import com.example.clubpoker.data.TournamentLobbyWsClient
@@ -117,6 +117,7 @@ import com.example.clubpoker.data.formatTournamentResultsCsv
 import com.example.clubpoker.data.formatTournamentResultsShareText
 import com.example.clubpoker.data.formatTournamentVariantLabel
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
@@ -161,18 +162,33 @@ fun TournamentLobbyScreen(
     val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val timeFmt = remember { SimpleDateFormat("MMM d • h:mm a", Locale.US) }
 
-    var lobby by remember { mutableStateOf<TournamentLobbyResponse?>(null) }
-    var results by remember { mutableStateOf<TournamentResultsResponse?>(null) }
+    val cachedLobby = remember(session.userId, session.serverUrl, clubId, tournamentId) {
+        ScreenDataCache.getTournamentLobby(session.serverUrl, session.userId, clubId, tournamentId)
+    }
+    val cachedResults = remember(session.userId, session.serverUrl, clubId, tournamentId) {
+        ScreenDataCache.getTournamentResults(session.serverUrl, session.userId, clubId, tournamentId)
+    }
+    var lobby by remember(session.userId, session.serverUrl, clubId, tournamentId) {
+        mutableStateOf(cachedLobby)
+    }
+    var results by remember(session.userId, session.serverUrl, clubId, tournamentId) {
+        mutableStateOf(cachedResults)
+    }
     var selectedTab by remember(tournamentId) {
         mutableStateOf(if (initialOpenPlayers) TournamentLobbyTab.PLAYERS else TournamentLobbyTab.OVERVIEW)
     }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember(session.userId, session.serverUrl, clubId, tournamentId) {
+        mutableStateOf(cachedLobby == null)
+    }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var actionBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var announcementBanner by remember { mutableStateOf<String?>(null) }
     var playerQuery by remember { mutableStateOf("") }
-    var displayRemainingMs by remember { mutableLongStateOf(0L) }
+    var displayRemainingMs by remember(session.userId, session.serverUrl, clubId, tournamentId) {
+        mutableLongStateOf(cachedLobby?.levelRemainingMs ?: 0L)
+    }
 
     var showAnnounceDialog by remember { mutableStateOf(false) }
     var announceDraft by remember { mutableStateOf("") }
@@ -189,24 +205,30 @@ fun TournamentLobbyScreen(
         if (status != TournamentStatus.FINISHED && status != TournamentStatus.CANCELLED) return
         scope.launch {
             api.getTournamentResults(session.serverUrl, session.accessToken, clubId, tournamentId)
-                .onSuccess { results = it }
+                .onSuccess {
+                    results = it
+                    ScreenDataCache.putTournamentResults(session.serverUrl, session.userId, clubId, tournamentId, it)
+                }
         }
     }
 
-    fun refreshLobby(silent: Boolean = false) {
+    fun refreshLobby(silent: Boolean = false, userPull: Boolean = false) {
         scope.launch {
             if (!silent) loading = true
+            if (userPull) pullRefreshing = true
             if (!silent) errorMessage = null
             api.getTournamentLobby(session.serverUrl, session.accessToken, clubId, tournamentId, inviteCode)
                 .onSuccess { resp ->
                     lobby = resp
                     displayRemainingMs = resp.levelRemainingMs
+                    ScreenDataCache.putTournamentLobby(session.serverUrl, session.userId, clubId, tournamentId, resp)
                     loadResultsIfNeeded(resp.status)
                 }
                 .onFailure { err ->
                     if (!silent) errorMessage = err.userFriendlyMessage("Failed to load tournament")
                 }
             if (!silent) loading = false
+            pullRefreshing = false
         }
     }
 
@@ -243,7 +265,11 @@ fun TournamentLobbyScreen(
                     joiningClub = false
                     showClubInviteModal = false
                     val normStatus = if (summary.status.equals("Active", ignoreCase = true)) "active" else "pending"
-                    lobby = lobby?.copy(clubMembershipStatus = normStatus)
+                    val updatedLobby = lobby?.copy(clubMembershipStatus = normStatus)
+                    lobby = updatedLobby
+                    if (updatedLobby != null) {
+                        ScreenDataCache.putTournamentLobby(session.serverUrl, session.userId, clubId, tournamentId, updatedLobby)
+                    }
                     statusNotice = if (normStatus == "active") {
                         "Welcome to $displayClub! You'll get alerts for future tournaments."
                     } else {
@@ -258,7 +284,7 @@ fun TournamentLobbyScreen(
     }
 
     LaunchedEffect(clubId, tournamentId, session.serverUrl, session.accessToken, inviteCode) {
-        refreshLobby()
+        refreshLobby(silent = lobby != null)
     }
 
     LaunchedEffect(initialOpenPlayers, refreshNonce) {
@@ -360,6 +386,7 @@ fun TournamentLobbyScreen(
                 .onSuccess { updated ->
                     lobby = updated
                     displayRemainingMs = updated.levelRemainingMs
+                    ScreenDataCache.putTournamentLobby(session.serverUrl, session.userId, clubId, tournamentId, updated)
                     statusNotice = label
                     actionBusy = false
                     loadResultsIfNeeded(updated.status)
@@ -404,6 +431,7 @@ fun TournamentLobbyScreen(
             ).onSuccess { updated ->
                 lobby = updated
                 displayRemainingMs = updated.levelRemainingMs
+                ScreenDataCache.putTournamentLobby(session.serverUrl, session.userId, clubId, tournamentId, updated)
                 statusNotice = successMsg
                 actionBusy = false
                 loadResultsIfNeeded(updated.status)
@@ -579,7 +607,7 @@ fun TournamentLobbyScreen(
 
             if (loading && currentLobby == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = PokerColors.Gold)
+                    DelayedLoadingSpinner(visible = true)
                 }
                 return@Column
             }
@@ -592,8 +620,8 @@ fun TournamentLobbyScreen(
             }
 
             PullToRefreshBox(
-                isRefreshing = loading,
-                onRefresh = { refreshLobby() },
+                isRefreshing = pullRefreshing,
+                onRefresh = { refreshLobby(userPull = true) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),

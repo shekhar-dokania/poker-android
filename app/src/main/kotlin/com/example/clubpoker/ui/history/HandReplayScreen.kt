@@ -44,7 +44,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,10 +86,12 @@ import com.example.clubpoker.data.FairnessVerificationStatus
 import com.example.clubpoker.data.HandReplayView
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.verifyHandFairness
 import com.example.clubpoker.data.verifySeedCeremony
 import com.example.clubpoker.proto.PokerCard
+import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.ui.table.PlayingCardView
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.delay
@@ -112,14 +113,23 @@ fun HandReplayScreen(
     val displayPrefs = remember(context) { UserPreferencesStore(context).loadDisplayPrefs() }
     val fourColorDeck = displayPrefs.fourColorDeck
     val displayInBigBlinds = displayPrefs.displayInBigBlinds
-    var replay by remember { mutableStateOf<HandReplayView?>(null) }
-    var loading by remember { mutableStateOf(false) }
+    val cachedReplay = remember(session.userId, session.serverUrl, handId, shareSlug) {
+        ScreenDataCache.getHandReplay(session.serverUrl, session.userId, handId, shareSlug)
+    }
+    var replay by remember(session.userId, session.serverUrl, handId, shareSlug) {
+        mutableStateOf(cachedReplay)
+    }
+    var loading by remember(session.userId, session.serverUrl, handId, shareSlug) {
+        mutableStateOf(cachedReplay == null)
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showShareSheet by remember { mutableStateOf(false) }
     var showTextLog by remember { mutableStateOf(false) }
 
     var stepIndex by remember(handId, shareSlug) { mutableIntStateOf(0) }
-    var isPlaying by remember(handId, shareSlug) { mutableStateOf(false) }
+    var isPlaying by remember(handId, shareSlug) {
+        mutableStateOf(cachedReplay != null && cachedReplay.timeline.isNotEmpty())
+    }
     var fastSpeed by remember(handId, shareSlug) { mutableStateOf(false) }
 
     val totalSteps = replay?.timeline?.size ?: 0
@@ -139,7 +149,7 @@ fun HandReplayScreen(
         }
     }
 
-    fun loadReplay() {
+    fun loadReplay(forceReset: Boolean = false) {
         scope.launch {
             loading = true
             errorMessage = null
@@ -150,10 +160,14 @@ fun HandReplayScreen(
             }
             result
                 .onSuccess { loaded ->
+                    val shouldReset = forceReset || replay == null || replay?.handId != loaded.handId
                     replay = loaded
-                    stepIndex = 0
-                    isPlaying = false
-                    isPlaying = loaded.timeline.isNotEmpty()
+                    ScreenDataCache.putHandReplay(session.serverUrl, session.userId, handId, shareSlug, loaded)
+                    if (shouldReset) {
+                        stepIndex = 0
+                        isPlaying = false
+                        isPlaying = loaded.timeline.isNotEmpty()
+                    }
                 }
                 .onFailure { err ->
                     val raw = err.message.orEmpty()
@@ -218,7 +232,7 @@ fun HandReplayScreen(
                             )
                         }
                     }
-                    IconButton(onClick = { loadReplay() }, enabled = !loading) {
+                    IconButton(onClick = { loadReplay(forceReset = true) }, enabled = !loading) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh",
@@ -265,7 +279,7 @@ fun HandReplayScreen(
                         .padding(vertical = 48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = PokerColors.Gold)
+                    DelayedLoadingSpinner(visible = true)
                 }
             } else {
                 val r = replay

@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,6 +112,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -490,19 +492,6 @@ fun TableScreen(
                         showFairnessDialog = true
                     },
                     onOpenSettings = { settingsOpen = true },
-                    onShareCode = {
-                        val code = state.roomCode ?: state.tableIdOrCode
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            putExtra(Intent.EXTRA_TEXT, formatShareTableMessage(state.serverUrl, code))
-                            type = "text/plain"
-                        }
-                        try {
-                            context.startActivity(Intent.createChooser(sendIntent, "Share Table Link"))
-                        } catch (_: ActivityNotFoundException) {
-                            viewModel.showNotice("No app available to share table link.")
-                        }
-                    },
-                    onToggleStraddle = { viewModel.toggleStraddle(!state.heroStraddleOptIn) },
                     onOpenBuyinRequests = { buyinRequestsOpen = true },
                 )
 
@@ -1286,6 +1275,23 @@ fun TableScreen(
                 settingsOpen = false
                 showFairnessDialog = true
             },
+            onShareCode = if (!state.isQuickSeat) {
+                {
+                    settingsOpen = false
+                    val code = state.roomCode ?: state.tableIdOrCode
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        putExtra(Intent.EXTRA_TEXT, formatShareTableMessage(state.serverUrl, code))
+                        type = "text/plain"
+                    }
+                    try {
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Table Link"))
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.showNotice("No app available to share table link.")
+                    }
+                }
+            } else {
+                null
+            },
             onLeaveTable = {
                 settingsOpen = false
                 if (state.isQuickSeat) {
@@ -1960,6 +1966,9 @@ internal fun formatShareTableMessage(serverUrl: String, code: String): String {
     return "Join my Ace Kicker table: $baseUrl/t/$code"
 }
 
+internal const val TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP = 48
+internal const val TABLE_TOP_BAR_ICON_BUTTON_COUNT = 4
+
 @Composable
 private fun TableTopBar(
     state: TableUiState,
@@ -1968,20 +1977,19 @@ private fun TableTopBar(
     onOpenTableLedger: () -> Unit,
     onOpenFairness: () -> Unit,
     onOpenSettings: () -> Unit,
-    onShareCode: () -> Unit,
-    onToggleStraddle: () -> Unit,
     onOpenBuyinRequests: () -> Unit,
 ) {
     val canManage = state.canManageTable
+    val isHandSealed = state.fairnessHash.isNotBlank()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(PokerColors.SurfaceDark)
-            .padding(horizontal = 4.dp, vertical = 5.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TableTopBarIconButton(onClick = onBack, width = 32.dp) {
+        TableTopBarIconButton(onClick = onBack) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Leave",
@@ -1992,8 +2000,15 @@ private fun TableTopBar(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 2.dp, end = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .defaultMinSize(minHeight = TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Fair Deal & Hand Security",
+                    onClick = onOpenFairness,
+                )
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2012,6 +2027,12 @@ private fun TableTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    imageVector = Icons.Default.VerifiedUser,
+                    contentDescription = if (isHandSealed) "Fair Deal sealed hand" else "Fair Deal & Hand Security",
+                    tint = if (isHandSealed) PokerColors.SignalGood else PokerColors.TextMuted.copy(alpha = 0.72f),
+                    modifier = Modifier.size(14.dp),
                 )
                 if (state.isRoe) {
                     Text(
@@ -2142,52 +2163,45 @@ private fun TableTopBar(
         if (canManage && state.pendingBuyinRequestCount > 0) {
             Box(
                 modifier = Modifier
-                    .padding(end = 3.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFF7C2D12))
-                    .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
-                    .clickable { onOpenBuyinRequests() }
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                    .defaultMinSize(
+                        minWidth = TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP.dp,
+                        minHeight = TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP.dp,
+                    )
+                    .minimumInteractiveComponentSize()
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Open buy-in requests",
+                        onClick = onOpenBuyinRequests,
+                    )
+                    .padding(horizontal = 3.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "Requests (${state.pendingBuyinRequestCount})",
-                    color = PokerColors.Gold,
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF7C2D12))
+                        .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Requests (${state.pendingBuyinRequestCount})",
+                        color = PokerColors.Gold,
+                        style = TextStyle(
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
 
-        val isHandSealed = state.fairnessHash.isNotBlank()
-        TableTopBarIconButton(onClick = onOpenFairness, width = 29.dp) {
-            Icon(
-                Icons.Default.VerifiedUser,
-                contentDescription = "Fair Deal & Hand Security",
-                tint = if (isHandSealed) PokerColors.SignalGood else PokerColors.TextMuted.copy(alpha = 0.72f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
-
-        if (!state.isQuickSeat) {
-            TableTopBarIconButton(onClick = onShareCode, width = 29.dp) {
-                Icon(
-                    Icons.Default.Share,
-                    contentDescription = "Share Table",
-                    tint = PokerColors.Gold,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-
-        TableTopBarIconButton(onClick = onOpenTableLedger, width = 29.dp) {
+        TableTopBarIconButton(onClick = onOpenTableLedger) {
             Icon(
                 Icons.AutoMirrored.Filled.ReceiptLong,
                 contentDescription = "Table Ledger",
@@ -2196,7 +2210,7 @@ private fun TableTopBar(
             )
         }
 
-        TableTopBarIconButton(onClick = onOpenHandHistory, width = 29.dp) {
+        TableTopBarIconButton(onClick = onOpenHandHistory) {
             Icon(
                 Icons.Default.History,
                 contentDescription = "Hand History",
@@ -2205,7 +2219,7 @@ private fun TableTopBar(
             )
         }
 
-        TableTopBarIconButton(onClick = onOpenSettings, width = 29.dp) {
+        TableTopBarIconButton(onClick = onOpenSettings) {
             Icon(
                 Icons.Default.Settings,
                 contentDescription = "Table Settings",
@@ -2219,12 +2233,12 @@ private fun TableTopBar(
 @Composable
 private fun TableTopBarIconButton(
     onClick: () -> Unit,
-    width: androidx.compose.ui.unit.Dp,
     content: @Composable () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .size(width = width, height = 36.dp)
+            .size(TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP.dp)
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -2244,6 +2258,7 @@ private fun TableMenuActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (destructive) PokerColors.CrimsonFold.copy(alpha = 0.14f) else PokerColors.DeepBg)
             .border(
@@ -5525,6 +5540,7 @@ private fun TableSettingsBottomSheet(
     onRequestTerminate: () -> Unit = {},
     onOpenGrievance: () -> Unit = {},
     onOpenFairness: () -> Unit = {},
+    onShareCode: (() -> Unit)? = null,
     onLeaveTable: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -5552,6 +5568,15 @@ private fun TableSettingsBottomSheet(
                     text = "Saved automatically across all tables",
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
+                )
+            }
+
+            if (onShareCode != null) {
+                TableMenuActionRow(
+                    title = "Share Table Link",
+                    icon = Icons.Default.Share,
+                    tint = PokerColors.Gold,
+                    onClick = onShareCode,
                 )
             }
 
