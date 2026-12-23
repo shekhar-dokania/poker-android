@@ -1060,6 +1060,7 @@ private fun ClubPokerRoot(
                 openTable(tableId.toString(), null, tableName, tableId)
             },
             onOpenClubLedger = { _, _ -> },
+            remoteConfig = remoteConfig,
             onBack = { popRoute() },
         )
 
@@ -1074,6 +1075,7 @@ private fun ClubPokerRoot(
                 status = r.status,
             ),
             initialOpenMembers = r.initialOpenMembers,
+            remoteConfig = remoteConfig,
             onOpenTable = { tableId, tableName ->
                 openTable(tableId.toString(), null, tableName, tableId)
             },

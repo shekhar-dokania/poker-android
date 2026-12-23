@@ -302,6 +302,10 @@ fun TableLedgerScreen(
                                 if (data.status.equals("Terminated", ignoreCase = true)) "Total Out" else "Total Stack",
                                 data.totalChipsOut.toString(),
                             )
+                            val poolChips = data.totalClubPoolChips ?: 0L
+                            if (poolChips > 0L) {
+                                LedgerStat("Club Pool", poolChips.toString())
+                            }
                         }
                     }
 
@@ -475,6 +479,8 @@ internal fun formatTableLedgerShareText(data: TableLedgerResponse): String = bui
         data.clubName?.takeIf { it.isNotBlank() }?.let { add(it) }
         add("${sorted.size} player${if (sorted.size == 1) "" else "s"}")
         add("Total ${fmt(data.totalBuyIn)}")
+        val poolChips = data.totalClubPoolChips ?: 0L
+        if (poolChips > 0L) add("Club Pool ${fmt(poolChips)}")
     }
     appendLine(metaParts.joinToString(" • "))
     appendLine()

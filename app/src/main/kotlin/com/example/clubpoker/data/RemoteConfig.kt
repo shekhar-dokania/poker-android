@@ -113,6 +113,8 @@ data class RemoteTablePresets(
 )
 
 data class RemoteTablesConfig(
+    val clubPoolEnabled: Boolean = false,
+    val clubPoolMaxBps: Int = 1000,
     val limits: RemoteTableLimits = RemoteTableLimits(),
     val presets: RemoteTablePresets = RemoteTablePresets(),
 )
@@ -367,6 +369,8 @@ fun parseRemoteConfig(rawJson: String): RemoteConfig? = runCatching {
         if (sb > 0 && bb >= sb) sb to bb else null
     }.orEmpty()
     val tables = RemoteTablesConfig(
+        clubPoolEnabled = tablesObj?.optBool("club_pool_enabled", d.tables.clubPoolEnabled) ?: d.tables.clubPoolEnabled,
+        clubPoolMaxBps = (tLim?.optIntOrNull("club_pool_max_bps") ?: d.tables.clubPoolMaxBps).coerceIn(0, 1000),
         limits = if (tLim != null) {
             RemoteTableLimits(
                 minSeats = (tLim.optIntOrNull("min_seats") ?: d.tables.limits.minSeats).coerceIn(2, 9),

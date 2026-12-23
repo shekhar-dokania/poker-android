@@ -372,6 +372,10 @@ fun ClubLedgerScreen(
                                                 if (data.hasLiveTables) "Out / Stack" else "Out",
                                                 nf.format(data.totalChipsOut),
                                             )
+                                            val poolChips = data.totalClubPoolChips ?: 0L
+                                            if (poolChips > 0L) {
+                                                ClubLedgerStat("Club Pool", nf.format(poolChips))
+                                            }
                                         }
                                     }
 
@@ -563,6 +567,7 @@ fun ClubLedgerScreen(
                                                                             subtitle = cardSubtitle,
                                                                             totalIn = data.totalBuyIn,
                                                                             totalOut = data.totalChipsOut,
+                                                                            clubPoolChips = data.totalClubPoolChips ?: 0L,
                                                                             rows = data.rows,
                                                                         )
                                                                         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -604,6 +609,7 @@ fun ClubLedgerScreen(
                                                     subtitle = cardSubtitle,
                                                     totalIn = data.totalBuyIn,
                                                     totalOut = data.totalChipsOut,
+                                                    clubPoolChips = data.totalClubPoolChips ?: 0L,
                                                     rows = data.rows,
                                                 )
                                             }
@@ -735,6 +741,7 @@ private fun ClubScorecardCard(
     subtitle: String,
     totalIn: Long,
     totalOut: Long,
+    clubPoolChips: Long = 0L,
     rows: List<CombinedLedgerPlayerRow>,
 ) {
     val initial = clubName.trim().firstOrNull()?.uppercase() ?: "C"
@@ -787,9 +794,16 @@ private fun ClubScorecardCard(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
-            ScorecardKpi("Total Buy-In", totalIn.toString(), PokerColors.TextPrimary)
-            ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
+            if (clubPoolChips > 0L) {
+                ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
+                ScorecardKpi("Buy-In", totalIn.toString(), PokerColors.TextPrimary)
+                ScorecardKpi("Out", totalOut.toString(), PokerColors.TextPrimary)
+                ScorecardKpi("Club Pool", clubPoolChips.toString(), PokerColors.Gold)
+            } else {
+                ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
+                ScorecardKpi("Total Buy-In", totalIn.toString(), PokerColors.TextPrimary)
+                ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
+            }
         }
 
         Column {
@@ -867,6 +881,7 @@ private fun renderClubScorecardPng(
     subtitle: String,
     totalIn: Long,
     totalOut: Long,
+    clubPoolChips: Long = 0L,
     rows: List<CombinedLedgerPlayerRow>,
 ): ByteArray {
     val width = 1080
@@ -935,14 +950,28 @@ private fun renderClubScorecardPng(
         textSize = 34f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
-    canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
-    canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
+    if (clubPoolChips > 0L) {
+        canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
+        canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
 
-    canvas.drawText("Total Buy-In", pad + 340f, 194f, mutedPaint)
-    canvas.drawText(totalIn.toString(), pad + 340f, 236f, kpiValPaint)
+        canvas.drawText("Buy-In", pad + 240f, 194f, mutedPaint)
+        canvas.drawText(totalIn.toString(), pad + 240f, 236f, kpiValPaint)
 
-    canvas.drawText("Total Out", pad + 700f, 194f, mutedPaint)
-    canvas.drawText(totalOut.toString(), pad + 700f, 236f, kpiValPaint)
+        canvas.drawText("Total Out", pad + 500f, 194f, mutedPaint)
+        canvas.drawText(totalOut.toString(), pad + 500f, 236f, kpiValPaint)
+
+        canvas.drawText("Club Pool", pad + 760f, 194f, mutedPaint)
+        canvas.drawText(clubPoolChips.toString(), pad + 760f, 236f, kpiValPaint)
+    } else {
+        canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
+        canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
+
+        canvas.drawText("Total Buy-In", pad + 340f, 194f, mutedPaint)
+        canvas.drawText(totalIn.toString(), pad + 340f, 236f, kpiValPaint)
+
+        canvas.drawText("Total Out", pad + 700f, 194f, mutedPaint)
+        canvas.drawText(totalOut.toString(), pad + 700f, 236f, kpiValPaint)
+    }
 
     val headerY = 324f
     val colHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

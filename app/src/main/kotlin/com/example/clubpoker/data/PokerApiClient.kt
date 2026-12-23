@@ -1271,6 +1271,9 @@ class PokerApiClient(
                 "allow_run_it_twice" to settings.allowRunItTwice,
                 "allow_rabbit_hunt" to settings.allowRabbitHunt,
                 "allow_bomb_pots" to settings.allowBombPots,
+                "default_club_pool_bps" to settings.defaultClubPoolBps,
+                "default_club_pool_cap_chips" to settings.defaultClubPoolCapChips,
+                "default_club_pool_no_flop_no_drop" to settings.defaultClubPoolNoFlopNoDrop,
             )
             settings.name?.trim()?.takeIf { it.isNotEmpty() }?.let { fields["name"] = it }
             val payload = MiniJson.stringify(fields)
@@ -1614,6 +1617,9 @@ class PokerApiClient(
         allowRunItTwice = obj.optBool("allow_run_it_twice", true),
         allowRabbitHunt = obj.optBool("allow_rabbit_hunt", true),
         allowBombPots = obj.optBool("allow_bomb_pots", true),
+        defaultClubPoolBps = obj.optIntOrNull("default_club_pool_bps") ?: 0,
+        defaultClubPoolCapChips = obj.optLongOrNull("default_club_pool_cap_chips") ?: 0L,
+        defaultClubPoolNoFlopNoDrop = obj.optBool("default_club_pool_no_flop_no_drop", true),
     )
 
     private fun normalizeLaunchVariant(raw: String): String = when (raw.trim().uppercase()) {
@@ -1691,6 +1697,9 @@ class PokerApiClient(
         timebankMaxChips: Int = if (timebankInitialMs > 0L) 3 else 0,
         timebankReplenishHands: Int = 10,
         requireBuyinApproval: Boolean = false,
+        clubPoolBps: Int = 0,
+        clubPoolCapChips: Long = 0L,
+        clubPoolNoFlopNoDrop: Boolean = true,
     ): Result<CreatedClubTable> = createClubTable(
         serverUrl = serverUrl,
         token = token,
@@ -1713,6 +1722,9 @@ class PokerApiClient(
         timebankMaxChips = timebankMaxChips,
         timebankReplenishHands = timebankReplenishHands,
         requireBuyinApproval = requireBuyinApproval,
+        clubPoolBps = clubPoolBps,
+        clubPoolCapChips = clubPoolCapChips,
+        clubPoolNoFlopNoDrop = clubPoolNoFlopNoDrop,
     )
 
     suspend fun createClubTable(
@@ -1737,6 +1749,9 @@ class PokerApiClient(
         timebankMaxChips: Int = if (timebankInitialMs > 0L) 3 else 0,
         timebankReplenishHands: Int = 10,
         requireBuyinApproval: Boolean = false,
+        clubPoolBps: Int = 0,
+        clubPoolCapChips: Long = 0L,
+        clubPoolNoFlopNoDrop: Boolean = true,
     ): Result<CreatedClubTable> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
@@ -1763,6 +1778,9 @@ class PokerApiClient(
                 "timebank_initial_ms" to resolvedTimebankMs,
                 "timebank_max_chips" to resolvedMaxChips,
                 "timebank_replenish_hands" to timebankReplenishHands,
+                "club_pool_bps" to clubPoolBps.coerceIn(0, 1000),
+                "club_pool_cap_chips" to clubPoolCapChips.coerceAtLeast(0L),
+                "club_pool_no_flop_no_drop" to clubPoolNoFlopNoDrop,
             )
             if (actionClockMs != null) {
                 payloadMap["action_clock_ms"] = actionClockMs
@@ -2033,6 +2051,7 @@ class PokerApiClient(
                 totalBuyIn = obj.optLongOrNull("total_buy_in") ?: 0L,
                 totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
                 netCheck = obj.optLongOrNull("net_check") ?: 0L,
+                totalClubPoolChips = obj.optLongOrNull("total_club_pool_chips"),
                 rows = rows,
             )
         },
@@ -2505,6 +2524,7 @@ class PokerApiClient(
                     totalBuyIn = t.optLongOrNull("total_buy_in") ?: 0L,
                     totalChipsOut = t.optLongOrNull("total_chips_out") ?: 0L,
                     handsPlayed = t.optLongOrNull("hands_played") ?: 0L,
+                    clubPoolChips = t.optLongOrNull("club_pool_chips"),
                 )
             }
             val rows = obj.optObjList("rows").map { r ->
@@ -2528,6 +2548,7 @@ class PokerApiClient(
                 totalBuyIn = obj.optLongOrNull("total_buy_in") ?: 0L,
                 totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
                 netCheck = obj.optLongOrNull("net_check") ?: 0L,
+                totalClubPoolChips = obj.optLongOrNull("total_club_pool_chips"),
                 tables = tables,
                 rows = rows,
             )

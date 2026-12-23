@@ -52,7 +52,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -128,6 +130,7 @@ fun ClubsScreen(
     onSelectClub: (ClubSummary) -> Unit = {},
     onOpenClubTable: (tableId: Long, tableName: String) -> Unit = { _, _ -> },
     onOpenClubLedger: (clubId: Long, clubName: String) -> Unit = { _, _ -> },
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -916,6 +919,8 @@ internal fun LaunchClubTableSheet(
     session: UserSession,
     club: ClubSummary,
     existingTodayTableNames: List<String> = emptyList(),
+    clubSettings: com.example.clubpoker.data.ClubSettings? = null,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onDismiss: () -> Unit,
     onCreated: (tableId: Long, tableName: String) -> Unit,
 ) {
@@ -952,6 +957,19 @@ internal fun LaunchClubTableSheet(
     var allowUtgStraddle by remember { mutableStateOf(saved.allowUtgStraddle) }
     var allowMissStraddle by remember { mutableStateOf(saved.allowMississippiStraddle) }
     var requireBuyinApproval by remember { mutableStateOf(saved.requireBuyinApproval) }
+    var clubPoolEnabled by remember(clubSettings?.clubId, clubSettings?.defaultClubPoolBps) {
+        mutableStateOf((clubSettings?.defaultClubPoolBps ?: 0) > 0)
+    }
+    var clubPoolBps by remember(clubSettings?.clubId, clubSettings?.defaultClubPoolBps) {
+        mutableIntStateOf((clubSettings?.defaultClubPoolBps ?: 0).takeIf { it > 0 } ?: 500)
+    }
+    var clubPoolCapInput by remember(clubSettings?.clubId, clubSettings?.defaultClubPoolCapChips) {
+        val cap = clubSettings?.defaultClubPoolCapChips ?: 0L
+        mutableStateOf(if (cap > 0L) cap.toString() else (saved.bigBlind * 3L).coerceAtLeast(1L).toString())
+    }
+    var clubPoolNoFlop by remember(clubSettings?.clubId, clubSettings?.defaultClubPoolNoFlopNoDrop) {
+        mutableStateOf(clubSettings?.defaultClubPoolNoFlopNoDrop ?: true)
+    }
     var launching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -1306,6 +1324,71 @@ internal fun LaunchClubTableSheet(
                 Switch(checked = requireBuyinApproval, onCheckedChange = { dismissInput(); requireBuyinApproval = it })
             }
 
+            if (remoteConfig.tables.clubPoolEnabled && club.isAdminOrManager) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Club Pool (Play Chips)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Virtual play chips tracked for owners/managers only",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted,
+                        )
+                    }
+                    Switch(checked = clubPoolEnabled, onCheckedChange = { dismissInput(); clubPoolEnabled = it })
+                }
+                if (clubPoolEnabled) {
+                    val maxBps = remoteConfig.tables.clubPoolMaxBps.coerceIn(0, 1000)
+                    val pctOptions = listOf(250, 500, 750, 1000).filter { it <= maxBps }
+                    val effectiveBb = (if (customBlindsExpanded) (smallBlindText.toLongOrNull() ?: 0L) * 2L else bigBlind).coerceAtLeast(1L)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pctOptions.forEach { bps ->
+                            val label = if (bps % 100 == 0) "${bps / 100}%" else "${bps / 100.0}%"
+                            FilterChip(
+                                selected = clubPoolBps == bps,
+                                onClick = { dismissInput(); clubPoolBps = bps },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(1, 2, 3, 5).forEach { mult ->
+                            val capVal = effectiveBb * mult
+                            FilterChip(
+                                selected = clubPoolCapInput == capVal.toString(),
+                                onClick = { dismissInput(); clubPoolCapInput = capVal.toString() },
+                                label = { Text("${mult} BB") },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = clubPoolCapInput,
+                        onValueChange = { clubPoolCapInput = it.filter(Char::isDigit).take(6) },
+                        label = { Text("Club Pool cap (chips)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("No Flop, No Drop", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = clubPoolNoFlop, onCheckedChange = { dismissInput(); clubPoolNoFlop = it })
+                    }
+                }
+            }
+
             if (error != null) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
@@ -1341,10 +1424,15 @@ internal fun LaunchClubTableSheet(
                             error = "Max buy-in cannot exceed $CLUB_MAX_BUYIN_CEILING virtual chips."
                         minBuyin > maxBuyin ->
                             error = "Min buy-in cannot exceed max buy-in."
+                        remoteConfig.tables.clubPoolEnabled && club.isAdminOrManager && clubPoolEnabled && (clubPoolCapInput.toLongOrNull() ?: 0L) <= 0L ->
+                            error = "Club Pool cap must be greater than 0 chips."
                         else -> {
                             val autoName = customTableName.trim().ifEmpty { suggestedTableName }
                             val resolvedTbMs = if (actionClockMs != null) timebankInitialMs else 0L
                             val resolvedTbChips = if (resolvedTbMs > 0L) timebankMaxChips else 0
+                            val resolvedPoolActive = remoteConfig.tables.clubPoolEnabled && club.isAdminOrManager && clubPoolEnabled
+                            val resolvedPoolBps = if (resolvedPoolActive) clubPoolBps.coerceIn(0, remoteConfig.tables.clubPoolMaxBps) else 0
+                            val resolvedPoolCap = if (resolvedPoolActive) (clubPoolCapInput.toLongOrNull() ?: 0L) else 0L
                             scope.launch {
                                 launching = true
                                 error = null
@@ -1369,6 +1457,9 @@ internal fun LaunchClubTableSheet(
                                     timebankMaxChips = resolvedTbChips,
                                     timebankReplenishHands = 10,
                                     requireBuyinApproval = requireBuyinApproval,
+                                    clubPoolBps = resolvedPoolBps,
+                                    clubPoolCapChips = resolvedPoolCap,
+                                    clubPoolNoFlopNoDrop = clubPoolNoFlop,
                                 ).onSuccess { created ->
                                     userPrefs.saveTableCreationDefaults(
                                         TableCreationDefaults(

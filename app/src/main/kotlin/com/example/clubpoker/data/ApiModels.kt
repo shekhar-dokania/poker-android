@@ -87,6 +87,9 @@ data class ClubSettings(
     val allowRunItTwice: Boolean = true,
     val allowRabbitHunt: Boolean = true,
     val allowBombPots: Boolean = true,
+    val defaultClubPoolBps: Int = 0,
+    val defaultClubPoolCapChips: Long = 0L,
+    val defaultClubPoolNoFlopNoDrop: Boolean = true,
 )
 
 fun formatPlayerDisplayName(raw: String): String {
@@ -505,6 +508,7 @@ data class CombinedLedgerTableItem(
     val totalBuyIn: Long,
     val totalChipsOut: Long,
     val handsPlayed: Long,
+    val clubPoolChips: Long? = null,
 ) {
     val isLive: Boolean
         get() = status.equals("Running", ignoreCase = true) ||
@@ -531,6 +535,7 @@ data class CombinedLedgerResponse(
     val totalBuyIn: Long,
     val totalChipsOut: Long,
     val netCheck: Long,
+    val totalClubPoolChips: Long? = null,
     val tables: List<CombinedLedgerTableItem>,
     val rows: List<CombinedLedgerPlayerRow>,
 )
@@ -546,6 +551,8 @@ fun formatCombinedLedgerShareText(data: CombinedLedgerResponse): String = buildS
         add("${data.tableCount} table${if (data.tableCount == 1) "" else "s"}")
         add("${sorted.size} player${if (sorted.size == 1) "" else "s"}")
         add("Total ${fmt(data.totalBuyIn)}")
+        val poolChips = data.totalClubPoolChips ?: 0L
+        if (poolChips > 0L) add("Club Pool ${fmt(poolChips)}")
         if (data.hasLiveTables) add("Includes live stacks")
     }
     appendLine(meta.joinToString(" • "))
@@ -577,6 +584,10 @@ fun formatCombinedLedgerCsv(data: CombinedLedgerResponse): String = buildString 
     appendLine("Player,Tables Played,Hands Played,Buy-In,Out,Net")
     data.rows.sortedByDescending { it.netDelta }.forEach { r ->
         appendLine("${esc(r.displayName)},${r.tablesPlayed},${r.handsPlayed},${r.chipsIn},${r.chipsOut},${r.netDelta}")
+    }
+    val poolChips = data.totalClubPoolChips ?: 0L
+    if (poolChips > 0L) {
+        appendLine("Club Pool,0,0,0,$poolChips,$poolChips")
     }
 }
 
@@ -663,6 +674,7 @@ data class TableLedgerResponse(
     val totalBuyIn: Long,
     val totalChipsOut: Long,
     val netCheck: Long,
+    val totalClubPoolChips: Long? = null,
     val rows: List<TableLedgerPlayerRow>,
 )
 

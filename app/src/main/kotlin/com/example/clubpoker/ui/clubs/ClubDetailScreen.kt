@@ -65,6 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +105,7 @@ fun ClubDetailScreen(
     session: UserSession,
     club: ClubSummary,
     initialOpenMembers: Boolean = false,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onOpenTable: (tableId: Long, tableName: String) -> Unit,
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit,
@@ -1008,6 +1010,8 @@ fun ClubDetailScreen(
             session = session,
             club = club,
             existingTodayTableNames = todayTableNames,
+            clubSettings = clubSettings,
+            remoteConfig = remoteConfig,
             onDismiss = { showLaunchSheet = false },
             onCreated = { tableId, tableName ->
                 showLaunchSheet = false
@@ -1037,6 +1041,7 @@ fun ClubDetailScreen(
             club = club,
             currentClubName = clubName,
             initialSettings = clubSettings,
+            remoteConfig = remoteConfig,
             onSaved = { updated ->
                 clubSettings = updated
                 updated.name?.trim()?.takeIf { it.isNotEmpty() }?.let { clubName = it }
@@ -1225,6 +1230,7 @@ private fun ClubSettingsBottomSheet(
     club: ClubSummary,
     currentClubName: String,
     initialSettings: com.example.clubpoker.data.ClubSettings,
+    remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onSaved: (com.example.clubpoker.data.ClubSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1232,6 +1238,10 @@ private fun ClubSettingsBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var clubNameDraft by remember(currentClubName) { mutableStateOf(currentClubName) }
     var settings by remember { mutableStateOf(initialSettings) }
+    var clubPoolEnabledDraft by remember { mutableStateOf(initialSettings.defaultClubPoolBps > 0) }
+    var clubPoolBpsDraft by remember { mutableIntStateOf(if (initialSettings.defaultClubPoolBps > 0) initialSettings.defaultClubPoolBps else 500) }
+    var clubPoolCapInput by remember { mutableStateOf(if (initialSettings.defaultClubPoolCapChips > 0L) initialSettings.defaultClubPoolCapChips.toString() else "60") }
+    var clubPoolNoFlopDraft by remember { mutableStateOf(initialSettings.defaultClubPoolNoFlopNoDrop) }
     var saving by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val trimmedClubName = clubNameDraft.trim()
@@ -1317,6 +1327,54 @@ private fun ClubSettingsBottomSheet(
                 settings = settings.copy(allowBombPots = it)
             }
 
+            if (remoteConfig.tables.clubPoolEnabled) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                ClubSettingToggleRow("Club Pool (Play Chips)", clubPoolEnabledDraft) {
+                    clubPoolEnabledDraft = it
+                }
+                Text(
+                    text = "Virtual play chips tracked in the club owner ledger. Tables can override this off or on at launch.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted,
+                )
+                if (clubPoolEnabledDraft) {
+                    val maxBps = remoteConfig.tables.clubPoolMaxBps.coerceIn(0, 1000)
+                    val pctOptions = listOf(250, 500, 750, 1000).filter { it <= maxBps }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pctOptions.forEach { bps ->
+                            val label = if (bps % 100 == 0) "${bps / 100}%" else "${bps / 100.0}%"
+                            FilterChip(
+                                selected = clubPoolBpsDraft == bps,
+                                onClick = { clubPoolBpsDraft = bps },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = clubPoolCapInput,
+                        onValueChange = { clubPoolCapInput = it.filter(Char::isDigit).take(6) },
+                        label = { Text("Cap per hand (chips)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = PokerColors.TextPrimary,
+                            unfocusedTextColor = PokerColors.TextPrimary,
+                            focusedBorderColor = PokerColors.Gold,
+                            unfocusedBorderColor = PokerColors.SurfaceElevated,
+                            focusedLabelColor = PokerColors.Gold,
+                            unfocusedLabelColor = PokerColors.TextMuted,
+                            cursorColor = PokerColors.Gold,
+                        ),
+                    )
+                    ClubSettingToggleRow("No Flop, No Drop", clubPoolNoFlopDraft) {
+                        clubPoolNoFlopDraft = it
+                    }
+                }
+            }
+
             errorMsg?.let { msg ->
                 Text(msg, style = MaterialTheme.typography.bodySmall, color = PokerColors.SignalPoor)
             }
@@ -1327,10 +1385,20 @@ private fun ClubSettingsBottomSheet(
                         errorMsg = "Club name must be 1 to 64 characters"
                         return@Button
                     }
+                    val resolvedCap = clubPoolCapInput.toLongOrNull() ?: 0L
+                    if (remoteConfig.tables.clubPoolEnabled && clubPoolEnabledDraft && resolvedCap <= 0L) {
+                        errorMsg = "Club Pool cap must be greater than 0 chips"
+                        return@Button
+                    }
                     saving = true
                     errorMsg = null
                     scope.launch {
-                        val payload = settings.copy(name = trimmedClubName)
+                        val payload = settings.copy(
+                            name = trimmedClubName,
+                            defaultClubPoolBps = if (clubPoolEnabledDraft) clubPoolBpsDraft.coerceIn(0, remoteConfig.tables.clubPoolMaxBps) else 0,
+                            defaultClubPoolCapChips = if (clubPoolEnabledDraft) resolvedCap else 0L,
+                            defaultClubPoolNoFlopNoDrop = clubPoolNoFlopDraft,
+                        )
                         api.updateClubSettings(session.serverUrl, session.accessToken, club.clubId, payload)
                             .onSuccess { updated ->
                                 saving = false
