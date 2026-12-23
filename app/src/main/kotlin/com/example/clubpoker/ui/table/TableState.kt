@@ -469,7 +469,74 @@ data class TableUiState(
             rttMs >= 120 -> SignalQuality.FAIR
             else -> SignalQuality.GOOD
         }
+
+    val connectivityBadge: ConnectivityBadgeState
+        get() = when (connectionState) {
+            WsConnectionState.CONNECTED -> when (signalQuality) {
+                SignalQuality.GOOD -> ConnectivityBadgeState(
+                    label = if (rttMs > 0) "Live · ${rttMs}ms" else "Live",
+                    activeBars = 3,
+                    tone = ConnectivityTone.GOOD,
+                    accessibilityLabel = if (rttMs > 0) {
+                        "Connected, good signal, ${rttMs} milliseconds"
+                    } else {
+                        "Connected, good signal"
+                    },
+                )
+                SignalQuality.FAIR -> ConnectivityBadgeState(
+                    label = if (rttMs > 0) "Fair · ${rttMs}ms" else "Fair",
+                    activeBars = 2,
+                    tone = ConnectivityTone.FAIR,
+                    accessibilityLabel = if (rttMs > 0) {
+                        "Connected, fair signal, ${rttMs} milliseconds"
+                    } else {
+                        "Connected, fair signal"
+                    },
+                )
+                SignalQuality.POOR -> ConnectivityBadgeState(
+                    label = if (rttMs > 0) "Weak · ${rttMs}ms" else "Weak",
+                    activeBars = 1,
+                    tone = ConnectivityTone.POOR,
+                    accessibilityLabel = if (rttMs > 0) {
+                        "Connected, weak signal, ${rttMs} milliseconds"
+                    } else {
+                        "Connected, weak signal"
+                    },
+                )
+            }
+            WsConnectionState.CONNECTING -> ConnectivityBadgeState(
+                label = "Connecting",
+                activeBars = 1,
+                tone = ConnectivityTone.FAIR,
+                accessibilityLabel = "Connecting to table",
+            )
+            WsConnectionState.RECONNECTING -> ConnectivityBadgeState(
+                label = "Reconnecting",
+                activeBars = 1,
+                tone = ConnectivityTone.FAIR,
+                accessibilityLabel = "Reconnecting to table",
+            )
+            WsConnectionState.DISCONNECTED -> ConnectivityBadgeState(
+                label = "Offline",
+                activeBars = 0,
+                tone = ConnectivityTone.POOR,
+                accessibilityLabel = "Offline, disconnected from table",
+            )
+        }
 }
+
+enum class ConnectivityTone {
+    GOOD,
+    FAIR,
+    POOR,
+}
+
+data class ConnectivityBadgeState(
+    val label: String,
+    val activeBars: Int,
+    val tone: ConnectivityTone,
+    val accessibilityLabel: String,
+)
 
 data class PreActionOption(
     val kind: PreActionKind,

@@ -217,6 +217,8 @@ data class ActiveTableSummary(
     val isHeroSeated: Boolean = false,
     val isHeroTurn: Boolean = false,
     val isQuickSeat: Boolean = false,
+    val tournamentId: Long? = null,
+    val tournamentName: String? = null,
 )
 
 data class CreateTableParams(
@@ -1916,6 +1918,8 @@ class PokerApiClient(
                         isHeroSeated = t.optBool("is_hero_seated", false),
                         isHeroTurn = t.optBool("is_hero_turn", false),
                         isQuickSeat = t.optBool("is_quick_seat", false),
+                        tournamentId = t.optLongOrNull("tournament_id"),
+                        tournamentName = t.optStringOrNull("tournament_name"),
                     )
                 }
             },

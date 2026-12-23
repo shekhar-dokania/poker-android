@@ -12,6 +12,8 @@ import com.example.clubpoker.ui.history.HAND_HISTORY_PAGE_SIZE
 import com.example.clubpoker.ui.history.hasMoreHandHistoryPages
 import com.example.clubpoker.ui.lobby.LobbyInputValidator
 import com.example.clubpoker.ui.lobby.formatLobbyWalletLabel
+import com.example.clubpoker.data.WsConnectionState
+import com.example.clubpoker.ui.table.ConnectivityTone
 import com.example.clubpoker.ui.table.LowCreditsAlert
 import com.example.clubpoker.ui.table.PausedTableCardAction
 import com.example.clubpoker.ui.table.TableStateReducer
@@ -792,5 +794,68 @@ class UiLogicAndValidationTest {
                 pendingNotifLink = com.example.clubpoker.data.NotificationDeepLinkTarget.OpenBilling,
             ),
         )
+    }
+
+    @Test
+    fun testConnectivityBadgeStatesAndRttFormatting() {
+        val goodWithRtt = TableUiState(
+            connectionState = WsConnectionState.CONNECTED,
+            rttMs = 45,
+        ).connectivityBadge
+        assertEquals("Live · 45ms", goodWithRtt.label)
+        assertEquals(3, goodWithRtt.activeBars)
+        assertEquals(ConnectivityTone.GOOD, goodWithRtt.tone)
+        assertEquals("Connected, good signal, 45 milliseconds", goodWithRtt.accessibilityLabel)
+
+        val goodNoRtt = TableUiState(
+            connectionState = WsConnectionState.CONNECTED,
+            rttMs = 0,
+        ).connectivityBadge
+        assertEquals("Live", goodNoRtt.label)
+        assertEquals(3, goodNoRtt.activeBars)
+        assertEquals(ConnectivityTone.GOOD, goodNoRtt.tone)
+        assertEquals("Connected, good signal", goodNoRtt.accessibilityLabel)
+
+        val fair = TableUiState(
+            connectionState = WsConnectionState.CONNECTED,
+            rttMs = 180,
+        ).connectivityBadge
+        assertEquals("Fair · 180ms", fair.label)
+        assertEquals(2, fair.activeBars)
+        assertEquals(ConnectivityTone.FAIR, fair.tone)
+        assertEquals("Connected, fair signal, 180 milliseconds", fair.accessibilityLabel)
+
+        val weak = TableUiState(
+            connectionState = WsConnectionState.CONNECTED,
+            rttMs = 420,
+        ).connectivityBadge
+        assertEquals("Weak · 420ms", weak.label)
+        assertEquals(1, weak.activeBars)
+        assertEquals(ConnectivityTone.POOR, weak.tone)
+        assertEquals("Connected, weak signal, 420 milliseconds", weak.accessibilityLabel)
+
+        val connecting = TableUiState(
+            connectionState = WsConnectionState.CONNECTING,
+        ).connectivityBadge
+        assertEquals("Connecting", connecting.label)
+        assertEquals(1, connecting.activeBars)
+        assertEquals(ConnectivityTone.FAIR, connecting.tone)
+        assertEquals("Connecting to table", connecting.accessibilityLabel)
+
+        val reconnecting = TableUiState(
+            connectionState = WsConnectionState.RECONNECTING,
+        ).connectivityBadge
+        assertEquals("Reconnecting", reconnecting.label)
+        assertEquals(1, reconnecting.activeBars)
+        assertEquals(ConnectivityTone.FAIR, reconnecting.tone)
+        assertEquals("Reconnecting to table", reconnecting.accessibilityLabel)
+
+        val offline = TableUiState(
+            connectionState = WsConnectionState.DISCONNECTED,
+        ).connectivityBadge
+        assertEquals("Offline", offline.label)
+        assertEquals(0, offline.activeBars)
+        assertEquals(ConnectivityTone.POOR, offline.tone)
+        assertEquals("Offline, disconnected from table", offline.accessibilityLabel)
     }
 }

@@ -1987,7 +1987,7 @@ private fun TableTopBar(
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2033,56 +2033,76 @@ private fun TableTopBar(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                val sigColor = when {
-                    state.connectionState != WsConnectionState.CONNECTED -> PokerColors.SignalPoor
-                    state.signalQuality == SignalQuality.GOOD -> PokerColors.SignalGood
-                    state.signalQuality == SignalQuality.FAIR -> PokerColors.SignalFair
-                    else -> PokerColors.SignalPoor
+                val badge = state.connectivityBadge
+                val (toneColor, fillAlpha, borderAlpha) = when (badge.tone) {
+                    ConnectivityTone.GOOD -> Triple(PokerColors.SignalGood, 0.16f, 0.45f)
+                    ConnectivityTone.FAIR -> Triple(PokerColors.SignalFair, 0.18f, 0.50f)
+                    ConnectivityTone.POOR -> Triple(PokerColors.SignalPoor, 0.20f, 0.55f)
                 }
-                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(sigColor))
-                val compactVariant = if (state.isRoe) {
-                    "Now: ${state.variant.label}"
+                Row(
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = badge.accessibilityLabel
+                        }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(toneColor.copy(alpha = fillAlpha))
+                        .border(1.dp, toneColor.copy(alpha = borderAlpha), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                    ) {
+                        val barHeights = listOf(4.5.dp, 7.dp, 9.5.dp)
+                        barHeights.forEachIndexed { idx, height ->
+                            val barColor = if (idx + 1 <= badge.activeBars) {
+                                toneColor
+                            } else {
+                                toneColor.copy(alpha = 0.24f)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 2.2.dp, height = height)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(barColor),
+                            )
+                        }
+                    }
+                    Text(
+                        text = badge.label,
+                        color = toneColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    )
+                }
+                val handPart = if (state.handId > 0L) "#${state.handId}" else ""
+                val elapsedPart = if (state.tableCreatedAtMs > 0L) {
+                    val diffSec = ((System.currentTimeMillis() - state.tableCreatedAtMs) / 1000L).coerceAtLeast(0L)
+                    val hours = diffSec / 3600L
+                    val mins = (diffSec % 3600L) / 60L
+                    if (hours > 0L) "${hours}h${mins}m" else "${mins.coerceAtLeast(1L)}m"
                 } else {
-                    state.variant.label
+                    ""
                 }
+                val trailingMeta = listOf("${state.smallBlind}/${state.bigBlind}", handPart, elapsedPart)
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · ")
                 Text(
-                    text = "$compactVariant · ${state.smallBlind}/${state.bigBlind}",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = trailingMeta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     fontSize = 10.5.sp,
                     color = PokerColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                val handPart = if (state.handId > 0L) "· #${state.handId}" else ""
-                val elapsedPart = if (state.tableCreatedAtMs > 0L) {
-                    val diffSec = ((System.currentTimeMillis() - state.tableCreatedAtMs) / 1000L).coerceAtLeast(0L)
-                    val hours = diffSec / 3600L
-                    val mins = (diffSec % 3600L) / 60L
-                    if (hours > 0L) "· ${hours}h${mins}m" else "· ${mins.coerceAtLeast(1L)}m"
-                } else {
-                    ""
-                }
-                val connPart = when (state.connectionState) {
-                    WsConnectionState.CONNECTED -> ""
-                    WsConnectionState.RECONNECTING -> "· Reconnecting..."
-                    else -> "· Offline"
-                }
-                val trailingMeta = listOf(handPart, elapsedPart, connPart)
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" ")
-                if (trailingMeta.isNotEmpty()) {
-                    Text(
-                        text = trailingMeta,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.5.sp,
-                        color = PokerColors.TextMuted,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
             }
         }
 

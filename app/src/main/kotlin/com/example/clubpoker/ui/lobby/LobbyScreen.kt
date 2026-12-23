@@ -1368,7 +1368,35 @@ fun LobbyScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (table.clubId != null) {
+                                if (table.tournamentId != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    ) {
+                                        Text(
+                                            text = "TOURNAMENT",
+                                            color = Color(0xFF1A1304),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(PokerColors.Gold)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                        Text(
+                                            text = table.tournamentName?.takeIf { it.isNotBlank() }
+                                                ?: table.clubName?.takeIf { it.isNotBlank() }
+                                                ?: "Tournament",
+                                            color = PokerColors.Gold,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else if (table.clubId != null) {
                                     Text(
                                         text = table.clubName?.takeIf { it.isNotBlank() }
                                             ?: clubNameById[table.clubId]
@@ -1462,37 +1490,66 @@ fun LobbyScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Buy-in ${nf.format(table.minBuyin)}–${nf.format(table.maxBuyin)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PokerColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedButton(
-                                        onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
-                                        shape = RoundedCornerShape(9.dp),
-                                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    if (table.canTerminate && !table.terminating) {
-                                        OutlinedButton(
-                                            onClick = { terminateTarget = table },
-                                            shape = RoundedCornerShape(9.dp),
-                                            border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.padding(start = 6.dp),
-                                        ) {
-                                            Text(
-                                                text = if (table.isQuickSeat) "Leave" else "End",
-                                                color = PokerColors.SignalPoor,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                if (table.tournamentId != null) {
+                                    Text(
+                                        text = "${table.variant.uppercase()} • Blinds ${table.smallBlind}/${table.bigBlind}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PokerColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    )
+                                    Button(
+                                        onClick = {
+                                            onOpenTable(
+                                                table.roomCode ?: table.tableId.toString(),
+                                                table.roomCode,
+                                                table.tableName,
+                                                table.tableId,
                                             )
+                                        },
+                                        shape = RoundedCornerShape(9.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PokerColors.Gold,
+                                            contentColor = Color(0xFF1A1304),
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                    ) {
+                                        Text("Play", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    Text(
+                                        text = "${table.variant.uppercase()} • ${table.smallBlind}/${table.bigBlind} • Buy-in ${nf.format(table.minBuyin)}–${nf.format(table.maxBuyin)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PokerColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = { onOpenTableLedger(table.tableId.toString(), table.tableName) },
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text("Ledger", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (table.canTerminate && !table.terminating) {
+                                            OutlinedButton(
+                                                onClick = { terminateTarget = table },
+                                                shape = RoundedCornerShape(9.dp),
+                                                border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.padding(start = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (table.isQuickSeat) "Leave" else "End",
+                                                    color = PokerColors.SignalPoor,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
                                         }
                                     }
                                 }
