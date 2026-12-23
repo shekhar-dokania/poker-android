@@ -1,0 +1,320 @@
+package com.example.clubpoker
+
+import com.example.clubpoker.billing.deriveObfuscatedAccountId
+import com.example.clubpoker.data.CombinedLedgerPlayerRow
+import com.example.clubpoker.data.CombinedLedgerResponse
+import com.example.clubpoker.data.PokerWebSocketClient
+import com.example.clubpoker.data.SentryScrubber
+import com.example.clubpoker.data.TournamentEntryStatus
+import com.example.clubpoker.data.TournamentRankingRow
+import com.example.clubpoker.data.TournamentResultsResponse
+import com.example.clubpoker.data.TournamentStatus
+import com.example.clubpoker.data.escapeCsvCell
+import com.example.clubpoker.data.extractClubInviteCode
+import com.example.clubpoker.data.extractSharedHandId
+import com.example.clubpoker.data.extractSharedHandSlug
+import com.example.clubpoker.data.extractTableRoomCode
+import com.example.clubpoker.data.extractTournamentInviteCode
+import com.example.clubpoker.data.formatCombinedLedgerCsv
+import com.example.clubpoker.data.formatTournamentResultsCsv
+import com.example.clubpoker.notifications.ClubPokerPushManager
+import io.sentry.Breadcrumb
+import io.sentry.SentryEvent
+import io.sentry.protocol.Message
+import io.sentry.protocol.Request
+import io.sentry.protocol.SentryException
+import io.sentry.protocol.User
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.MessageDigest
+
+class SecurityHardeningTest {
+
+    // ---- SEC-31: OWASP CSV formula neutralization ----
+
+    @Test
+    fun escapeCsvCellNeutralizesFormulaPrefixesAndQuotesSpecialChars() {
+        assertEquals("'=CMD|' /C calc'!A0", escapeCsvCell("=CMD|' /C calc'!A0"))
+        assertEquals("'+1+1", escapeCsvCell("+1+1"))
+        assertEquals("'-1-1", escapeCsvCell("-1-1"))
+        assertEquals("'@SUM(1+1)", escapeCsvCell("@SUM(1+1)"))
+        assertEquals("'\tformula", escapeCsvCell("\tformula"))
+        assertEquals("\"'\rformula\"", escapeCsvCell("\rformula"))
+        assertEquals("\"'=1,2\"", escapeCsvCell("=1,2"))
+        assertEquals("\"Alice, \"\"Pro\"\"\"", escapeCsvCell("Alice, \"Pro\""))
+        assertEquals("\"line1\nline2\"", escapeCsvCell("line1\nline2"))
+        assertEquals("\"line1\r\nline2\"", escapeCsvCell("line1\r\nline2"))
+        assertEquals("Alice", escapeCsvCell("Alice"))
+        assertEquals("", escapeCsvCell(""))
+    }
+
+    @Test
+    fun csvFormattersNeutralizeMaliciousDisplayNames() {
+        val combined = CombinedLedgerResponse(
+            clubId = 1L,
+            clubName = "Test Club",
+            tableCount = 1,
+            hasLiveTables = false,
+            totalBuyIn = 1000L,
+            totalChipsOut = 1000L,
+            netCheck = 0L,
+            tables = emptyList(),
+            rows = listOf(
+                CombinedLedgerPlayerRow(1L, "=HYPERLINK(\"https://evil.example\")", 1000L, 1200L, 200L, 10L, 1, 1, false),
+                CombinedLedgerPlayerRow(2L, "@SUM(A1:A2)", 1000L, 800L, -200L, 10L, 1, 1, false),
+            ),
+        )
+        val combinedCsv = formatCombinedLedgerCsv(combined)
+        assertTrue(combinedCsv.contains("\"'=HYPERLINK(\"\"https://evil.example\"\")\",1,10,1000,1200,200"))
+        assertTrue(combinedCsv.contains("'@SUM(A1:A2),1,10,1000,800,-200"))
+
+        val tourney = TournamentResultsResponse(
+            tournamentId = 9L,
+            clubId = 1L,
+            name = "Cup",
+            status = TournamentStatus.FINISHED,
+            prizePoolChips = 1000L,
+            bountyPoolChips = 0L,
+            totalPayoutsChips = 1000L,
+            totalBountiesWonChips = 0L,
+            totalEntries = 2,
+            totalRebuys = 0,
+            totalAddons = 0,
+            payouts = listOf(1000L),
+            rankings = listOf(
+                TournamentRankingRow(
+                    userId = 1L,
+                    displayName = "+CMD|' /C calc'!A0",
+                    status = TournamentEntryStatus.FINISHED,
+                    finishRank = 1,
+                    payoutChips = 1000L,
+                    bountiesWonChips = 0L,
+                    currentBountyChips = 0L,
+                    knockouts = 0,
+                    entryCount = 1,
+                    rebuyCount = 0,
+                    addonTaken = false,
+                    eliminatedBy = emptyList(),
+                    eliminatedAtMs = null,
+                ),
+            ),
+            startedAtMs = 1L,
+            endedAtMs = 2L,
+            isDirector = false,
+        )
+        val tourneyCsv = formatTournamentResultsCsv(tourney)
+        assertTrue(tourneyCsv.contains("1,'+CMD|' /C calc'!A0,Finished,1000"))
+    }
+
+    // ---- SEC-23: Tournament WS URL & Sentry scrubbing ----
+
+    @Test
+    fun tournamentObserverUrlOmitsTokenQueryParameter() {
+        val url = PokerWebSocketClient.toTournamentObserverUrl(
+            baseUrl = "https://api.acekicker.app/",
+            tournamentId = 42L,
+            inviteCode = "ab12cd34",
+        )
+        assertEquals("wss://api.acekicker.app/ws?tournament_id=42&invite_code=AB12CD34", url)
+        assertFalse(url.contains("token="))
+        assertFalse(url.contains("eyJ"))
+
+        val urlNoInvite = PokerWebSocketClient.toTournamentObserverUrl(
+            baseUrl = "http://127.0.0.1:8443",
+            tournamentId = 7L,
+        )
+        assertEquals("ws://127.0.0.1:8443/ws?tournament_id=7", urlNoInvite)
+    }
+
+    @Test
+    fun sentryScrubberRedactsUrlsTokensHeadersEventsAndBreadcrumbs() {
+        val fakeJwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.signature123"
+        val rawUrl = "wss://api.acekicker.app/ws?tournament_id=9&token=$fakeJwt&invite_code=ABCD1234#access_token=fragTok"
+        val scrubbedUrl = SentryScrubber.scrubUrl(rawUrl)
+        assertFalse(scrubbedUrl.contains(fakeJwt))
+        assertFalse(scrubbedUrl.contains("ABCD1234"))
+        assertFalse(scrubbedUrl.contains("fragTok"))
+        assertTrue(scrubbedUrl.contains("tournament_id=9"))
+        assertTrue(scrubbedUrl.contains("token=[REDACTED]"))
+        assertTrue(scrubbedUrl.contains("invite_code=[REDACTED]"))
+        assertTrue(scrubbedUrl.contains("access_token=[REDACTED]"))
+
+        val oauthUrl = "https://api.acekicker.app/v1/auth/facebook/callback?code=oauthCode123&state=csrfState"
+        val scrubbedOauth = SentryScrubber.scrubUrl(oauthUrl)
+        assertFalse(scrubbedOauth.contains("oauthCode123"))
+        assertFalse(scrubbedOauth.contains("csrfState"))
+        assertTrue(scrubbedOauth.contains("code=[REDACTED]"))
+        assertTrue(scrubbedOauth.contains("state=[REDACTED]"))
+
+        val scrubbedMsg = SentryScrubber.scrubText("HTTP failed Authorization: Bearer $fakeJwt purchase_token=gpTok99")
+        assertFalse(scrubbedMsg.contains(fakeJwt))
+        assertFalse(scrubbedMsg.contains("gpTok99"))
+        assertTrue(scrubbedMsg.contains("Bearer [REDACTED]"))
+        assertTrue(scrubbedMsg.contains("purchase_token=[REDACTED]"))
+        assertEquals("Invalid token expired", SentryScrubber.scrubText("Invalid token expired"))
+
+        val scrubbedHeaders = SentryScrubber.scrubHeaders(
+            mapOf(
+                "Authorization" to "Bearer $fakeJwt",
+                "Cookie" to "session=abc",
+                "X-Admin-Secret" to "topsecret",
+                "X-Platform" to "android",
+            ),
+        )
+        assertEquals("[REDACTED]", scrubbedHeaders["Authorization"])
+        assertEquals("[REDACTED]", scrubbedHeaders["Cookie"])
+        assertEquals("[REDACTED]", scrubbedHeaders["X-Admin-Secret"])
+        assertEquals("android", scrubbedHeaders["X-Platform"])
+
+        val breadcrumb = Breadcrumb("GET $rawUrl").apply {
+            setData("url", rawUrl)
+            setData("authorization", "Bearer $fakeJwt")
+            setData("table_id", 77L)
+            setData("headers", mapOf("Authorization" to "Bearer $fakeJwt", "Accept" to "application/json"))
+        }
+        val cleanedCrumb = SentryScrubber.scrubBreadcrumb(breadcrumb)
+        assertFalse(cleanedCrumb.message.orEmpty().contains(fakeJwt))
+        assertFalse(cleanedCrumb.getData("url").toString().contains(fakeJwt))
+        assertEquals("[REDACTED]", cleanedCrumb.getData("authorization"))
+        assertEquals(77L, cleanedCrumb.getData("table_id"))
+        @Suppress("UNCHECKED_CAST")
+        val nestedHeaders = cleanedCrumb.getData("headers") as Map<String, Any?>
+        assertEquals("[REDACTED]", nestedHeaders["Authorization"])
+        assertEquals("application/json", nestedHeaders["Accept"])
+
+        val event = SentryEvent().apply {
+            message = Message().apply {
+                formatted = "Auth failed for Bearer $fakeJwt"
+                message = "Raw $fakeJwt"
+            }
+            request = Request().apply {
+                url = rawUrl
+                queryString = "tournament_id=9&token=$fakeJwt"
+                headers = mapOf("Authorization" to "Bearer $fakeJwt", "Content-Type" to "application/json")
+                cookies = "sid=secret"
+                data = "{\"refresh_token\":\"ref123\"}"
+            }
+            exceptions = listOf(SentryException().apply { value = "Boom token=$fakeJwt" })
+            breadcrumbs = listOf(breadcrumb)
+            setExtra("payload_token", "secret-iap-token")
+            setExtra("ok_flag", "true")
+            user = User().apply {
+                id = "anon-42"
+                email = "player@example.com"
+                ipAddress = "198.51.100.10"
+                username = "player"
+            }
+        }
+        val cleanedEvent = SentryScrubber.scrubEvent(event)
+        assertFalse(cleanedEvent.message!!.formatted!!.contains(fakeJwt))
+        assertFalse(cleanedEvent.message!!.message!!.contains(fakeJwt))
+        assertFalse(cleanedEvent.request!!.url!!.contains(fakeJwt))
+        assertFalse(cleanedEvent.request!!.queryString!!.contains(fakeJwt))
+        assertTrue(cleanedEvent.request!!.queryString!!.contains("tournament_id=9"))
+        assertEquals("[REDACTED]", cleanedEvent.request!!.headers!!["Authorization"])
+        assertEquals("application/json", cleanedEvent.request!!.headers!!["Content-Type"])
+        assertEquals("[REDACTED]", cleanedEvent.request!!.cookies)
+        assertFalse(cleanedEvent.request!!.data.toString().contains("ref123"))
+        assertFalse(cleanedEvent.exceptions!!.first().value!!.contains(fakeJwt))
+        assertEquals("[REDACTED]", cleanedEvent.getExtra("payload_token"))
+        assertEquals("true", cleanedEvent.getExtra("ok_flag"))
+        assertEquals("anon-42", cleanedEvent.user!!.id)
+        assertNull(cleanedEvent.user!!.email)
+        assertNull(cleanedEvent.user!!.ipAddress)
+        assertNull(cleanedEvent.user!!.username)
+    }
+
+    // ---- SEC-22: Play Billing obfuscatedAccountId ----
+
+    @Test
+    fun obfuscatedAccountIdIsDeterministicSha256HexAndDistinctPerUser() {
+        val idA1 = deriveObfuscatedAccountId(42L)
+        val idA2 = deriveObfuscatedAccountId(42L)
+        val idB = deriveObfuscatedAccountId(43L)
+
+        assertEquals(idA1, idA2)
+        assertNotEquals(idA1, idB)
+        assertTrue(idA1.length <= 64)
+        assertEquals(64, idA1.length)
+        assertTrue(idA1.all { it in '0'..'9' || it in 'a'..'f' })
+
+        val expected = MessageDigest.getInstance("SHA-256")
+            .digest("acekicker:user:42".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        assertEquals(expected, idA1)
+
+        var threw = false
+        try {
+            deriveObfuscatedAccountId(0L)
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("Expected non-positive userId to be rejected", threw)
+    }
+
+    // ---- SEC-27: Notification intent nonce & HTTPS deep-link host allowlist ----
+
+    @Test
+    fun notificationIntentNonceAcceptsOnlyExactMatch() {
+        val nonce = ClubPokerPushManager.internalIntentNonce()
+        assertTrue(nonce.isNotBlank())
+        assertTrue(ClubPokerPushManager.isTrustedNotificationIntent(nonce))
+        assertFalse(ClubPokerPushManager.isTrustedNotificationIntent(null))
+        assertFalse(ClubPokerPushManager.isTrustedNotificationIntent(""))
+        assertFalse(ClubPokerPushManager.isTrustedNotificationIntent("spoofed-nonce"))
+        assertFalse(ClubPokerPushManager.isTrustedNotificationIntent(nonce + "x"))
+        assertFalse(ClubPokerPushManager.isTrustedNotificationIntent("abc", expectedNonce = ""))
+    }
+
+    @Test
+    fun deepLinkExtractorsEnforceHostAndSchemeAllowlist() {
+        // Production allowlisted hosts & custom schemes
+        assertEquals("ABCD2345", extractClubInviteCode("https://acekicker.app/join/abcd2345", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ABCD2345", extractClubInviteCode("https://api.acekicker.app/join/abcd2345", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ABCD2345", extractClubInviteCode("acekicker://join/abcd2345?src=share", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ABCD2345", extractClubInviteCode("clubpoker://join/abcd2345", allowStaging = false, allowLocalHttp = false))
+
+        assertEquals("hand_slug-1", extractSharedHandSlug("https://acekicker.app/h/hand_slug-1", allowStaging = false, allowLocalHttp = false))
+        assertEquals("hand_slug-1", extractSharedHandSlug("https://api.acekicker.app/h/hand_slug-1", allowStaging = false, allowLocalHttp = false))
+        assertEquals("hand_slug-1", extractSharedHandSlug("acekicker://h/hand_slug-1", allowStaging = false, allowLocalHttp = false))
+        assertEquals(77L, extractSharedHandId("https://acekicker.app/h/77", allowStaging = false, allowLocalHttp = false))
+
+        assertEquals("TOURNY88", extractTournamentInviteCode("https://acekicker.app/tourney/tourny88", allowStaging = false, allowLocalHttp = false))
+        assertEquals("TOURNY88", extractTournamentInviteCode("https://api.acekicker.app/tourney/tourny88", allowStaging = false, allowLocalHttp = false))
+        assertEquals("TOURNY88", extractTournamentInviteCode("acekicker://tourney/tourny88", allowStaging = false, allowLocalHttp = false))
+
+        assertEquals("ROOM99", extractTableRoomCode("https://acekicker.app/t/room99", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ROOM99", extractTableRoomCode("https://api.acekicker.app/t/room99", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ROOM99", extractTableRoomCode("acekicker://table/room99", allowStaging = false, allowLocalHttp = false))
+
+        // Reject untrusted / spoofed / downgraded hosts & bypass attempts
+        val badHosts = listOf(
+            "https://evil.com",
+            "https://acekicker.app.evil.com",
+            "https://evil.acekicker.app",
+            "https://acekicker.app.",
+            "https://acekicker.app@evil.com",
+            "https://acekicker.app\\@evil.com",
+            "http://acekicker.app",
+            "https://acekicker.app:8443",
+            "javascript://acekicker.app",
+        )
+        for (base in badHosts) {
+            assertNull("Should reject club invite $base", extractClubInviteCode("$base/join/ABCD2345", allowStaging = false, allowLocalHttp = false))
+            assertNull("Should reject hand slug $base", extractSharedHandSlug("$base/h/abc123", allowStaging = false, allowLocalHttp = false))
+            assertNull("Should reject hand id $base", extractSharedHandId("$base/h/42", allowStaging = false, allowLocalHttp = false))
+            assertNull("Should reject tourney $base", extractTournamentInviteCode("$base/tourney/TOURNY88", allowStaging = false, allowLocalHttp = false))
+            assertNull("Should reject table $base", extractTableRoomCode("$base/t/ROOM99", allowStaging = false, allowLocalHttp = false))
+        }
+
+        // Staging and loopback HTTP gated strictly by build-config flags
+        assertNull(extractClubInviteCode("https://staging.acekicker.app/join/ABCD2345", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ABCD2345", extractClubInviteCode("https://staging.acekicker.app/join/ABCD2345", allowStaging = true, allowLocalHttp = false))
+        assertNull(extractTableRoomCode("http://127.0.0.1:8443/t/ROOM99", allowStaging = false, allowLocalHttp = false))
+        assertEquals("ROOM99", extractTableRoomCode("http://127.0.0.1:8443/t/ROOM99", allowStaging = false, allowLocalHttp = true))
+    }
+}

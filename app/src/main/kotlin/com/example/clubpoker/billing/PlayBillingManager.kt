@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
 
 val PLAY_BILLING_SKUS: List<String> = listOf(
     "pack_starter_10",
@@ -90,10 +91,25 @@ internal data class PlayPurchaseUpdate(
     val purchases: List<PlayPurchaseRecord>,
 )
 
+/**
+ * Derives a deterministic, privacy-preserving Google Play `obfuscatedAccountId`
+ * (64 lowercase hex chars, SHA-256 of `"acekicker:user:$userId"`).
+ */
+fun deriveObfuscatedAccountId(userId: Long): String {
+    require(userId > 0L) { "userId must be positive to derive obfuscatedAccountId" }
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("acekicker:user:$userId".toByteArray(Charsets.UTF_8))
+    return digest.joinToString(separator = "") { byte -> "%02x".format(byte) }
+}
+
 internal interface PlayBillingGateway {
     suspend fun ensureConnected(): PlayBillingOpResult
     suspend fun queryProductDetails(skus: List<String>): PlayQueryProductsResult
-    suspend fun launchBillingFlow(activity: Activity, sku: String): PlayBillingOpResult
+    suspend fun launchBillingFlow(
+        activity: Activity,
+        sku: String,
+        obfuscatedAccountId: String,
+    ): PlayBillingOpResult
     suspend fun queryInAppPurchases(): PlayQueryPurchasesResult
     suspend fun consumePurchase(purchaseToken: String): PlayBillingOpResult
     fun setPurchaseUpdateHandler(handler: (PlayPurchaseUpdate) -> Unit)
@@ -204,7 +220,11 @@ internal class AndroidPlayBillingGateway(
         )
     }
 
-    override suspend fun launchBillingFlow(activity: Activity, sku: String): PlayBillingOpResult {
+    override suspend fun launchBillingFlow(
+        activity: Activity,
+        sku: String,
+        obfuscatedAccountId: String,
+    ): PlayBillingOpResult {
         val details = cachedDetails[sku]
             ?: return PlayBillingOpResult(
                 responseCode = BillingClient.BillingResponseCode.ITEM_UNAVAILABLE,
@@ -215,6 +235,7 @@ internal class AndroidPlayBillingGateway(
             .build()
         val flowParams = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productDetailsParams))
+            .setObfuscatedAccountId(obfuscatedAccountId)
             .build()
         val res = billingClient.launchBillingFlow(activity, flowParams)
         return PlayBillingOpResult(res.responseCode, res.debugMessage)
@@ -335,20 +356,21 @@ class GooglePlayBillingManager internal constructor(
         session: UserSession,
         sku: String,
     ): StorePurchaseResult {
-        return launchPurchaseWithLauncher(session, sku) {
-            gateway.launchBillingFlow(activity, sku)
+        return launchPurchaseWithLauncher(session, sku) { targetSku, obfuscatedAccountId ->
+            gateway.launchBillingFlow(activity, targetSku, obfuscatedAccountId)
         }
     }
 
     internal suspend fun launchPurchaseWithLauncher(
         session: UserSession,
         sku: String,
-        flowLauncher: suspend (String) -> PlayBillingOpResult,
+        flowLauncher: suspend (sku: String, obfuscatedAccountId: String) -> PlayBillingOpResult,
     ): StorePurchaseResult {
         latestSession = session
         if (!isAuthenticatedSession(session)) {
             return StorePurchaseResult.Error("Sign in and confirm age 18+ before purchasing.")
         }
+        val obfuscatedAccountId = deriveObfuscatedAccountId(session.userId)
 
         val conn = gateway.ensureConnected()
         if (conn.responseCode != BillingClient.BillingResponseCode.OK) {
@@ -373,7 +395,7 @@ class GooglePlayBillingManager internal constructor(
         }
 
         return try {
-            val launchRes = flowLauncher(sku)
+            val launchRes = flowLauncher(sku, obfuscatedAccountId)
             when (launchRes.responseCode) {
                 BillingClient.BillingResponseCode.OK -> {
                     val update = withTimeoutOrNull(180_000L) { deferred.await() }

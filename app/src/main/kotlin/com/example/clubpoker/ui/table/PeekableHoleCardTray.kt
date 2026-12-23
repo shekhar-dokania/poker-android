@@ -320,12 +320,17 @@ internal fun HandStrengthPill(
     label: String,
     modifier: Modifier = Modifier,
 ) {
+    val pillShape = RoundedCornerShape(999.dp)
     Box(
         modifier = modifier
             .testTag("table_hand_strength_pill")
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xD90A1C15))
-            .border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+            .graphicsLayer {
+                shadowElevation = 8.dp.toPx()
+                shape = pillShape
+                clip = true
+            }
+            .background(Color(0xE6071711), pillShape)
+            .border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), pillShape)
             .padding(horizontal = 10.dp, vertical = 2.5.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -362,6 +367,7 @@ fun PeekableHoleCardTray(
     cardSpacing: Dp? = null,
     fanAngleDeg: Float? = null,
     showPeekHint: Boolean = true,
+    handStrengthLabel: String? = null,
     selectableForShow: Boolean = false,
     selectedShowMask: Int = 0,
     alreadyShownMask: Int = 0,
@@ -693,7 +699,7 @@ fun PeekableHoleCardTray(
                             rotationZ = if (muckOffsetY.value < -20f) (muckOffsetY.value / 18f).coerceIn(-12f, 0f) else 0f
                             alpha = muckAlpha.value
                         }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(cardSpacing ?: if (isTwoCard) 8.dp else 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -772,6 +778,21 @@ fun PeekableHoleCardTray(
                             }
                         }
                     }
+                }
+
+                // Hand strength pill overlaid at bottom center ON TOP of cards (matches iOS PeekableHoleCardTrayView)
+                val cardsRevealed = !hideByDefault ||
+                    peekProgress.value > 0.35f ||
+                    forcedRevealedIndices.isNotEmpty() ||
+                    alreadyShownMask != 0
+                if (!handStrengthLabel.isNullOrBlank() && cardsRevealed && !muckDragging) {
+                    HandStrengthPill(
+                        label = handStrengthLabel,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset(y = 4.dp)
+                            .zIndex(20f),
+                    )
                 }
             }
 

@@ -1,6 +1,8 @@
 package com.example.clubpoker.data
 
+import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.proto.PokerCard
+import java.net.URI
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -271,31 +273,97 @@ fun resolveNotificationDeepLink(
     else -> NotificationDeepLinkTarget.OpenLobby
 }
 
+private val CUSTOM_DEEP_LINK_SCHEMES = setOf("clubpoker", "acekicker")
+private val PROD_DEEP_LINK_HOSTS = setOf("acekicker.app", "api.acekicker.app")
+private val STAGING_DEEP_LINK_HOSTS = setOf("staging.acekicker.app", "staging-api.acekicker.app")
+private val DEBUG_LOCAL_HTTP_HOSTS = setOf("127.0.0.1", "localhost", "10.0.2.2")
+
+private val SHARED_HAND_SLUG_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+private val TOURNAMENT_CODE_REGEX = Regex("^[A-Za-z0-9_-]{4,32}$")
+private val TABLE_CODE_REGEX = Regex("^[A-Za-z0-9_-]{1,32}$")
+
 /**
- * Extracts an 8-char invite code from a raw code or a shared URL
- * (`.../join/ABCD1234`, `clubpoker://join/ABCD1234`, `/c/ABCD1234`).
+ * Validates whether a deep-link host/scheme pair is on the Ace Kicker allowlist (SEC-27).
+ * Rejects non-HTTPS production hosts, lookalike domains (`acekicker.app.evil.com`),
+ * and restricts staging/loopback hosts to matching build configurations.
  */
-fun extractClubInviteCode(raw: String): String? {
+fun isAllowedDeepLinkHost(
+    scheme: String?,
+    host: String?,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): Boolean {
+    val normScheme = scheme?.lowercase(Locale.US) ?: return false
+    val normHost = host?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return false
+    if (normHost.endsWith('.')) return false
+    return when (normScheme) {
+        "https" -> normHost in PROD_DEEP_LINK_HOSTS || (allowStaging && normHost in STAGING_DEEP_LINK_HOSTS)
+        "http" -> allowLocalHttp && normHost in DEBUG_LOCAL_HTTP_HOSTS
+        else -> false
+    }
+}
+
+private fun parseAllowedDeepLinkUri(
+    raw: String,
+    allowStaging: Boolean,
+    allowLocalHttp: Boolean,
+): URI? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.contains('\\') || trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+        return null
+    }
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+    if (uri.rawUserInfo != null) return null
+    val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
+    if (scheme in CUSTOM_DEEP_LINK_SCHEMES) {
+        if (uri.host.isNullOrBlank() || uri.port != -1) return null
+        return uri
+    }
+    if (!isAllowedDeepLinkHost(scheme, uri.host, allowStaging, allowLocalHttp)) return null
+    if (scheme == "https" && uri.port != -1 && uri.port != 443) return null
+    return uri
+}
+
+/**
+ * Extracts an 8-char invite code from a raw code or a shared URL on an allowlisted host
+ * (`https://acekicker.app/join/ABCD1234`, `clubpoker://join/ABCD1234`, `acekicker://join/ABCD1234`, `/c/ABCD1234`).
+ */
+fun extractClubInviteCode(
+    raw: String,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): String? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
     val candidate = when {
-        trimmed.contains("/join/", ignoreCase = true) ->
-            trimmed.substringAfterLast("/join/").substringBefore('?').substringBefore('#').trim('/')
-        trimmed.contains("/c/", ignoreCase = true) ->
-            trimmed.substringAfterLast("/c/").substringBefore('?').substringBefore('#').trim('/')
+        trimmed.contains("://") -> {
+            val uri = parseAllowedDeepLinkUri(trimmed, allowStaging, allowLocalHttp) ?: return null
+            val scheme = uri.scheme.lowercase(Locale.US)
+            if (scheme in CUSTOM_DEEP_LINK_SCHEMES) {
+                val host = uri.host?.lowercase(Locale.US)
+                if (host != "join" && host != "c") return null
+                uri.rawPath?.trim('/') ?: return null
+            } else {
+                val path = uri.rawPath.orEmpty()
+                when {
+                    path.startsWith("/join/", ignoreCase = true) -> path.substring(6).trim('/')
+                    path.startsWith("/c/", ignoreCase = true) -> path.substring(3).trim('/')
+                    else -> return null
+                }
+            }
+        }
+        trimmed.startsWith("/join/", ignoreCase = true) ->
+            trimmed.substring(6).substringBefore('?').substringBefore('#').trim('/')
+        trimmed.startsWith("/c/", ignoreCase = true) ->
+            trimmed.substring(3).substringBefore('?').substringBefore('#').trim('/')
         else -> trimmed
     }
     return if (candidate.length == 8 && candidate.all { it.isLetterOrDigit() }) {
-        candidate.uppercase()
+        candidate.uppercase(Locale.US)
     } else {
         null
     }
 }
-
-private val SHARED_HAND_LINK_REGEX = Regex(
-    pattern = """^(?:clubpoker://h/|https?://[^?#]+/h/)([A-Za-z0-9_-]{1,64})/?(?:[?#].*)?$""",
-    option = RegexOption.IGNORE_CASE,
-)
 
 /**
  * Maps API hostnames to their public non-API web share domain (`acekicker.app` / `staging.acekicker.app`)
@@ -314,55 +382,81 @@ fun canonicalShareBaseUrl(rawUrl: String, overrideBaseUrl: String? = null): Stri
 }
 
 /**
- * Extracts a shared hand slug from a `/h/{slug}` deep link URL
- * (`clubpoker://h/<slug>` or `https?://.../h/<slug>`).
+ * Extracts a shared hand slug from a `/h/{slug}` deep link URL on an allowlisted host
+ * (`clubpoker://h/<slug>`, `acekicker://h/<slug>`, or `https://acekicker.app/h/<slug>`).
  */
-fun extractSharedHandSlug(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
-    val match = SHARED_HAND_LINK_REGEX.matchEntire(trimmed) ?: return null
-    return match.groupValues[1].takeIf { it.isNotEmpty() }
+fun extractSharedHandSlug(
+    raw: String,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): String? {
+    val uri = parseAllowedDeepLinkUri(raw, allowStaging, allowLocalHttp) ?: return null
+    val scheme = uri.scheme.lowercase(Locale.US)
+    val rawSlug = if (scheme in CUSTOM_DEEP_LINK_SCHEMES) {
+        if (!uri.host.equals("h", ignoreCase = true)) return null
+        uri.rawPath?.trim('/') ?: return null
+    } else {
+        val path = uri.rawPath.orEmpty()
+        if (!path.startsWith("/h/", ignoreCase = true)) return null
+        path.substring(3).trim('/')
+    }
+    return rawSlug.takeIf { SHARED_HAND_SLUG_REGEX.matches(it) }
 }
 
 /**
  * Extracts a numeric hand ID from a `/h/{handId}` deep link URL when the slug is purely numeric.
  */
-fun extractSharedHandId(raw: String): Long? =
-    extractSharedHandSlug(raw)?.toLongOrNull()?.takeIf { it > 0L }
-
-private val TOURNAMENT_DEEP_LINK_REGEX = Regex(
-    pattern = """^(?:clubpoker://tourney/|https?://[^?#]+/tourney/)([A-Za-z0-9_-]{4,32})/?(?:[?#].*)?$""",
-    option = RegexOption.IGNORE_CASE,
-)
+fun extractSharedHandId(
+    raw: String,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): Long? = extractSharedHandSlug(raw, allowStaging, allowLocalHttp)?.toLongOrNull()?.takeIf { it > 0L }
 
 /**
- * Extracts a tournament invite code from a shareable tournament link
- * (`https://<host>/tourney/<CODE>`, `clubpoker://tourney/<CODE>`).
+ * Extracts a tournament invite code from a shareable tournament link on an allowlisted host
+ * (`https://acekicker.app/tourney/<CODE>`, `clubpoker://tourney/<CODE>`, `acekicker://tourney/<CODE>`).
  */
-fun extractTournamentInviteCode(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
-    val match = TOURNAMENT_DEEP_LINK_REGEX.matchEntire(trimmed) ?: return null
-    val candidate = match.groupValues[1].trim()
-    return candidate.takeIf { it.isNotEmpty() }?.uppercase()
+fun extractTournamentInviteCode(
+    raw: String,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): String? {
+    val uri = parseAllowedDeepLinkUri(raw, allowStaging, allowLocalHttp) ?: return null
+    val scheme = uri.scheme.lowercase(Locale.US)
+    val rawCode = if (scheme in CUSTOM_DEEP_LINK_SCHEMES) {
+        if (!uri.host.equals("tourney", ignoreCase = true)) return null
+        uri.rawPath?.trim('/') ?: return null
+    } else {
+        val path = uri.rawPath.orEmpty()
+        if (!path.startsWith("/tourney/", ignoreCase = true)) return null
+        path.substring(9).trim('/')
+    }
+    return rawCode.takeIf { TOURNAMENT_CODE_REGEX.matches(it) }?.uppercase(Locale.US)
 }
 
-private val TABLE_DEEP_LINK_REGEX = Regex(
-    pattern = """^(?:clubpoker://(?:t|table)/|https?://[^?#]+/t/)([A-Za-z0-9_-]{1,32})/?(?:[?#].*)?$""",
-    option = RegexOption.IGNORE_CASE,
-)
-
 /**
- * Extracts a table room code or table ID from a table deep link
- * (`https://<host>/t/<CODE>`, `clubpoker://t/<CODE>`, `clubpoker://table/<CODE>`).
+ * Extracts a table room code or table ID from a table deep link on an allowlisted host
+ * (`https://acekicker.app/t/<CODE>`, `clubpoker://t/<CODE>`, `clubpoker://table/<CODE>`, `acekicker://t/<CODE>`).
  */
-fun extractTableRoomCode(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
-    val match = TABLE_DEEP_LINK_REGEX.matchEntire(trimmed) ?: return null
-    val candidate = match.groupValues[1].trim()
-    return candidate.takeIf { it.isNotEmpty() && it.all { ch -> ch.isLetterOrDigit() } }?.uppercase()
-        ?: candidate.takeIf { it.isNotEmpty() }
+fun extractTableRoomCode(
+    raw: String,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): String? {
+    val uri = parseAllowedDeepLinkUri(raw, allowStaging, allowLocalHttp) ?: return null
+    val scheme = uri.scheme.lowercase(Locale.US)
+    val rawCode = if (scheme in CUSTOM_DEEP_LINK_SCHEMES) {
+        val host = uri.host?.lowercase(Locale.US)
+        if (host != "t" && host != "table") return null
+        uri.rawPath?.trim('/') ?: return null
+    } else {
+        val path = uri.rawPath.orEmpty()
+        if (!path.startsWith("/t/", ignoreCase = true)) return null
+        path.substring(3).trim('/')
+    }
+    if (!TABLE_CODE_REGEX.matches(rawCode)) return null
+    return rawCode.takeIf { it.all { ch -> ch.isLetterOrDigit() } }?.uppercase(Locale.US)
+        ?: rawCode
 }
 
 data class SeatPlayerResult(
@@ -651,12 +745,30 @@ fun formatCombinedLedgerShareText(data: CombinedLedgerResponse): String = buildS
     append("Shared from Ace Kicker")
 }
 
+private val CSV_FORMULA_PREFIXES = charArrayOf('=', '+', '-', '@', '\t', '\r')
+
+/**
+ * Encodes a string cell for RFC 4180 CSV export with OWASP spreadsheet formula
+ * neutralization (prefixing values starting with `=`, `+`, `-`, `@`, `\t`, or `\r`
+ * with `'`, and quoting values containing `,`, `"`, `\n`, or `\r`) (SEC-31).
+ */
+fun escapeCsvCell(raw: String): String {
+    val neutralized = if (raw.isNotEmpty() && raw[0] in CSV_FORMULA_PREFIXES) {
+        "'$raw"
+    } else {
+        raw
+    }
+    return if (neutralized.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+        "\"${neutralized.replace("\"", "\"\"")}\""
+    } else {
+        neutralized
+    }
+}
+
 fun formatCombinedLedgerCsv(data: CombinedLedgerResponse): String = buildString {
-    fun esc(s: String): String =
-        if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"${s.replace("\"", "\"\"")}\"" else s
     appendLine("Player,Tables Played,Hands Played,Buy-In,Out,Net")
     data.rows.sortedByDescending { it.netDelta }.forEach { r ->
-        appendLine("${esc(r.displayName)},${r.tablesPlayed},${r.handsPlayed},${r.chipsIn},${r.chipsOut},${r.netDelta}")
+        appendLine("${escapeCsvCell(r.displayName)},${r.tablesPlayed},${r.handsPlayed},${r.chipsIn},${r.chipsOut},${r.netDelta}")
     }
     val poolChips = data.totalClubPoolChips ?: 0L
     if (poolChips > 0L) {
@@ -2718,14 +2830,12 @@ fun formatTournamentResultsShareText(
 }
 
 fun formatTournamentResultsCsv(results: TournamentResultsResponse): String = buildString {
-    fun esc(s: String): String =
-        if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"${s.replace("\"", "\"\"")}\"" else s
     appendLine("Rank,Player,Status,Chip Prize,Bounties Won,Knockouts,Entries,Rebuys,Add-on")
     results.rankings
         .sortedWith(compareBy<TournamentRankingRow> { it.finishRank ?: Int.MAX_VALUE }.thenBy { it.displayName.lowercase(Locale.US) })
         .forEach { r ->
             appendLine(
-                "${r.finishRank ?: ""},${esc(r.displayName)},${r.status.label},${r.payoutChips},${r.bountiesWonChips},${r.knockouts},${r.entryCount},${r.rebuyCount},${if (r.addonTaken) "Yes" else "No"}",
+                "${r.finishRank ?: ""},${escapeCsvCell(r.displayName)},${escapeCsvCell(r.status.label)},${r.payoutChips},${r.bountiesWonChips},${r.knockouts},${r.entryCount},${r.rebuyCount},${if (r.addonTaken) "Yes" else "No"}",
             )
         }
     if (results.isDirector) {

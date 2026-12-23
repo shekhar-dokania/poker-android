@@ -419,7 +419,7 @@ data class TableUiState(
         get() = allowUtgStraddle || allowMississippiStraddle
 
     val isFundingOwner: Boolean
-        get() = ownerId != null && ownerId == heroUserId
+        get() = !isQuickSeat && ownerId != null && ownerId > 0L && ownerId == heroUserId
 
     val canManageTable: Boolean
         get() = !isQuickSeat && (canTerminate || isFundingOwner)

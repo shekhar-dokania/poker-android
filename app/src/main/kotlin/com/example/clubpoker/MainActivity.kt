@@ -394,19 +394,24 @@ class MainActivity : ComponentActivity() {
                 pendingE2eServerUrlState.value = e2eUrl
             }
         }
-        extractLongExtra(
-            safeIntent,
-            ClubPokerPushManager.EXTRA_NOTIF_NOTIFICATION_ID,
-            "notification_id",
-        )?.let { pendingNotifIdState.value = it }
-        val notifKind = safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
-            ?: safeIntent.getStringExtra("kind")
-        if (!notifKind.isNullOrBlank()) {
-            val clubId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, "club_id")
-            val tableId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, "table_id")
-            val tournamentId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TOURNAMENT_ID, "tournament_id")
-            pendingNotifLinkState.value = resolveNotificationDeepLink(notifKind, clubId, tableId, tournamentId)
-            return
+        val isTrustedNotifIntent = ClubPokerPushManager.isTrustedNotificationIntent(
+            safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_INTERNAL_NONCE),
+        )
+        if (isTrustedNotifIntent) {
+            extractLongExtra(
+                safeIntent,
+                ClubPokerPushManager.EXTRA_NOTIF_NOTIFICATION_ID,
+                "notification_id",
+            )?.let { pendingNotifIdState.value = it }
+            val notifKind = safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
+                ?: safeIntent.getStringExtra("kind")
+            if (!notifKind.isNullOrBlank()) {
+                val clubId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, "club_id")
+                val tableId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, "table_id")
+                val tournamentId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TOURNAMENT_ID, "tournament_id")
+                pendingNotifLinkState.value = resolveNotificationDeepLink(notifKind, clubId, tableId, tournamentId)
+                return
+            }
         }
         val dataUri = safeIntent.data ?: return
         val uriText = dataUri.toString()

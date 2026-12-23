@@ -790,7 +790,6 @@ class PokerWebSocketClient(
         fun toTournamentObserverUrl(
             baseUrl: String,
             tournamentId: Long,
-            authJwt: String,
             inviteCode: String? = null,
         ): String {
             val trimmed = baseUrl.trim().trimEnd('/')
@@ -801,18 +800,17 @@ class PokerWebSocketClient(
                 trimmed.startsWith("ws://", ignoreCase = true) -> "ws://" + trimmed.substring(5)
                 else -> "wss://$trimmed"
             }
-            val encodedToken = URLEncoder.encode(authJwt.trim(), Charsets.UTF_8.name())
-                .replace("+", "%20")
             val invParam = inviteCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 "&invite_code=${URLEncoder.encode(it.uppercase(), Charsets.UTF_8.name())}"
             }.orEmpty()
-            return "$wsBase/ws?tournament_id=$tournamentId&token=$encodedToken$invParam"
+            return "$wsBase/ws?tournament_id=$tournamentId$invParam"
         }
     }
 }
 
 /**
- * Lightweight authenticated observer socket for `/ws?tournament_id=<id>&token=<jwt>`.
+ * Lightweight authenticated observer socket for `/ws?tournament_id=<id>`.
+ * Authenticates via the `Authorization: Bearer <jwt>` header (never in the URL query string).
  * Receives UTF-8 JSON `TournamentWsEnvelope` text frames without sending binary table frames.
  */
 class TournamentLobbyWsClient(
@@ -849,7 +847,7 @@ class TournamentLobbyWsClient(
         reconnectJob?.cancel()
         socket?.close(1000, "Reopening")
         if (closed || baseUrl.isBlank() || tournamentId <= 0L || authJwt.isBlank()) return
-        val url = PokerWebSocketClient.toTournamentObserverUrl(baseUrl, tournamentId, authJwt, inviteCode)
+        val url = PokerWebSocketClient.toTournamentObserverUrl(baseUrl, tournamentId, inviteCode)
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${authJwt.trim()}")

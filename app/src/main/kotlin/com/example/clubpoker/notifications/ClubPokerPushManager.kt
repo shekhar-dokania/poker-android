@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
+import java.util.UUID
 
 object ClubPokerPushManager {
     const val CHANNEL_CLUB_GAMES = "club_games"
@@ -24,10 +26,29 @@ object ClubPokerPushManager {
     const val EXTRA_NOTIF_TABLE_ID = "notif_table_id"
     const val EXTRA_NOTIF_TOURNAMENT_ID = "notif_tournament_id"
     const val EXTRA_NOTIF_NOTIFICATION_ID = "notif_notification_id"
+    const val EXTRA_NOTIF_INTERNAL_NONCE = "notif_internal_nonce"
 
     private const val PREFS_NAME = "club_poker_push_state"
     private const val KEY_LAST_FCM_TOKEN = "last_fcm_token"
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val processIntentNonce: String = UUID.randomUUID().toString()
+
+    fun internalIntentNonce(): String = processIntentNonce
+
+    /**
+     * Constant-time check verifying that notification-tap intent extras originated
+     * from this app's own `PendingIntent` builder rather than an external app (SEC-27).
+     */
+    fun isTrustedNotificationIntent(
+        suppliedNonce: String?,
+        expectedNonce: String = processIntentNonce,
+    ): Boolean {
+        if (suppliedNonce.isNullOrEmpty() || expectedNonce.isEmpty()) return false
+        return MessageDigest.isEqual(
+            expectedNonce.toByteArray(Charsets.UTF_8),
+            suppliedNonce.toByteArray(Charsets.UTF_8),
+        )
+    }
 
     fun ensureNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

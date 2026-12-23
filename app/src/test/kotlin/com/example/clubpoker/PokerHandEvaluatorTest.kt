@@ -62,7 +62,7 @@ class PokerHandEvaluatorTest {
         )
         assertNotNull(highCard)
         assertEquals(HandRank.HIGH_CARD, highCard!!.rank)
-        assertEquals("Ace-High", highCard.label)
+        assertEquals("Ace-High • K", highCard.label)
 
         // 2. One Pair
         val onePair = PokerHandEvaluator.evaluate(
@@ -71,7 +71,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.ONE_PAIR, onePair!!.rank)
-        assertEquals("Pair of Kings", onePair.label)
+        assertEquals("Pair of Kings • Q", onePair.label)
 
         // 3. Two Pair
         val twoPair = PokerHandEvaluator.evaluate(
@@ -89,7 +89,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.THREE_OF_A_KIND, trips!!.rank)
-        assertEquals("Three of a Kind", trips.label)
+        assertEquals("Set of Queens", trips.label)
 
         // 5. Straight
         val straight = PokerHandEvaluator.evaluate(
@@ -98,7 +98,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.STRAIGHT, straight!!.rank)
-        assertEquals("Straight", straight.label)
+        assertEquals("Nine-High Straight", straight.label)
 
         // 6. Flush
         val flush = PokerHandEvaluator.evaluate(
@@ -107,7 +107,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.FLUSH, flush!!.rank)
-        assertEquals("Flush", flush.label)
+        assertEquals("Ace-High Flush", flush.label)
 
         // 7. Full House
         val fullHouse = PokerHandEvaluator.evaluate(
@@ -116,7 +116,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.FULL_HOUSE, fullHouse!!.rank)
-        assertEquals("Full House", fullHouse.label)
+        assertEquals("Jacks over Eights", fullHouse.label)
 
         // 8. Four of a Kind
         val quads = PokerHandEvaluator.evaluate(
@@ -125,7 +125,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.FOUR_OF_A_KIND, quads!!.rank)
-        assertEquals("Four of a Kind", quads.label)
+        assertEquals("Quad Nines", quads.label)
 
         // 9. Straight Flush
         val straightFlush = PokerHandEvaluator.evaluate(
@@ -166,7 +166,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.STRAIGHT, wheel!!.rank)
-        assertEquals("Straight", wheel.label)
+        assertEquals("Five-High Straight", wheel.label)
 
         val sixHigh = PokerHandEvaluator.evaluate(
             holeCards = cards("6s", "2d"),
@@ -190,7 +190,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )
         assertEquals(HandRank.HIGH_CARD, nonWrap!!.rank)
-        assertEquals("Ace-High", nonWrap.label)
+        assertEquals("Ace-High • K", nonWrap.label)
     }
 
     @Test
@@ -202,7 +202,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.PLO4,
         )
         assertEquals(HandRank.HIGH_CARD, notFlush!!.rank)
-        assertEquals("Ace-High", notFlush.label)
+        assertEquals("Ace-High • K", notFlush.label)
 
         // Contrast: 2 spades in hand + 3 spades on board IS a flush in PLO4.
         val realFlush = PokerHandEvaluator.evaluate(
@@ -211,7 +211,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.PLO4,
         )
         assertEquals(HandRank.FLUSH, realFlush!!.rank)
-        assertEquals("Flush", realFlush.label)
+        assertEquals("Ace-High Flush", realFlush.label)
 
         // Trap 2: 4-of-a-kind on board + 0 matching cards in hand is NOT quads in PLO4.
         val notQuads = PokerHandEvaluator.evaluate(
@@ -220,7 +220,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.PLO4,
         )
         assertEquals(HandRank.THREE_OF_A_KIND, notQuads!!.rank)
-        assertEquals("Three of a Kind", notQuads.label)
+        assertEquals("Board Sevens • A-K", notQuads.label)
 
         // Pocket Aces + quads on board -> Full House (AA + 777), still NOT quads.
         val fullHouseNotQuads = PokerHandEvaluator.evaluate(
@@ -229,7 +229,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.PLO4,
         )
         assertEquals(HandRank.FULL_HOUSE, fullHouseNotQuads!!.rank)
-        assertEquals("Full House", fullHouseNotQuads.label)
+        assertEquals("Sevens over Aces", fullHouseNotQuads.label)
 
         // Trap 3: Straight on board + broadway hole cards is NOT a straight in PLO4.
         val notStraight = PokerHandEvaluator.evaluate(
@@ -291,7 +291,72 @@ class PokerHandEvaluatorTest {
             boardB = emptyList(),
             variant = GameVariant.NLH,
         )
-        assertEquals("Flush", singleOnly)
+        assertEquals("Ace-High Flush", singleOnly)
+    }
+
+    @Test
+    fun kickerAndBoardPairEdgeLabels() {
+        // User's PLO4 scenario: pair of sixes on board, hero holds Q-J
+        assertEquals(
+            "Board Sixes • Q-J",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("Qs", "Jh", "8s", "4c"),
+                boardA = cards("6c", "6d", "2h"),
+                variant = GameVariant.PLO4,
+            ),
+        )
+        // PLO4 paired board with stronger vs weaker hero kickers
+        assertEquals(
+            "Board Sixes • A-Q",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("As", "Qd", "5h", "4c"),
+                boardA = cards("6c", "6d", "Kh", "8s", "2c"),
+                variant = GameVariant.PLO4,
+            ),
+        )
+        assertEquals(
+            "Board Sixes • 5-4",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("3s", "2d", "5h", "4c"),
+                boardA = cards("6c", "6d", "Kh", "9s", "8c"),
+                variant = GameVariant.PLO4,
+            ),
+        )
+        // PLO4 board trips trap (quads on board) shows hero's kickers
+        assertEquals(
+            "Board Aces • 9-8",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("9d", "8d", "7h", "6h"),
+                boardA = cards("Ac", "Ad", "Ah", "As", "2c"),
+                variant = GameVariant.PLO4,
+            ),
+        )
+        // NLH paired board vs trips vs pocket pair
+        assertEquals(
+            "Trips • Sixes • A",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("6s", "Ad"),
+                boardA = cards("6c", "6d", "Kh"),
+                variant = GameVariant.NLH,
+            ),
+        )
+        assertEquals(
+            "Pocket Eights",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("8s", "8h"),
+                boardA = cards("Kd", "7h", "4s"),
+                variant = GameVariant.NLH,
+            ),
+        )
+        // NLH playing the board has zero hero kickers
+        assertEquals(
+            "Ace-High",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("3s", "2h"),
+                boardA = cards("As", "Kd", "Qc", "9h", "7d"),
+                variant = GameVariant.NLH,
+            ),
+        )
     }
 
     @Test
@@ -307,5 +372,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )!!
         assertTrue(aceKicker > queenKicker)
+        assertEquals("Pair of Kings • A", aceKicker.label)
+        assertEquals("Pair of Kings • Q", queenKicker.label)
     }
 }

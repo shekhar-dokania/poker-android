@@ -60,7 +60,11 @@ class PlayBillingManagerTest {
             return productsResult
         }
 
-        override suspend fun launchBillingFlow(activity: Activity, sku: String): PlayBillingOpResult =
+        override suspend fun launchBillingFlow(
+            activity: Activity,
+            sku: String,
+            obfuscatedAccountId: String,
+        ): PlayBillingOpResult =
             error("Use launchPurchaseWithLauncher in JVM unit tests")
 
         override suspend fun queryInAppPurchases(): PlayQueryPurchasesResult {
@@ -200,7 +204,7 @@ class PlayBillingManagerTest {
                 val res = offlineManager.launchPurchaseWithLauncher(
                     session = signedInSession("http://127.0.0.1:8443"),
                     sku = "pack_starter_10",
-                ) {
+                ) { _, _ ->
                     PlayBillingOpResult(BillingResponseCode.OK, "")
                 }
                 assertEquals(StorePurchaseResult.Unavailable, res)
@@ -234,10 +238,12 @@ class PlayBillingManagerTest {
             manager.queryProductDetails()
             gateway.events.clear()
 
+            val capturedAccountIds = CopyOnWriteArrayList<String>()
             val result = manager.launchPurchaseWithLauncher(
                 session = signedInSession(stub.baseUrl),
                 sku = "pack_regular_45",
-            ) { sku ->
+            ) { sku, obfuscatedAccountId ->
+                capturedAccountIds += obfuscatedAccountId
                 gateway.emitUpdate(
                     PlayPurchaseUpdate(
                         responseCode = BillingResponseCode.OK,
@@ -261,6 +267,10 @@ class PlayBillingManagerTest {
             assertEquals(4500L, resp.creditedCentiCredits)
             assertEquals(4900L, resp.newBalanceCentiCredits)
 
+            assertEquals(
+                listOf(com.example.clubpoker.billing.deriveObfuscatedAccountId(42L)),
+                capturedAccountIds.toList(),
+            )
             // Verify server receipt came strictly BEFORE consumeAsync
             assertEquals(
                 listOf("server_receipt:tok-gp-45", "consume:tok-gp-45"),
@@ -292,7 +302,7 @@ class PlayBillingManagerTest {
             val result = manager.launchPurchaseWithLauncher(
                 session = signedInSession(stub.baseUrl),
                 sku = "pack_starter_10",
-            ) { sku ->
+            ) { sku, _ ->
                 gateway.emitUpdate(
                     PlayPurchaseUpdate(
                         responseCode = BillingResponseCode.OK,
@@ -359,7 +369,7 @@ class PlayBillingManagerTest {
             val result = manager.launchPurchaseWithLauncher(
                 session = signedInSession(stub.baseUrl),
                 sku = "pack_club_125",
-            ) {
+            ) { _, _ ->
                 PlayBillingOpResult(BillingResponseCode.ITEM_ALREADY_OWNED, "Already owned")
             }
 
@@ -489,7 +499,7 @@ class PlayBillingManagerTest {
             val session = signedInSession(stub.baseUrl)
 
             val purchaseJob = async {
-                manager.launchPurchaseWithLauncher(session, "pack_starter_10") { sku ->
+                manager.launchPurchaseWithLauncher(session, "pack_starter_10") { sku, _ ->
                     gateway.emitUpdate(
                         PlayPurchaseUpdate(
                             responseCode = BillingResponseCode.OK,
@@ -539,7 +549,7 @@ class PlayBillingManagerTest {
             manager.queryProductDetails()
             val session = signedInSession(stub.baseUrl)
 
-            val pendingRes = manager.launchPurchaseWithLauncher(session, "pack_starter_10") { sku ->
+            val pendingRes = manager.launchPurchaseWithLauncher(session, "pack_starter_10") { sku, _ ->
                 gateway.emitUpdate(
                     PlayPurchaseUpdate(
                         responseCode = BillingResponseCode.OK,
@@ -558,7 +568,7 @@ class PlayBillingManagerTest {
             }
             assertEquals(StorePurchaseResult.Pending, pendingRes)
 
-            val cancelRes = manager.launchPurchaseWithLauncher(session, "pack_starter_10") {
+            val cancelRes = manager.launchPurchaseWithLauncher(session, "pack_starter_10") { _, _ ->
                 gateway.emitUpdate(
                     PlayPurchaseUpdate(
                         responseCode = BillingResponseCode.USER_CANCELED,

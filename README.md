@@ -23,4 +23,5 @@ Native Kotlin + Jetpack Compose client for **Ace Kicker: Poker with Friends** (`
 ## Notes
 
 - App Links (`android:autoVerify="true"`) are declared in `app/src/main/AndroidManifest.xml` for `acekicker.app` and `staging.acekicker.app`.
+- Security controls and Wave 2 hardening notes: see [`docs/SECURITY.md`](docs/SECURITY.md).
 - Do not commit unrelated dirty `.idea/deploymentTargetSelector.xml` changes.

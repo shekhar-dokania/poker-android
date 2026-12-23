@@ -93,11 +93,12 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://api.acekicker.app\"")
       buildConfigField("boolean", "ALLOW_ENV_SWITCH", "false")
       buildConfigField("String", "SENTRY_ENVIRONMENT", "\"production\"")
-      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+      signingConfig = signingConfigs.findByName("release")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     create("sandbox") {
@@ -129,6 +130,31 @@ android {
 
 kotlin {
   jvmToolchain(17)
+}
+
+gradle.taskGraph.whenReady {
+  val releaseSigningTaskPattern =
+    Regex("^(assemble|bundle|package|install|sign|validateSigning)(Release|Sandbox)(Bundle)?$")
+  val requestedReleaseTasks = allTasks.filter { task ->
+    task.project == project && releaseSigningTaskPattern.matches(task.name)
+  }
+  if (requestedReleaseTasks.isNotEmpty()) {
+    val storeFilePath = localProps.getProperty("UPLOAD_STORE_FILE", "")
+    val storePassword = localProps.getProperty("UPLOAD_STORE_PASSWORD", "")
+    val keyAlias = localProps.getProperty("UPLOAD_KEY_ALIAS", "upload")
+    val keyPassword = localProps.getProperty("UPLOAD_KEY_PASSWORD", "")
+    val hasValidKeystore = storeFilePath.isNotBlank() &&
+      file(storeFilePath).exists() &&
+      storePassword.isNotBlank() &&
+      keyAlias.isNotBlank() &&
+      keyPassword.isNotBlank()
+    if (!hasValidKeystore) {
+      throw GradleException(
+        "Missing release signing keystore credentials for ${requestedReleaseTasks.joinToString { it.path }}. " +
+          "Configure UPLOAD_STORE_FILE, UPLOAD_STORE_PASSWORD, UPLOAD_KEY_ALIAS, and UPLOAD_KEY_PASSWORD in local.properties.",
+      )
+    }
+  }
 }
 
 dependencies {

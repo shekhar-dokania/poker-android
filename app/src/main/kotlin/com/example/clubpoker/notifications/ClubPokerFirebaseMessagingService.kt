@@ -32,6 +32,7 @@ class ClubPokerFirebaseMessagingService : FirebaseMessagingService() {
 
         val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(ClubPokerPushManager.EXTRA_NOTIF_INTERNAL_NONCE, ClubPokerPushManager.internalIntentNonce())
             if (!kind.isNullOrBlank()) putExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND, kind)
             if (notificationId != null && notificationId > 0L) {
                 putExtra(ClubPokerPushManager.EXTRA_NOTIF_NOTIFICATION_ID, notificationId)

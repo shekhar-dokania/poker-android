@@ -1,5 +1,6 @@
 package com.example.clubpoker.data
 
+import com.example.clubpoker.BuildConfig
 import java.net.URI
 
 enum class ServerPreset(val label: String, val url: String?) {
@@ -12,7 +13,7 @@ enum class ServerPreset(val label: String, val url: String?) {
 
 object ServerEnvironment {
     const val LOCAL_URL = "http://127.0.0.1:8443"
-    const val MAC_LAN_URL = "http://192.168.1.158:8443"
+    val MAC_LAN_URL: String = if (BuildConfig.DEBUG) "http://192.168.1.158:8443" else ""
     const val FLY_URL = "https://api.acekicker.app"
     const val FLY_SANDBOX_URL = "https://staging-api.acekicker.app"
     const val PUBLIC_WEB_URL = "https://acekicker.app"
@@ -67,11 +68,11 @@ object ServerEnvironment {
 
     fun presetFor(rawUrl: String): ServerPreset {
         val norm = normalizeKey(rawUrl)
-        return when (norm) {
-            LOCAL_URL, "http://localhost:8443", "http://10.0.2.2:8443" -> ServerPreset.LOCAL
-            MAC_LAN_URL -> ServerPreset.LAN
-            FLY_URL -> ServerPreset.FLY
-            FLY_SANDBOX_URL -> ServerPreset.FLY_SANDBOX
+        return when {
+            norm == LOCAL_URL || norm == "http://localhost:8443" || norm == "http://10.0.2.2:8443" -> ServerPreset.LOCAL
+            BuildConfig.DEBUG && MAC_LAN_URL.isNotEmpty() && norm == normalizeKey(MAC_LAN_URL) -> ServerPreset.LAN
+            norm == normalizeKey(FLY_URL) -> ServerPreset.FLY
+            norm == normalizeKey(FLY_SANDBOX_URL) -> ServerPreset.FLY_SANDBOX
             else -> ServerPreset.CUSTOM
         }
     }

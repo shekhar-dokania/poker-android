@@ -147,6 +147,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
@@ -1249,6 +1250,7 @@ fun TableScreen(
             },
             isFundingOwner = state.isFundingOwner,
             canManageFloor = canManage,
+            isTournamentMode = state.inTournamentMode,
             isPaused = state.isPaused,
             canTogglePause = !(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner),
             onOpenRefill = {
@@ -1999,6 +2001,21 @@ private fun TableTopBar(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (state.isRoe) {
+                    Text(
+                        text = "ROE",
+                        color = PokerColors.Gold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .semantics { contentDescription = "Round of Each mixed game" }
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(PokerColors.Gold.copy(alpha = 0.16f))
+                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
                 if (state.isQuickSeat) {
                     Text(
                         text = "QUICK SEAT",
@@ -2025,7 +2042,11 @@ private fun TableTopBar(
                     else -> PokerColors.SignalPoor
                 }
                 Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(sigColor))
-                val compactVariant = formatTableHeaderVariant(state.isRoe, state.variant).replace(" • ", "/")
+                val compactVariant = if (state.isRoe) {
+                    "Now: ${state.variant.label}"
+                } else {
+                    state.variant.label
+                }
                 Text(
                     text = "$compactVariant · ${state.smallBlind}/${state.bigBlind}",
                     style = MaterialTheme.typography.labelSmall,
@@ -4546,7 +4567,6 @@ private fun HeroZone(
                 heroStatus = hero.status,
                 pendingAction = state.pendingActionMsgId != null,
             )
-            var cardPeekProgress by remember(state.handId) { mutableFloatStateOf(0f) }
             val handStrengthLabel = remember(
                 displayPrefs.showHandStrength,
                 hero.holeCards,
@@ -4566,9 +4586,6 @@ private fun HeroZone(
                 } else {
                     null
                 }
-            }
-            if (handStrengthLabel != null && (!hideCards || cardPeekProgress > 0.35f)) {
-                HandStrengthPill(label = handStrengthLabel)
             }
             val isPlo = hero.holeCards.size > 2
             PeekableHoleCardTray(
@@ -4593,9 +4610,7 @@ private fun HeroZone(
                 cardWidth = if (isPlo) 44.dp else 60.dp,
                 cardHeight = if (isPlo) 62.dp else 86.dp,
                 cardSpacing = if (isPlo) 3.dp else (-10).dp,
-                onCardInteractionChanged = { progress, _ ->
-                    cardPeekProgress = progress
-                },
+                handStrengthLabel = handStrengthLabel,
             )
         }
     }
@@ -5414,6 +5429,7 @@ private fun TableSettingsBottomSheet(
     onOpenRealFeltGuide: () -> Unit = {},
     isFundingOwner: Boolean = false,
     canManageFloor: Boolean = false,
+    isTournamentMode: Boolean = false,
     isPaused: Boolean = false,
     canTogglePause: Boolean = true,
     onOpenRefill: () -> Unit = {},
@@ -5638,7 +5654,9 @@ private fun TableSettingsBottomSheet(
                 onCheckedChange = onToggleHaptics,
             )
 
-            if (isFundingOwner || canManageFloor) {
+            val showCashFloorControls = canManageFloor && !isTournamentMode
+            val showPauseFloorControl = canManageFloor && canTogglePause && !isTournamentMode
+            if (isFundingOwner || showCashFloorControls || showPauseFloorControl) {
                 HorizontalDivider(color = PokerColors.TextMuted.copy(alpha = 0.16f))
                 Text(
                     text = "HOST & FLOOR",
@@ -5655,7 +5673,7 @@ private fun TableSettingsBottomSheet(
                         onClick = onOpenRefill,
                     )
                 }
-                if (canManageFloor) {
+                if (showCashFloorControls) {
                     if (canTogglePause) {
                         TableMenuActionRow(
                             title = if (isPaused) "Resume Table (Floor)" else "Pause Table (Floor)",
