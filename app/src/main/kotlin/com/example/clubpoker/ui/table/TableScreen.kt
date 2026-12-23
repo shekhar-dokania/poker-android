@@ -551,7 +551,7 @@ fun TableScreen(
                                     effectivePrefs.setDisplayInBigBlinds(next)
                                     displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
                                 },
-                                onTapEmptySeat = { seatIdx -> buyInSeatTarget = seatIdx },
+                                onTapEmptySeat = { seatIdx -> if (!state.inTournamentMode) buyInSeatTarget = seatIdx },
                                 onTapHeroSeat = { heroSeatActionsOpen = true },
                                 onTapOpponentSeat = { seat -> selectedManageSeat = seat },
                                 onDealNextHand = { viewModel.startHand() },
@@ -949,7 +949,7 @@ fun TableScreen(
 
     // Buy-In Modal Sheet
     val targetSeat = buyInSeatTarget
-    if (targetSeat != null) {
+    if (targetSeat != null && !state.inTournamentMode) {
         val nowMs = System.currentTimeMillis()
         val ratholeActive = state.viewerRatholeMinBuyin > 0L && state.viewerRatholeExpiresAtMs > nowMs
         val ratholeMin = if (ratholeActive) state.viewerRatholeMinBuyin else 0L
@@ -1266,7 +1266,7 @@ fun TableScreen(
         )
     }
 
-    if (buyinRequestsOpen && canManage) {
+    if (buyinRequestsOpen && canManage && !state.inTournamentMode) {
         BuyinRequestsBottomSheet(
             state = state,
             onRefresh = { viewModel.loadBuyinRequests() },
@@ -3116,7 +3116,11 @@ private fun PortraitPokerFelt(
                 }
             } else if (state.seatedCount < 2) {
                 Text(
-                    text = "Tap any '+ Sit' seat • Need 2+ players to deal",
+                    text = if (state.inTournamentMode) {
+                        if (state.tournamentFinishedEvent != null) "Tournament complete" else "Waiting for tournament players…"
+                    } else {
+                        "Tap any '+ Sit' seat • Need 2+ players to deal"
+                    },
                     color = PokerColors.TextMuted,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -3168,7 +3172,7 @@ private fun PortraitPokerFelt(
                         seatTopY = pos.top,
                         arenaWidth = wDp,
                         isHero = isHeroSeat,
-                        heroAlreadySeated = state.heroSeat != null,
+                        heroAlreadySeated = state.heroSeat != null || state.inTournamentMode,
                         canManage = canManage,
                         hasActiveActor = hasActiveActor,
                         isLeftSide = isLeftSide,
