@@ -77,7 +77,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.PlayCircleOutline
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -147,6 +147,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -1977,26 +1978,37 @@ private fun TableTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(PokerColors.SurfaceDark)
-            .padding(horizontal = 4.dp, vertical = 3.dp),
+            .padding(horizontal = 4.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Leave", tint = PokerColors.TextPrimary)
+        TableTopBarIconButton(onClick = onBack, width = 32.dp) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Leave",
+                tint = PokerColors.TextPrimary,
+                modifier = Modifier.size(20.dp),
+            )
         }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 4.dp),
+                .padding(start = 2.dp, end = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
                     text = state.tableName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(
+                        fontSize = 14.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    color = PokerColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -2005,35 +2017,45 @@ private fun TableTopBar(
                     Text(
                         text = "ROE",
                         color = PokerColors.Gold,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        style = TextStyle(
+                            fontSize = 8.5.sp,
+                            lineHeight = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 1,
                         modifier = Modifier
                             .semantics { contentDescription = "Round of Each mixed game" }
                             .clip(RoundedCornerShape(999.dp))
                             .background(PokerColors.Gold.copy(alpha = 0.16f))
                             .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
                     )
                 }
                 if (state.isQuickSeat) {
                     Text(
                         text = "QUICK SEAT",
                         color = PokerColors.Gold,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        style = TextStyle(
+                            fontSize = 8.5.sp,
+                            lineHeight = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(PokerColors.Gold.copy(alpha = 0.16f))
                             .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
                     )
                 }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val badge = state.connectivityBadge
                 val (toneColor, fillAlpha, borderAlpha) = when (badge.tone) {
@@ -2049,15 +2071,15 @@ private fun TableTopBar(
                         .clip(RoundedCornerShape(999.dp))
                         .background(toneColor.copy(alpha = fillAlpha))
                         .border(1.dp, toneColor.copy(alpha = borderAlpha), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(1.2.dp),
                     ) {
-                        val barHeights = listOf(4.5.dp, 7.dp, 9.5.dp)
+                        val barHeights = listOf(4.dp, 6.5.dp, 9.dp)
                         barHeights.forEachIndexed { idx, height ->
                             val barColor = if (idx + 1 <= badge.activeBars) {
                                 toneColor
@@ -2066,7 +2088,7 @@ private fun TableTopBar(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(width = 2.2.dp, height = height)
+                                    .size(width = 2.dp, height = height)
                                     .clip(RoundedCornerShape(1.dp))
                                     .background(barColor),
                             )
@@ -2075,11 +2097,16 @@ private fun TableTopBar(
                     Text(
                         text = badge.label,
                         color = toneColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.sp,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 1,
                         softWrap = false,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     )
                 }
                 val handPart = if (state.handId > 0L) "#${state.handId}" else ""
@@ -2096,8 +2123,14 @@ private fun TableTopBar(
                     .joinToString(" · ")
                 Text(
                     text = trailingMeta,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    fontSize = 10.5.sp,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.sp,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     color = PokerColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2109,19 +2142,24 @@ private fun TableTopBar(
         if (canManage && state.pendingBuyinRequestCount > 0) {
             Box(
                 modifier = Modifier
-                    .padding(end = 4.dp)
+                    .padding(end = 3.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0xFF7C2D12))
                     .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
                     .clickable { onOpenBuyinRequests() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Requests (${state.pendingBuyinRequestCount})",
                     color = PokerColors.Gold,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    style = TextStyle(
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -2129,7 +2167,7 @@ private fun TableTopBar(
         }
 
         val isHandSealed = state.fairnessHash.isNotBlank()
-        IconButton(onClick = onOpenFairness, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
+        TableTopBarIconButton(onClick = onOpenFairness, width = 29.dp) {
             Icon(
                 Icons.Default.VerifiedUser,
                 contentDescription = "Fair Deal & Hand Security",
@@ -2139,7 +2177,7 @@ private fun TableTopBar(
         }
 
         if (!state.isQuickSeat) {
-            IconButton(onClick = onShareCode, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
+            TableTopBarIconButton(onClick = onShareCode, width = 29.dp) {
                 Icon(
                     Icons.Default.Share,
                     contentDescription = "Share Table",
@@ -2149,22 +2187,49 @@ private fun TableTopBar(
             }
         }
 
-        IconButton(onClick = onOpenTableLedger, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
+        TableTopBarIconButton(onClick = onOpenTableLedger, width = 29.dp) {
             Icon(
-                Icons.Default.ReceiptLong,
+                Icons.AutoMirrored.Filled.ReceiptLong,
                 contentDescription = "Table Ledger",
                 tint = PokerColors.Gold,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(18.5.dp),
             )
         }
 
-        IconButton(onClick = onOpenHandHistory, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
-            Icon(Icons.Default.History, contentDescription = "Hand History", tint = PokerColors.Gold, modifier = Modifier.size(19.dp))
+        TableTopBarIconButton(onClick = onOpenHandHistory, width = 29.dp) {
+            Icon(
+                Icons.Default.History,
+                contentDescription = "Hand History",
+                tint = PokerColors.Gold,
+                modifier = Modifier.size(18.5.dp),
+            )
         }
 
-        IconButton(onClick = onOpenSettings, modifier = Modifier.size(width = 32.dp, height = 34.dp)) {
-            Icon(Icons.Default.Settings, contentDescription = "Table Settings", tint = PokerColors.TextPrimary, modifier = Modifier.size(19.dp))
+        TableTopBarIconButton(onClick = onOpenSettings, width = 29.dp) {
+            Icon(
+                Icons.Default.Settings,
+                contentDescription = "Table Settings",
+                tint = PokerColors.TextPrimary,
+                modifier = Modifier.size(18.5.dp),
+            )
         }
+    }
+}
+
+@Composable
+private fun TableTopBarIconButton(
+    onClick: () -> Unit,
+    width: androidx.compose.ui.unit.Dp,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(width = width, height = 36.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 

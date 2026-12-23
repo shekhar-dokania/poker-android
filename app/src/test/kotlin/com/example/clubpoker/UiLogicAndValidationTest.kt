@@ -858,4 +858,43 @@ class UiLogicAndValidationTest {
         assertEquals(ConnectivityTone.POOR, offline.tone)
         assertEquals("Offline, disconnected from table", offline.accessibilityLabel)
     }
+
+    @Test
+    fun testComputeReplayBlindSeatsExtractsSbBbAndOptionalStraddle() {
+        val withStraddle = com.example.clubpoker.data.HandReplayView(
+            handId = 1L,
+            tableId = 1L,
+            variant = "Nlh",
+            smallBlind = 10L,
+            bigBlind = 20L,
+            dealerSeat = 0,
+            totalPot = 70L,
+            boardA = emptyList(),
+            boardB = null,
+            rabbitHuntCards = emptyList(),
+            participants = emptyList(),
+            timeline = listOf(
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "Preflop", kind = "post_sb", seat = 1, amount = 10L),
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "Preflop", kind = "post_bb", seat = 2, amount = 20L),
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "Preflop", kind = "straddle", seat = 3, amount = 40L),
+            ),
+            anonymized = false,
+            textSummary = "",
+        )
+        val blindsWithStr = com.example.clubpoker.ui.history.computeReplayBlindSeats(withStraddle)
+        assertEquals(1, blindsWithStr.sbSeat)
+        assertEquals(2, blindsWithStr.bbSeat)
+        assertEquals(3, blindsWithStr.straddleSeat)
+
+        val noStraddle = withStraddle.copy(
+            timeline = listOf(
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "Preflop", kind = "post_sb", seat = 0, amount = 10L),
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "Preflop", kind = "post_bb", seat = 1, amount = 20L),
+            ),
+        )
+        val blindsNoStr = com.example.clubpoker.ui.history.computeReplayBlindSeats(noStraddle)
+        assertEquals(0, blindsNoStr.sbSeat)
+        assertEquals(1, blindsNoStr.bbSeat)
+        assertNull(blindsNoStr.straddleSeat)
+    }
 }

@@ -109,7 +109,9 @@ fun HandReplayScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val fourColorDeck = remember(context) { UserPreferencesStore(context).loadDisplayPrefs().fourColorDeck }
+    val displayPrefs = remember(context) { UserPreferencesStore(context).loadDisplayPrefs() }
+    val fourColorDeck = displayPrefs.fourColorDeck
+    val displayInBigBlinds = displayPrefs.displayInBigBlinds
     var replay by remember { mutableStateOf<HandReplayView?>(null) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -253,7 +255,7 @@ fun HandReplayScreen(
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + bottomOverlayPadding),
+                .padding(top = 14.dp, bottom = 14.dp + bottomOverlayPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (loading && replay == null) {
@@ -343,6 +345,7 @@ fun HandReplayScreen(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
                             .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(16.dp)),
                     ) {
                         Column(
@@ -544,17 +547,18 @@ fun HandReplayScreen(
                         }
                     }
 
-                    // 2. Visual Table Replay Arena
+                    // 2. Visual Table Replay Arena (full-width matching live TableScreen)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(360.dp),
+                            .height(420.dp),
                     ) {
                         ReplayPokerTable(
                             replay = r,
                             frame = frame,
                             heroUserId = session.userId,
                             fourColorDeck = fourColorDeck,
+                            displayInBigBlinds = displayInBigBlinds,
                         )
                     }
 
@@ -576,7 +580,8 @@ fun HandReplayScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -629,7 +634,8 @@ fun HandReplayScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -673,7 +679,9 @@ fun HandReplayScreen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
                     ) {
                         Column(
                             modifier = Modifier
@@ -791,10 +799,12 @@ fun HandReplayScreen(
 
                     // 4. Provably Fair Verification Card (post-hand SHA-256 commit-reveal)
                     if (r.fairness != null || r.seedCeremony != null) {
-                        ReplayFairnessCard(
-                            replay = r,
-                            fourColorDeck = fourColorDeck,
-                        )
+                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                            ReplayFairnessCard(
+                                replay = r,
+                                fourColorDeck = fourColorDeck,
+                            )
+                        }
                     }
 
                     // 5. Optional Collapsible Text Log
@@ -813,7 +823,9 @@ fun HandReplayScreen(
                         Card(
                             colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
                         ) {
                             Text(
                                 text = r.textSummary.ifBlank { "No text log available." },
