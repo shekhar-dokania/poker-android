@@ -82,6 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -1641,97 +1642,155 @@ private fun PayoutsTabContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (results != null && lobby.status == TournamentStatus.FINISHED) {
+            val sortedRankings = results.rankings.sortedWith(
+                compareBy<com.example.clubpoker.data.TournamentRankingRow> { it.finishRank ?: Int.MAX_VALUE }
+                    .thenByDescending { it.payoutChips }
+                    .thenBy { it.displayName.lowercase(Locale.US) },
+            )
+            val remainingRows = sortedRankings.drop(10)
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
-                        onClick = { onSharePng(results) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
-                        modifier = Modifier.weight(1f).height(38.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) { Text("Share Card", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    OutlinedButton(
-                        onClick = { onShareText(results) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
-                        modifier = Modifier.weight(1f).height(38.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) { Text("Share Text", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                    OutlinedButton(
-                        onClick = { onExportCsv(results) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
-                        modifier = Modifier.weight(1f).height(38.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) { Text("Export CSV", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    Text(
+                        text = "Results & Export",
+                        color = PokerColors.TextPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        color = PokerColors.SurfaceElevated,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onShareText(results) },
+                    ) {
+                        Text(
+                            text = "Text",
+                            color = PokerColors.Gold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        color = PokerColors.SurfaceElevated,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onExportCsv(results) },
+                    ) {
+                        Text(
+                            text = "CSV",
+                            color = PokerColors.Gold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        color = PokerColors.Gold,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSharePng(results) },
+                    ) {
+                        Text(
+                            text = "PNG",
+                            color = Color(0xFF1A1304),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
+
             item {
-                Text("FINAL RANKINGS", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+                TournamentScorecardCard(
+                    results = results,
+                    sortedRankings = sortedRankings,
+                    nf = nf,
+                )
             }
-            items(results.rankings, key = { it.userId }) { row ->
-                Surface(
-                    color = PokerColors.SurfaceDark,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+
+            if (remainingRows.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "FULL STANDINGS",
+                        color = PokerColors.Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                    )
+                }
+                items(remainingRows, key = { it.userId }) { row ->
+                    Surface(
+                        color = PokerColors.SurfaceDark,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
                         ) {
-                            Text(
-                                text = when (row.finishRank) {
-                                    1 -> "🥇"
-                                    2 -> "🥈"
-                                    3 -> "🥉"
-                                    else -> "#${row.finishRank ?: "—"}"
-                                },
-                                fontSize = 14.sp,
-                                color = PokerColors.Gold,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Column {
-                                Text(row.displayName, color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                if (row.knockouts > 0 || row.entryCount > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = "#${row.finishRank ?: "—"}",
+                                    fontSize = 12.5.sp,
+                                    color = PokerColors.TextMuted,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                Column {
                                     Text(
-                                        text = listOfNotNull(
-                                            if (row.knockouts > 0) "${row.knockouts} KO" else null,
-                                            if (row.entryCount > 1) "${row.entryCount} entries" else null,
-                                        ).joinToString(" • "),
-                                        color = PokerColors.TextMuted,
-                                        fontSize = 10.5.sp,
+                                        text = row.displayName,
+                                        color = PokerColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
+                                    if (row.knockouts > 0 || row.entryCount > 1) {
+                                        Text(
+                                            text = listOfNotNull(
+                                                if (row.knockouts > 0) "${row.knockouts} KO" else null,
+                                                if (row.entryCount > 1) "${row.entryCount} entries" else null,
+                                            ).joinToString(" • "),
+                                            color = PokerColors.TextMuted,
+                                            fontSize = 10.5.sp,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "${nf.format(row.payoutChips)} chips",
-                                color = if (row.payoutChips > 0L) PokerColors.SignalGood else PokerColors.TextMuted,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            if (row.bountiesWonChips > 0L) {
+                            Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = "+${nf.format(row.bountiesWonChips)} bounty",
-                                    color = PokerColors.Gold,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = if (row.payoutChips > 0L) nf.format(row.payoutChips) else "—",
+                                    color = if (row.payoutChips > 0L) PokerColors.SignalGood else PokerColors.TextMuted,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
                                 )
+                                if (row.bountiesWonChips > 0L) {
+                                    Text(
+                                        text = "+${nf.format(row.bountiesWonChips)} bounty",
+                                        color = PokerColors.Gold,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1818,6 +1877,253 @@ private fun InfoRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = PokerColors.TextMuted, fontSize = 12.5.sp)
         Text(value, color = PokerColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun TournamentScorecardCard(
+    results: TournamentResultsResponse,
+    sortedRankings: List<com.example.clubpoker.data.TournamentRankingRow>,
+    nf: NumberFormat,
+) {
+    val displayed = sortedRankings.take(10)
+    val showBounties = results.bountyPoolChips > 0L
+    val clubPool = results.clubPoolChips ?: 0L
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF0E261C), Color(0xFF08150F)),
+                ),
+            )
+            .border(1.5.dp, PokerColors.Gold.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.FeltCenter)
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("🏆", fontSize = 16.sp)
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = results.name,
+                        color = PokerColors.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Tournament Results Scorecard",
+                        color = PokerColors.Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                Surface(
+                    color = PokerColors.Gold.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(
+                        text = results.status.label.uppercase(Locale.US),
+                        color = PokerColors.Gold,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ScorecardStatCell("Entries", "${results.totalEntries}", PokerColors.TextPrimary)
+                ScorecardStatCell("Prize Pool", nf.format(results.prizePoolChips), PokerColors.Gold)
+                if (showBounties) {
+                    ScorecardStatCell("Bounties", nf.format(results.bountyPoolChips), PokerColors.TextPrimary)
+                }
+                if (results.isDirector && clubPool > 0L) {
+                    ScorecardStatCell("Club Pool", nf.format(clubPool), PokerColors.SignalGood)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.20f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "#",
+                        color = PokerColors.Gold,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(30.dp),
+                    )
+                    Text(
+                        text = "Player",
+                        color = PokerColors.Gold,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (showBounties) {
+                        Text(
+                            text = "KO",
+                            color = PokerColors.Gold,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(56.dp),
+                            textAlign = TextAlign.End,
+                        )
+                    }
+                    Text(
+                        text = "Prize",
+                        color = PokerColors.Gold,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(72.dp),
+                        textAlign = TextAlign.End,
+                    )
+                }
+
+                displayed.forEachIndexed { idx, row ->
+                    val rankColor = when (row.finishRank) {
+                        1 -> PokerColors.Gold
+                        2 -> Color(0xFFC7D1DB)
+                        3 -> Color(0xFFCC8040)
+                        else -> PokerColors.TextMuted
+                    }
+                    val subMeta = listOfNotNull(
+                        if (row.knockouts > 0) "${row.knockouts} KO" else null,
+                        if (row.entryCount > 1) "${row.entryCount} entries" else null,
+                    ).joinToString(" • ")
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = row.finishRank?.let { "#$it" } ?: "—",
+                            color = rankColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(30.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = row.displayName,
+                                color = PokerColors.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (subMeta.isNotEmpty()) {
+                                Text(
+                                    text = subMeta,
+                                    color = PokerColors.TextMuted,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                        }
+                        if (showBounties) {
+                            Text(
+                                text = if (row.bountiesWonChips > 0L) nf.format(row.bountiesWonChips) else "—",
+                                color = if (row.bountiesWonChips > 0L) PokerColors.SignalFair else PokerColors.TextMuted,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.width(56.dp),
+                                textAlign = TextAlign.End,
+                            )
+                        }
+                        Text(
+                            text = if (row.payoutChips > 0L) nf.format(row.payoutChips) else "—",
+                            color = if (row.payoutChips > 0L) PokerColors.SignalGood else PokerColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(72.dp),
+                            textAlign = TextAlign.End,
+                        )
+                    }
+                    if (idx < displayed.lastIndex) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (sortedRankings.size > displayed.size) {
+                        "Top ${displayed.size} of ${sortedRankings.size} • Play Chips"
+                    } else {
+                        "Play Chips • Virtual Prize Pool"
+                    },
+                    color = PokerColors.TextMuted,
+                    fontSize = 10.5.sp,
+                )
+                Text(
+                    text = "Ace Kicker",
+                    color = PokerColors.Gold.copy(alpha = 0.85f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScorecardStatCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text = label, color = PokerColors.TextMuted, fontSize = 10.sp)
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+        )
     }
 }
 

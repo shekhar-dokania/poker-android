@@ -192,6 +192,7 @@ import com.example.clubpoker.data.UserProfileResult
 import com.example.clubpoker.ui.common.PokerAvatarBadge
 import com.example.clubpoker.ui.common.PokerAvatarCatalog
 import com.example.clubpoker.ui.theme.PokerColors
+import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -1032,10 +1033,13 @@ fun TableScreen(
                 if (cid != null && tid != null) onOpenTournamentLobby(cid, tid, state.tournamentIsDirector)
             },
             onShare = {
+                val nf = NumberFormat.getIntegerInstance(Locale.US)
                 val txt = buildString {
                     appendLine("🏆 ${state.tournamentName ?: "Tournament"} — Champion!")
-                    appendLine("${finishedEvent.winnerDisplayName} won ${finishedEvent.winnerPayoutChips} virtual chips" +
-                        if (finishedEvent.winnerBountiesWonChips > 0L) " + ${finishedEvent.winnerBountiesWonChips} bounty chips!" else "!")
+                    appendLine(
+                        "${finishedEvent.winnerDisplayName} won ${nf.format(finishedEvent.winnerPayoutChips)} virtual chips" +
+                            if (finishedEvent.winnerBountiesWonChips > 0L) " + ${nf.format(finishedEvent.winnerBountiesWonChips)} bounty chips!" else "!",
+                    )
                     append("Virtual Play Chips • No Cash Value • Ace Kicker")
                 }
                 runCatching {
@@ -6551,6 +6555,22 @@ private fun TournamentBreakOverlayCard(
     }
 }
 
+private fun formatTournamentOrdinal(rank: Int): String {
+    val mod100 = rank % 100
+    val suffix = if (mod100 in 11..13) {
+        "th"
+    } else {
+        when (rank % 10) {
+            1 -> "st"
+            2 -> "nd"
+            3 -> "rd"
+            else -> "th"
+        }
+    }
+    return "$rank$suffix"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TournamentEliminatedDialog(
     event: com.example.clubpoker.data.TournamentWsEvent.Eliminated,
@@ -6561,60 +6581,176 @@ private fun TournamentEliminatedDialog(
     onViewResults: () -> Unit,
     onShare: () -> Unit,
 ) {
-    AlertDialog(
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onSpectate,
+        sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
-        title = {
-            Text(
-                text = "Out • ${event.finishRank?.let { "Finished #$it" } ?: "Eliminated"}",
-                color = PokerColors.Gold,
-                fontWeight = FontWeight.ExtraBold,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = "You were eliminated from $tournamentName. ${event.playersRemaining} player${if (event.playersRemaining == 1) "" else "s"} remaining.",
+                    text = "Eliminated",
                     color = PokerColors.TextPrimary,
-                    fontSize = 13.5.sp,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
                 )
-                if (event.bountyLockedChips > 0L) {
+                TextButton(onClick = onSpectate) {
+                    Text("Spectate", color = PokerColors.TextMuted, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF0E261C), Color(0xFF08150F)),
+                        ),
+                    )
+                    .border(1.2.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(20.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(PokerColors.FeltCenter)
+                            .border(1.5.dp, PokerColors.Gold.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("🏁", fontSize = 26.sp)
+                    }
+
                     Text(
-                        text = "Bounty claimed on knockout: ${event.bountyLockedChips} play chips.",
+                        text = tournamentName,
+                        color = PokerColors.TextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Text(
+                        text = event.finishRank?.let { "Finished ${formatTournamentOrdinal(it)}" } ?: "Eliminated",
+                        color = if ((event.finishRank ?: Int.MAX_VALUE) <= 3) PokerColors.Gold else PokerColors.TextPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                    )
+
+                    Text(
+                        text = "${event.playersRemaining} player${if (event.playersRemaining == 1) "" else "s"} remaining",
                         color = PokerColors.TextMuted,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
+                    )
+
+                    if (event.bountyLockedChips > 0L) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.25f))
+                                .padding(vertical = 10.dp, horizontal = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("Bounties Claimed", color = PokerColors.TextMuted, fontSize = 11.sp)
+                            Text(
+                                text = "+${nf.format(event.bountyLockedChips)}",
+                                color = PokerColors.Gold,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Play Chips Only • Virtual Prize Pool",
+                        color = PokerColors.TextMuted,
+                        fontSize = 11.sp,
                     )
                 }
-                Text(
-                    text = "Virtual play chips only • No cash value.",
-                    color = PokerColors.TextMuted,
-                    fontSize = 11.sp,
-                )
             }
-        },
-        confirmButton = {
-            if (event.canReenter) {
-                Button(
-                    enabled = !busy,
-                    onClick = onReenter,
-                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
-                ) { Text("Re-enter", fontWeight = FontWeight.Bold) }
-            } else {
-                Button(
-                    onClick = onViewResults,
-                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
-                ) { Text("View Results", fontWeight = FontWeight.Bold) }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (event.canReenter) {
+                    Button(
+                        enabled = !busy,
+                        onClick = onReenter,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.Gold,
+                            contentColor = Color(0xFF1A1304),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                    ) {
+                        Text(
+                            text = if (busy) "Re-entering…" else "Re-enter Tournament",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = onViewResults,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.SurfaceElevated,
+                            contentColor = PokerColors.Gold,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    ) {
+                        Text("Results & Lobby", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onShare,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.Gold,
+                            contentColor = Color(0xFF1A1304),
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onShare) { Text("Share", color = PokerColors.Gold) }
-                TextButton(onClick = onSpectate) { Text("Spectate", color = PokerColors.TextMuted) }
-            }
-        },
-    )
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TournamentFinishedPodiumDialog(
     event: com.example.clubpoker.data.TournamentWsEvent.Finished,
@@ -6624,54 +6760,184 @@ private fun TournamentFinishedPodiumDialog(
     onShare: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = PokerColors.SurfaceDark,
-        title = {
-            Text(
-                text = if (isHeroWinner) "🏆 Champion!" else "🏆 Tournament Complete",
-                color = PokerColors.Gold,
-                fontWeight = FontWeight.ExtraBold,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = tournamentName,
-                    color = PokerColors.TextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = if (isHeroWinner) "Champion!" else "Tournament Complete",
+                    color = if (isHeroWinner) PokerColors.Gold else PokerColors.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
                 )
-                Text(
-                    text = "${event.winnerDisplayName} wins ${event.winnerPayoutChips} chip prize" +
-                        if (event.winnerBountiesWonChips > 0L) " + ${event.winnerBountiesWonChips} bounties!" else "!",
-                    color = PokerColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "Virtual Prize Pool: ${event.prizePoolChips} • ${event.totalEntries} entries",
-                    color = PokerColors.SignalGood,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = "Virtual play chips only • No cash value.",
-                    color = PokerColors.TextMuted,
-                    fontSize = 11.sp,
-                )
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = PokerColors.TextMuted, fontWeight = FontWeight.SemiBold)
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onViewResults,
-                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
-            ) { Text("View Results", fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onShare) { Text("Share", color = PokerColors.Gold) }
-                TextButton(onClick = onDismiss) { Text("Close", color = PokerColors.TextMuted) }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF0E261C), Color(0xFF08150F)),
+                        ),
+                    )
+                    .border(1.2.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .padding(20.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(PokerColors.FeltCenter)
+                            .border(1.5.dp, PokerColors.Gold.copy(alpha = 0.65f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (isHeroWinner) "🏆" else "🏅", fontSize = 28.sp)
+                    }
+
+                    Text(
+                        text = tournamentName,
+                        color = PokerColors.TextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Text(
+                        text = if (isHeroWinner) "You won the tournament!" else "Winner: ${event.winnerDisplayName}",
+                        color = PokerColors.Gold,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    if (isHeroWinner) {
+                        Text(
+                            text = "Finished 1st",
+                            color = PokerColors.Gold,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.25f))
+                            .padding(vertical = 12.dp, horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Chip Prize", color = PokerColors.TextMuted, fontSize = 10.5.sp)
+                            Text(
+                                text = "+${nf.format(event.winnerPayoutChips)}",
+                                color = PokerColors.SignalGood,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        if (event.winnerBountiesWonChips > 0L) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Bounties", color = PokerColors.TextMuted, fontSize = 10.5.sp)
+                                Text(
+                                    text = "+${nf.format(event.winnerBountiesWonChips)}",
+                                    color = PokerColors.Gold,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Prize Pool", color = PokerColors.TextMuted, fontSize = 10.5.sp)
+                            Text(
+                                text = nf.format(event.prizePoolChips),
+                                color = PokerColors.Gold,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Entries", color = PokerColors.TextMuted, fontSize = 10.5.sp)
+                            Text(
+                                text = "${event.totalEntries}",
+                                color = PokerColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Play Chips Only • Virtual Prize Pool",
+                        color = PokerColors.TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
             }
-        },
-    )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onViewResults,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.SurfaceElevated,
+                        contentColor = PokerColors.Gold,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                ) {
+                    Text("Results & Lobby", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = onShare,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }

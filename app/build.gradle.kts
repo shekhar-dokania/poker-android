@@ -20,8 +20,8 @@ android {
     applicationId = "com.shekhardokania.clubpoker"
     minSdk = 24
     targetSdk = 36
-    versionCode = 38
-    versionName = "1.0.37"
+    versionCode = 39
+    versionName = "1.0.38"
     buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://127.0.0.1:8443\"")
     buildConfigField("boolean", "ALLOW_ENV_SWITCH", "true")
