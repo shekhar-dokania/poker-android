@@ -3114,6 +3114,12 @@ private fun PortraitPokerFelt(
                 ) {
                     Text("Deal Hand", fontWeight = FontWeight.Bold)
                 }
+            } else if (state.inTournamentMode && state.seatedCount >= 2 && state.tournamentBreak == null && state.tournamentFinishedEvent == null && state.street == Street.WAITING) {
+                Text(
+                    text = "Dealing next hand…",
+                    color = PokerColors.TextMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             } else if (state.seatedCount < 2) {
                 Text(
                     text = if (state.inTournamentMode) {

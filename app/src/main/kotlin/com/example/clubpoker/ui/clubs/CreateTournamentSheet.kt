@@ -5,7 +5,6 @@ import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -99,12 +98,37 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class TournamentTemplate(val label: String) {
-    SNG("Sit & Go"),
-    CLUB_MTT("Club MTT"),
-    TURBO_REENTRY("Turbo Re-entry"),
-    BOUNTY_PKO("Bounty PKO"),
-    CUSTOM("Custom"),
+private enum class TournamentPreset(val label: String, val startMode: TournamentStartMode) {
+    SNG_6MAX("6-Max SNG", TournamentStartMode.SNG),
+    HEADS_UP("Heads-Up", TournamentStartMode.SNG),
+    SNG_9MAX("9-Max SNG", TournamentStartMode.SNG),
+    PKO_SNG("PKO SNG", TournamentStartMode.SNG),
+    CLUB_MTT("Club MTT", TournamentStartMode.SCHEDULED),
+    TURBO_REENTRY("Turbo Re-entry", TournamentStartMode.SCHEDULED),
+    BOUNTY_PKO("Bounty PKO", TournamentStartMode.SCHEDULED),
+}
+
+private fun eligiblePayoutKinds(maxPlayers: Int): List<String> = when {
+    maxPlayers <= 2 -> listOf("WinnerTakeAll")
+    maxPlayers == 3 -> listOf("WinnerTakeAll", "Top2", "Custom")
+    maxPlayers in 4..9 -> listOf("WinnerTakeAll", "Top2", "Top3", "Custom")
+    else -> listOf("WinnerTakeAll", "Top2", "Top3", "Top15Pct", "Top20Pct", "Custom")
+}
+
+private fun defaultPayoutKind(maxPlayers: Int): String = when {
+    maxPlayers <= 2 -> "WinnerTakeAll"
+    maxPlayers <= 6 -> "Top2"
+    maxPlayers <= 9 -> "Top3"
+    else -> "Top15Pct"
+}
+
+private fun payoutKindLabel(key: String): String = when (key) {
+    "WinnerTakeAll" -> "Winner Take All"
+    "Top2" -> "Top 2"
+    "Top3" -> "Top 3"
+    "Top15Pct" -> "Top 15%"
+    "Top20Pct" -> "Top 20%"
+    else -> "Custom"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,17 +146,25 @@ fun CreateTournamentSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val dateFmt = remember { SimpleDateFormat("EEE, MMM d • h:mm a", Locale.US) }
-    val maxCap = remoteConfig.tournaments.maxPlayers.coerceIn(2, 500)
-    val canUseClubPool = club.isAdminOrManager && remoteConfig.tables.clubPoolEnabled
 
-    var selectedTemplate by remember { mutableStateOf(TournamentTemplate.SNG) }
-    var name by remember { mutableStateOf("${club.name.take(20).trim()} SNG") }
-    var variant by remember { mutableStateOf("Nlh") }
+    val maxCap = remoteConfig.tournaments.maxPlayers.coerceIn(2, 500)
+    val maxTablesCap = remoteConfig.tournaments.maxTablesPerTournament.coerceAtLeast(1)
+    val canUseClubPool = club.isAdminOrManager && remoteConfig.tables.clubPoolEnabled
+    val maxPoolBps = remoteConfig.tables.clubPoolMaxBps.coerceIn(0, 1000)
+
+    fun capForTableSize(sz: Int): Int = minOf(maxCap, sz * maxTablesCap).coerceAtLeast(2)
+
     var startMode by remember { mutableStateOf(TournamentStartMode.SNG) }
-    var scheduledStartMs by remember { mutableLongStateOf(System.currentTimeMillis() + 30L * 60_000L) }
+    var activePreset by remember { mutableStateOf<TournamentPreset?>(TournamentPreset.SNG_6MAX) }
+    var name by remember { mutableStateOf("${club.name.take(20).trim()} 6-Max SNG") }
+    var nameEditedByUser by remember { mutableStateOf(false) }
+    var variant by remember { mutableStateOf("Nlh") }
+    var scheduledStartMs by remember { mutableLongStateOf(System.currentTimeMillis() + 60L * 60_000L) }
+
     var tableSize by remember { mutableIntStateOf(6) }
+    var multiTableSng by remember { mutableStateOf(false) }
     var minPlayersText by remember { mutableStateOf("2") }
-    var maxPlayersText by remember { mutableStateOf(minOf(6, maxCap).toString()) }
+    var maxPlayersText by remember { mutableStateOf(minOf(6, capForTableSize(6)).toString()) }
     var startingStackText by remember { mutableStateOf("5000") }
     var buyinText by remember { mutableStateOf("1000") }
 
@@ -145,19 +177,21 @@ fun CreateTournamentSheet(
     }
 
     var entryMode by remember { mutableStateOf(TournamentEntryMode.FREEZEOUT) }
-    var maxReentriesText by remember { mutableStateOf("2") }
-    var lateRegLevelsText by remember { mutableStateOf("4") }
+    var maxReentriesText by remember { mutableStateOf("0") }
+    var lateRegLevelsText by remember { mutableStateOf("0") }
     var rebuyLevelsText by remember { mutableStateOf("4") }
-    var rebuyChipsText by remember { mutableStateOf("5000") }
+    var rebuyChipsText by remember { mutableStateOf("10000") }
+    var addonEnabled by remember { mutableStateOf(true) }
     var addonChipsText by remember { mutableStateOf("10000") }
     var addonCostText by remember { mutableStateOf("1000") }
 
     var bountyMode by remember { mutableStateOf(BountyMode.NONE) }
-    var bountyChipsText by remember { mutableStateOf("500") }
+    var bountyChipsText by remember { mutableStateOf("0") }
 
     var selectedPayoutKind by remember { mutableStateOf("Top2") }
     var customPayoutText by remember { mutableStateOf("5000,3000,2000") }
 
+    var showAdvanced by remember { mutableStateOf(false) }
     var actionClockSecs by remember { mutableIntStateOf(20) }
     var timebankSecs by remember { mutableIntStateOf(15) }
     var timebankMaxChips by remember { mutableIntStateOf(3) }
@@ -169,24 +203,50 @@ fun CreateTournamentSheet(
     var submitting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    fun rebuildPreviewIfAuto(speed: BlindSpeed = blindSpeed, stack: Long = startingStackText.toLongOrNull() ?: 5000L, bba: Boolean = bigBlindAnte) {
+    val effectiveMaxCap = capForTableSize(tableSize)
+    val effectiveMaxPlayers = if (startMode == TournamentStartMode.SNG && !multiTableSng) {
+        minOf(tableSize, effectiveMaxCap)
+    } else {
+        (maxPlayersText.toIntOrNull() ?: minOf(tableSize, effectiveMaxCap)).coerceIn(2, effectiveMaxCap)
+    }
+    val showBounties = effectiveMaxPlayers > 2
+    val effectiveBountyMode = if (showBounties) bountyMode else BountyMode.NONE
+    val eligiblePayouts = eligiblePayoutKinds(effectiveMaxPlayers)
+    val resolvedPayoutKind = if (selectedPayoutKind in eligiblePayouts) {
+        selectedPayoutKind
+    } else {
+        defaultPayoutKind(effectiveMaxPlayers)
+    }
+
+    val previewBuyin = buyinText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+    val previewPoolBps = if (canUseClubPool && clubPoolEnabled) clubPoolBps.coerceIn(0, maxPoolBps) else 0
+    val clubPoolPerEntry = (previewBuyin * previewPoolBps.toLong()) / 10_000L
+    val previewBountyPerEntry = if (effectiveBountyMode == BountyMode.NONE) 0L else (bountyChipsText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L)
+    val prizePoolPerEntry = (previewBuyin - clubPoolPerEntry - previewBountyPerEntry).coerceAtLeast(0L)
+
+    fun rebuildPreviewIfAuto(
+        speed: BlindSpeed = blindSpeed,
+        stack: Long = startingStackText.toLongOrNull() ?: 5000L,
+        bba: Boolean = bigBlindAnte,
+    ) {
         if (!blindScheduleEdited) {
             blindLevels = generatePreviewBlindLevels(speed, stack.coerceAtLeast(100L), bba)
         }
     }
 
-    fun applyTemplate(tpl: TournamentTemplate) {
-        selectedTemplate = tpl
+    fun applyPreset(preset: TournamentPreset) {
+        activePreset = preset
+        startMode = preset.startMode
         errorMessage = null
         blindScheduleEdited = false
-        when (tpl) {
-            TournamentTemplate.SNG -> {
-                name = "${club.name.take(20).trim()} Sit & Go"
-                variant = "Nlh"
-                startMode = TournamentStartMode.SNG
+        val clubShort = club.name.take(18).trim()
+        when (preset) {
+            TournamentPreset.SNG_6MAX -> {
+                if (!nameEditedByUser) name = "$clubShort 6-Max SNG"
                 tableSize = 6
-                minPlayersText = "6"
-                maxPlayersText = minOf(6, maxCap).toString()
+                multiTableSng = false
+                minPlayersText = "2"
+                maxPlayersText = minOf(6, capForTableSize(6)).toString()
                 startingStackText = "5000"
                 buyinText = "1000"
                 blindSpeed = BlindSpeed.REGULAR
@@ -198,14 +258,63 @@ fun CreateTournamentSheet(
                 selectedPayoutKind = "Top2"
                 blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
             }
-            TournamentTemplate.CLUB_MTT -> {
-                name = "${club.name.take(20).trim()} Club MTT"
-                variant = "Nlh"
-                startMode = TournamentStartMode.SCHEDULED
+            TournamentPreset.HEADS_UP -> {
+                if (!nameEditedByUser) name = "$clubShort Heads-Up"
+                tableSize = 2
+                multiTableSng = false
+                minPlayersText = "2"
+                maxPlayersText = "2"
+                startingStackText = "5000"
+                buyinText = "1000"
+                blindSpeed = BlindSpeed.TURBO
+                entryMode = TournamentEntryMode.FREEZEOUT
+                maxReentriesText = "0"
+                lateRegLevelsText = "0"
+                bountyMode = BountyMode.NONE
+                bountyChipsText = "0"
+                selectedPayoutKind = "WinnerTakeAll"
+                blindLevels = generatePreviewBlindLevels(BlindSpeed.TURBO, 5_000L, bigBlindAnte)
+            }
+            TournamentPreset.SNG_9MAX -> {
+                if (!nameEditedByUser) name = "$clubShort 9-Max SNG"
+                tableSize = 9
+                multiTableSng = false
+                minPlayersText = "2"
+                maxPlayersText = minOf(9, capForTableSize(9)).toString()
+                startingStackText = "5000"
+                buyinText = "1000"
+                blindSpeed = BlindSpeed.REGULAR
+                entryMode = TournamentEntryMode.FREEZEOUT
+                maxReentriesText = "0"
+                lateRegLevelsText = "0"
+                bountyMode = BountyMode.NONE
+                bountyChipsText = "0"
+                selectedPayoutKind = "Top3"
+                blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
+            }
+            TournamentPreset.PKO_SNG -> {
+                if (!nameEditedByUser) name = "$clubShort PKO SNG"
+                tableSize = 6
+                multiTableSng = false
+                minPlayersText = "2"
+                maxPlayersText = minOf(6, capForTableSize(6)).toString()
+                startingStackText = "5000"
+                buyinText = "1000"
+                blindSpeed = BlindSpeed.REGULAR
+                entryMode = TournamentEntryMode.FREEZEOUT
+                maxReentriesText = "0"
+                lateRegLevelsText = "0"
+                bountyMode = BountyMode.PROGRESSIVE
+                bountyChipsText = "400"
+                selectedPayoutKind = "Top2"
+                blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
+            }
+            TournamentPreset.CLUB_MTT -> {
+                if (!nameEditedByUser) name = "$clubShort Club MTT"
                 scheduledStartMs = System.currentTimeMillis() + 60L * 60_000L
                 tableSize = 9
                 minPlayersText = "4"
-                maxPlayersText = minOf(27, maxCap).toString()
+                maxPlayersText = minOf(27, capForTableSize(9)).toString()
                 startingStackText = "10000"
                 buyinText = "1000"
                 blindSpeed = BlindSpeed.REGULAR
@@ -217,14 +326,12 @@ fun CreateTournamentSheet(
                 selectedPayoutKind = "Top15Pct"
                 blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 10_000L, bigBlindAnte)
             }
-            TournamentTemplate.TURBO_REENTRY -> {
-                name = "${club.name.take(18).trim()} Turbo Re-entry"
-                variant = "Nlh"
-                startMode = TournamentStartMode.SCHEDULED
+            TournamentPreset.TURBO_REENTRY -> {
+                if (!nameEditedByUser) name = "$clubShort Turbo Re-entry"
                 scheduledStartMs = System.currentTimeMillis() + 30L * 60_000L
                 tableSize = 9
                 minPlayersText = "4"
-                maxPlayersText = minOf(27, maxCap).toString()
+                maxPlayersText = minOf(27, capForTableSize(9)).toString()
                 startingStackText = "10000"
                 buyinText = "1000"
                 blindSpeed = BlindSpeed.TURBO
@@ -236,14 +343,12 @@ fun CreateTournamentSheet(
                 selectedPayoutKind = "Top3"
                 blindLevels = generatePreviewBlindLevels(BlindSpeed.TURBO, 10_000L, bigBlindAnte)
             }
-            TournamentTemplate.BOUNTY_PKO -> {
-                name = "${club.name.take(20).trim()} PKO Brawl"
-                variant = "Nlh"
-                startMode = TournamentStartMode.SCHEDULED
+            TournamentPreset.BOUNTY_PKO -> {
+                if (!nameEditedByUser) name = "$clubShort PKO Brawl"
                 scheduledStartMs = System.currentTimeMillis() + 60L * 60_000L
                 tableSize = 9
                 minPlayersText = "4"
-                maxPlayersText = minOf(27, maxCap).toString()
+                maxPlayersText = minOf(27, capForTableSize(9)).toString()
                 startingStackText = "10000"
                 buyinText = "1000"
                 blindSpeed = BlindSpeed.REGULAR
@@ -254,9 +359,6 @@ fun CreateTournamentSheet(
                 bountyChipsText = "400"
                 selectedPayoutKind = "Top3"
                 blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 10_000L, bigBlindAnte)
-            }
-            TournamentTemplate.CUSTOM -> {
-                // Keep user's current values for freeform editing.
             }
         }
     }
@@ -288,7 +390,7 @@ fun CreateTournamentSheet(
         ).show()
     }
 
-    fun resolvePayoutScheme(): Result<PayoutScheme> = when (selectedPayoutKind) {
+    fun resolvePayoutScheme(): Result<PayoutScheme> = when (resolvedPayoutKind) {
         "WinnerTakeAll" -> Result.success(PayoutScheme.WinnerTakeAll)
         "Top2" -> Result.success(PayoutScheme.Top2)
         "Top3" -> Result.success(PayoutScheme.Top3)
@@ -308,13 +410,6 @@ fun CreateTournamentSheet(
         }
     }
 
-    val previewBuyin = buyinText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-    val previewMaxPlayers = maxPlayersText.toIntOrNull()?.coerceIn(2, maxCap) ?: 9
-    val previewPoolBps = if (canUseClubPool && clubPoolEnabled) clubPoolBps.coerceIn(0, remoteConfig.tables.clubPoolMaxBps.coerceAtMost(1000)) else 0
-    val clubPoolPerEntry = (previewBuyin * previewPoolBps.toLong()) / 10_000L
-    val previewBountyPerEntry = if (bountyMode == BountyMode.NONE) 0L else (bountyChipsText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L)
-    val prizePoolPerEntry = (previewBuyin - clubPoolPerEntry - previewBountyPerEntry).coerceAtLeast(0L)
-
     fun submitCreate() {
         errorMessage = null
         val cleanName = name.trim()
@@ -322,15 +417,24 @@ fun CreateTournamentSheet(
             errorMessage = "Tournament name must be 1–64 characters."
             return
         }
-        val minP = minPlayersText.toIntOrNull()
-        val maxP = maxPlayersText.toIntOrNull()
-        if (minP == null || minP < 2) {
-            errorMessage = "Minimum players must be at least 2."
-            return
-        }
-        if (maxP == null || maxP < minP || maxP > maxCap) {
-            errorMessage = "Max players must be between $minP and $maxCap."
-            return
+        val minP: Int
+        val maxP: Int
+        if (startMode == TournamentStartMode.SNG && !multiTableSng) {
+            minP = 2
+            maxP = minOf(tableSize, effectiveMaxCap)
+        } else {
+            val parsedMin = minPlayersText.toIntOrNull()
+            val parsedMax = maxPlayersText.toIntOrNull()
+            if (parsedMin == null || parsedMin < 2) {
+                errorMessage = "Minimum players must be at least 2."
+                return
+            }
+            if (parsedMax == null || parsedMax < parsedMin || parsedMax > effectiveMaxCap) {
+                errorMessage = "Max players must be between $parsedMin and $effectiveMaxCap."
+                return
+            }
+            minP = parsedMin
+            maxP = parsedMax
         }
         val stack = startingStackText.toLongOrNull()
         if (stack == null || stack <= 0L) {
@@ -346,7 +450,19 @@ fun CreateTournamentSheet(
             errorMessage = "Scheduled start time must be at least 1 minute in the future."
             return
         }
-        val maxReentries = if (entryMode == TournamentEntryMode.REENTRY) {
+
+        val effectiveEntryMode = if (startMode == TournamentStartMode.SNG) TournamentEntryMode.FREEZEOUT else entryMode
+        val lateRegLevels = if (startMode == TournamentStartMode.SNG) {
+            0
+        } else {
+            (lateRegLevelsText.toIntOrNull() ?: 0).coerceAtLeast(0).also {
+                if (effectiveEntryMode == TournamentEntryMode.REENTRY && it < 1) {
+                    errorMessage = "Re-entry mode requires at least 1 late registration level."
+                    return
+                }
+            }
+        }
+        val maxReentries = if (effectiveEntryMode == TournamentEntryMode.REENTRY) {
             (maxReentriesText.toIntOrNull() ?: 0).also {
                 if (it < 1) {
                     errorMessage = "Re-entry mode requires at least 1 max re-entry."
@@ -354,8 +470,7 @@ fun CreateTournamentSheet(
                 }
             }
         } else 0
-        val lateRegLevels = (lateRegLevelsText.toIntOrNull() ?: 0).coerceAtLeast(0)
-        val rebuyLevels = if (entryMode == TournamentEntryMode.REBUY_ADDON) {
+        val rebuyLevels = if (effectiveEntryMode == TournamentEntryMode.REBUY_ADDON) {
             (rebuyLevelsText.toIntOrNull() ?: 0).also {
                 if (it < 1) {
                     errorMessage = "Rebuy + Add-on mode requires at least 1 rebuy level."
@@ -363,7 +478,7 @@ fun CreateTournamentSheet(
                 }
             }
         } else 0
-        val rebuyChips = if (entryMode == TournamentEntryMode.REBUY_ADDON) {
+        val rebuyChips = if (effectiveEntryMode == TournamentEntryMode.REBUY_ADDON) {
             (rebuyChipsText.toLongOrNull() ?: 0L).also {
                 if (it <= 0L) {
                     errorMessage = "Rebuy chips must be greater than 0."
@@ -371,10 +486,19 @@ fun CreateTournamentSheet(
                 }
             }
         } else 0L
-        val addonChips = if (entryMode == TournamentEntryMode.REBUY_ADDON) (addonChipsText.toLongOrNull() ?: 0L).coerceAtLeast(0L) else 0L
-        val addonCost = if (entryMode == TournamentEntryMode.REBUY_ADDON) (addonCostText.toLongOrNull() ?: 0L).coerceAtLeast(0L) else 0L
+        val addonChips = if (effectiveEntryMode == TournamentEntryMode.REBUY_ADDON && addonEnabled) {
+            (addonChipsText.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+        } else 0L
+        val addonCost = if (effectiveEntryMode == TournamentEntryMode.REBUY_ADDON && addonEnabled) {
+            (addonCostText.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+        } else 0L
+        if (addonCost > 0L && addonChips == 0L) {
+            errorMessage = "Add-on chips must be greater than 0 when add-on cost is set."
+            return
+        }
 
-        val bountyChips = if (bountyMode != BountyMode.NONE) {
+        val submitBountyMode = if (maxP > 2) bountyMode else BountyMode.NONE
+        val bountyChips = if (submitBountyMode != BountyMode.NONE) {
             (bountyChipsText.toLongOrNull() ?: 0L).also {
                 if (it <= 0L) {
                     errorMessage = "Bounty chips must be greater than 0 when bounty mode is enabled."
@@ -382,7 +506,8 @@ fun CreateTournamentSheet(
                 }
             }
         } else 0L
-        val poolBpsToSend = if (canUseClubPool && clubPoolEnabled) clubPoolBps.coerceIn(0, 1000) else 0
+
+        val poolBpsToSend = if (canUseClubPool && clubPoolEnabled) clubPoolBps.coerceIn(0, maxPoolBps) else 0
         val poolPerEntry = (buyin * poolBpsToSend.toLong()) / 10_000L
         if (poolPerEntry + bountyChips > buyin) {
             errorMessage = "Club Pool (${nf.format(poolPerEntry)}) + Bounty (${nf.format(bountyChips)}) cannot exceed entry fee (${nf.format(buyin)})."
@@ -394,7 +519,7 @@ fun CreateTournamentSheet(
         }
 
         val effectiveSpeed = if (blindScheduleEdited) BlindSpeed.CUSTOM else blindSpeed
-        val effectiveLevels = if (blindScheduleEdited) blindLevels else emptyList()
+        val effectiveLevels = if (blindScheduleEdited || !bigBlindAnte) blindLevels else emptyList()
 
         val req = CreateTournamentRequest(
             name = cleanName,
@@ -407,21 +532,21 @@ fun CreateTournamentSheet(
                 buyinChips = buyin,
                 startMode = startMode,
                 scheduledStartMs = if (startMode == TournamentStartMode.SCHEDULED) scheduledStartMs else null,
-                entryMode = entryMode,
+                entryMode = effectiveEntryMode,
                 maxReentries = maxReentries,
                 lateRegLevels = lateRegLevels,
                 rebuyLevels = rebuyLevels,
                 rebuyChips = rebuyChips,
                 addonChips = addonChips,
                 addonCostChips = addonCost,
-                bountyMode = bountyMode,
+                bountyMode = submitBountyMode,
                 bountyChips = bountyChips,
                 blindSpeed = effectiveSpeed,
                 blindLevels = effectiveLevels,
                 payoutScheme = payoutScheme,
                 actionClockMs = actionClockSecs.toLong() * 1000L,
-                timebankInitialMs = timebankSecs.toLong().coerceIn(0L, 120L) * 1000L,
-                timebankMaxChips = timebankMaxChips.coerceIn(0, 10),
+                timebankInitialMs = if (actionClockSecs > 0) timebankSecs.toLong().coerceIn(0L, 120L) * 1000L else 0L,
+                timebankMaxChips = if (actionClockSecs > 0) timebankMaxChips.coerceIn(0, 10) else 0,
                 requireApproval = requireApproval,
                 clubPoolEntryBps = if (canUseClubPool) poolBpsToSend else null,
             ),
@@ -494,40 +619,79 @@ fun CreateTournamentSheet(
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Quick Templates
-                SheetSectionLabel("QUICK TEMPLATES")
+                // 1. Format (single source of truth) + format-scoped Quick Presets
+                SheetSectionLabel("FORMAT")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceChipPill(
+                        label = "Sit & Go",
+                        selected = startMode == TournamentStartMode.SNG,
+                        onClick = {
+                            if (startMode != TournamentStartMode.SNG) {
+                                applyPreset(TournamentPreset.SNG_6MAX)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChoiceChipPill(
+                        label = "Scheduled MTT",
+                        selected = startMode == TournamentStartMode.SCHEDULED,
+                        onClick = {
+                            if (startMode != TournamentStartMode.SCHEDULED) {
+                                applyPreset(TournamentPreset.CLUB_MTT)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    text = if (startMode == TournamentStartMode.SNG) {
+                        "Starts automatically when full, or anytime the Director starts with 2+ players."
+                    } else {
+                        "Multi-table tournament starting at a scheduled date & time."
+                    },
+                    color = PokerColors.TextMuted,
+                    fontSize = 11.5.sp,
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TournamentTemplate.entries.forEach { tpl ->
-                        FilterChip(
-                            selected = selectedTemplate == tpl,
-                            onClick = { applyTemplate(tpl) },
-                            label = { Text(tpl.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold,
-                                selectedLabelColor = Color(0xFF1A1304),
-                                containerColor = PokerColors.SurfaceElevated,
-                                labelColor = PokerColors.TextPrimary,
-                            ),
-                        )
-                    }
+                    TournamentPreset.entries
+                        .filter { it.startMode == startMode }
+                        .forEach { preset ->
+                            FilterChip(
+                                selected = activePreset == preset,
+                                onClick = { applyPreset(preset) },
+                                label = { Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PokerColors.Gold,
+                                    selectedLabelColor = Color(0xFF1A1304),
+                                    containerColor = PokerColors.SurfaceElevated,
+                                    labelColor = PokerColors.TextPrimary,
+                                ),
+                            )
+                        }
                 }
 
-                // Name & Variant
+                // 2. Basics (Name, Variant, optional Scheduled Start Time)
                 TournamentTextField(
                     value = name,
-                    onValueChange = { if (it.length <= 64) name = it },
+                    onValueChange = {
+                        if (it.length <= 64) {
+                            name = it
+                            nameEditedByUser = true
+                        }
+                    },
                     label = "Tournament Name",
                     supporting = "${name.trim().length}/64",
                 )
 
-                SheetSectionLabel("GAME & FORMAT")
+                SheetSectionLabel("GAME")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Nlh" to "NLH", "Plo4" to "PLO4", "Roe" to "ROE").forEach { (wire, label) ->
+                    listOf("Nlh" to "NLH", "Plo4" to "PLO4").forEach { (wire, label) ->
                         ChoiceChipPill(
                             label = label,
                             selected = variant.equals(wire, ignoreCase = true),
@@ -537,19 +701,9 @@ fun CreateTournamentSheet(
                     }
                 }
 
-                // Start Mode
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TournamentStartMode.entries.forEach { mode ->
-                        ChoiceChipPill(
-                            label = mode.label,
-                            selected = startMode == mode,
-                            onClick = { startMode = mode },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
                 AnimatedVisibility(visible = startMode == TournamentStartMode.SCHEDULED) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SheetSectionLabel("START TIME")
                         OutlinedButton(
                             onClick = { pickScheduledDateTime() },
                             shape = RoundedCornerShape(10.dp),
@@ -579,42 +733,121 @@ fun CreateTournamentSheet(
                     }
                 }
 
-                // Table Size & Field Size
-                SheetSectionLabel("TABLE SIZE & FIELD (MAX $maxCap)")
+                // 3. Table & Field
+                SheetSectionLabel(
+                    if (startMode == TournamentStartMode.SNG && !multiTableSng) {
+                        "TABLE SIZE"
+                    } else {
+                        "TABLE & FIELD (MAX $effectiveMaxCap)"
+                    },
+                )
+                val sizeOptions = if (startMode == TournamentStartMode.SNG) listOf(2, 6, 8, 9) else listOf(6, 8, 9)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(2, 6, 8, 9).forEach { sz ->
+                    sizeOptions.forEach { sz ->
                         ChoiceChipPill(
                             label = "$sz-max",
                             selected = tableSize == sz,
-                            onClick = { tableSize = sz },
+                            onClick = {
+                                tableSize = sz
+                                activePreset = null
+                                val nextCap = capForTableSize(sz)
+                                if (startMode == TournamentStartMode.SNG) {
+                                    if (sz == 2 || nextCap <= sz) {
+                                        multiTableSng = false
+                                    }
+                                    if (!multiTableSng) {
+                                        minPlayersText = "2"
+                                        maxPlayersText = minOf(sz, nextCap).toString()
+                                    } else {
+                                        val curMax = maxPlayersText.toIntOrNull() ?: minOf(sz * 2, nextCap)
+                                        maxPlayersText = curMax.coerceIn(2, nextCap).toString()
+                                    }
+                                } else {
+                                    val curMax = maxPlayersText.toIntOrNull() ?: minOf(27, nextCap)
+                                    maxPlayersText = curMax.coerceIn(2, nextCap).toString()
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TournamentTextField(
-                        value = minPlayersText,
-                        onValueChange = { minPlayersText = it.filter(Char::isDigit).take(3) },
-                        label = "Min Players",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TournamentTextField(
-                        value = maxPlayersText,
-                        onValueChange = { maxPlayersText = it.filter(Char::isDigit).take(3) },
-                        label = "Max Players",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f),
-                    )
+
+                if (startMode == TournamentStartMode.SNG) {
+                    val canMultiTable = tableSize > 2 && effectiveMaxCap > tableSize
+                    if (canMultiTable) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Multi-Table Sit & Go",
+                                color = PokerColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Switch(
+                                checked = multiTableSng,
+                                onCheckedChange = { checked ->
+                                    multiTableSng = checked
+                                    activePreset = null
+                                    if (checked) {
+                                        minPlayersText = "2"
+                                        maxPlayersText = minOf(tableSize * 2, effectiveMaxCap).toString()
+                                    } else {
+                                        minPlayersText = "2"
+                                        maxPlayersText = minOf(tableSize, effectiveMaxCap).toString()
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF1A1304),
+                                    checkedTrackColor = PokerColors.Gold,
+                                ),
+                            )
+                        }
+                    }
+                    if (!multiTableSng) {
+                        Text(
+                            text = "Single table • ${minOf(tableSize, effectiveMaxCap)} seats (auto-starts when full, or Director can start with 2+)",
+                            color = PokerColors.TextMuted,
+                            fontSize = 11.5.sp,
+                        )
+                    }
                 }
 
-                // Starting Stack & Buy-in
+                if (startMode == TournamentStartMode.SCHEDULED || multiTableSng) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TournamentTextField(
+                            value = minPlayersText,
+                            onValueChange = {
+                                minPlayersText = it.filter(Char::isDigit).take(3)
+                                activePreset = null
+                            },
+                            label = "Min Players",
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TournamentTextField(
+                            value = maxPlayersText,
+                            onValueChange = {
+                                maxPlayersText = it.filter(Char::isDigit).take(3)
+                                activePreset = null
+                            },
+                            label = "Max Players",
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // 4. Chips & Entry
                 SheetSectionLabel("CHIPS & ENTRY")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TournamentTextField(
                         value = startingStackText,
                         onValueChange = {
                             startingStackText = it.filter(Char::isDigit).take(9)
+                            activePreset = null
                             rebuildPreviewIfAuto(stack = startingStackText.toLongOrNull() ?: 5000L)
                         },
                         label = "Starting Stack",
@@ -623,109 +856,182 @@ fun CreateTournamentSheet(
                     )
                     TournamentTextField(
                         value = buyinText,
-                        onValueChange = { buyinText = it.filter(Char::isDigit).take(9) },
+                        onValueChange = {
+                            buyinText = it.filter(Char::isDigit).take(9)
+                            activePreset = null
+                        },
                         label = "Buy-In (Play Chips)",
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )
                 }
 
-                // Entry Mode
-                SheetSectionLabel("ENTRY MODE")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TournamentEntryMode.entries.forEach { mode ->
-                        ChoiceChipPill(
-                            label = when (mode) {
-                                TournamentEntryMode.FREEZEOUT -> "Freezeout"
-                                TournamentEntryMode.REENTRY -> "Re-entry"
-                                TournamentEntryMode.REBUY_ADDON -> "Rebuy"
-                            },
-                            selected = entryMode == mode,
-                            onClick = { entryMode = mode },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TournamentTextField(
-                        value = lateRegLevelsText,
-                        onValueChange = { lateRegLevelsText = it.filter(Char::isDigit).take(2) },
-                        label = "Late Reg Lvls",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (entryMode == TournamentEntryMode.REENTRY) {
-                        TournamentTextField(
-                            value = maxReentriesText,
-                            onValueChange = { maxReentriesText = it.filter(Char::isDigit).take(2) },
-                            label = "Max Re-entries",
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else if (entryMode == TournamentEntryMode.REBUY_ADDON) {
-                        TournamentTextField(
-                            value = rebuyLevelsText,
-                            onValueChange = { rebuyLevelsText = it.filter(Char::isDigit).take(2) },
-                            label = "Rebuy Lvls",
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                AnimatedVisibility(visible = entryMode == TournamentEntryMode.REBUY_ADDON) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TournamentTextField(
-                            value = rebuyChipsText,
-                            onValueChange = { rebuyChipsText = it.filter(Char::isDigit).take(9) },
-                            label = "Rebuy Chips",
-                            keyboardType = KeyboardType.Number,
-                        )
+                AnimatedVisibility(visible = startMode == TournamentStartMode.SCHEDULED) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SheetSectionLabel("ENTRY MODE & LATE REG")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TournamentEntryMode.entries.forEach { mode ->
+                                ChoiceChipPill(
+                                    label = when (mode) {
+                                        TournamentEntryMode.FREEZEOUT -> "Freezeout"
+                                        TournamentEntryMode.REENTRY -> "Re-entry"
+                                        TournamentEntryMode.REBUY_ADDON -> "Rebuy + Add-on"
+                                    },
+                                    selected = entryMode == mode,
+                                    onClick = {
+                                        entryMode = mode
+                                        activePreset = null
+                                        if (mode == TournamentEntryMode.REENTRY) {
+                                            if ((lateRegLevelsText.toIntOrNull() ?: 0) < 1) lateRegLevelsText = "4"
+                                            if ((maxReentriesText.toIntOrNull() ?: 0) < 1) maxReentriesText = "2"
+                                        } else if (mode == TournamentEntryMode.REBUY_ADDON) {
+                                            if ((rebuyLevelsText.toIntOrNull() ?: 0) < 1) rebuyLevelsText = "4"
+                                            if ((rebuyChipsText.toLongOrNull() ?: 0L) <= 0L) {
+                                                rebuyChipsText = startingStackText.ifBlank { "10000" }
+                                            }
+                                            if ((addonChipsText.toLongOrNull() ?: 0L) <= 0L) {
+                                                addonChipsText = startingStackText.ifBlank { "10000" }
+                                            }
+                                            if ((addonCostText.toLongOrNull() ?: 0L) <= 0L) {
+                                                addonCostText = buyinText.ifBlank { "1000" }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TournamentTextField(
-                                value = addonChipsText,
-                                onValueChange = { addonChipsText = it.filter(Char::isDigit).take(9) },
-                                label = "Add-on Chips",
+                                value = lateRegLevelsText,
+                                onValueChange = {
+                                    lateRegLevelsText = it.filter(Char::isDigit).take(2)
+                                    activePreset = null
+                                },
+                                label = if (entryMode == TournamentEntryMode.FREEZEOUT) "Late Reg Lvls (0 = off)" else "Late Reg Lvls",
                                 keyboardType = KeyboardType.Number,
                                 modifier = Modifier.weight(1f),
                             )
+                            if (entryMode == TournamentEntryMode.REENTRY) {
+                                TournamentTextField(
+                                    value = maxReentriesText,
+                                    onValueChange = {
+                                        maxReentriesText = it.filter(Char::isDigit).take(2)
+                                        activePreset = null
+                                    },
+                                    label = "Max Re-entries",
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else if (entryMode == TournamentEntryMode.REBUY_ADDON) {
+                                TournamentTextField(
+                                    value = rebuyLevelsText,
+                                    onValueChange = {
+                                        rebuyLevelsText = it.filter(Char::isDigit).take(2)
+                                        activePreset = null
+                                    },
+                                    label = "Rebuy Lvls",
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = entryMode == TournamentEntryMode.REBUY_ADDON) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TournamentTextField(
+                                    value = rebuyChipsText,
+                                    onValueChange = { rebuyChipsText = it.filter(Char::isDigit).take(9) },
+                                    label = "Rebuy Chips",
+                                    keyboardType = KeyboardType.Number,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Allow Add-on",
+                                        color = PokerColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Switch(
+                                        checked = addonEnabled,
+                                        onCheckedChange = { addonEnabled = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color(0xFF1A1304),
+                                            checkedTrackColor = PokerColors.Gold,
+                                        ),
+                                    )
+                                }
+                                AnimatedVisibility(visible = addonEnabled) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TournamentTextField(
+                                            value = addonChipsText,
+                                            onValueChange = { addonChipsText = it.filter(Char::isDigit).take(9) },
+                                            label = "Add-on Chips",
+                                            keyboardType = KeyboardType.Number,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TournamentTextField(
+                                            value = addonCostText,
+                                            onValueChange = { addonCostText = it.filter(Char::isDigit).take(9) },
+                                            label = "Add-on Cost",
+                                            keyboardType = KeyboardType.Number,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. Bounties (hidden for 2-player Heads-Up)
+                AnimatedVisibility(visible = showBounties) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SheetSectionLabel("BOUNTIES")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BountyMode.entries.forEach { bm ->
+                                ChoiceChipPill(
+                                    label = bm.label,
+                                    selected = bountyMode == bm,
+                                    onClick = {
+                                        bountyMode = bm
+                                        activePreset = null
+                                        if (bm != BountyMode.NONE && (bountyChipsText.toLongOrNull() ?: 0L) <= 0L) {
+                                            val defaultBounty = (((previewBuyin - clubPoolPerEntry).coerceAtLeast(1L)) * 4L / 10L).coerceAtLeast(1L)
+                                            bountyChipsText = defaultBounty.toString()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = bountyMode != BountyMode.NONE) {
+                            val maxAvail = (previewBuyin - clubPoolPerEntry).coerceAtLeast(0L)
+                            val ruleHint = if (bountyMode == BountyMode.PROGRESSIVE) {
+                                "50% locks immediately, 50% added to eliminator's bounty"
+                            } else {
+                                "Full bounty awarded on knockout"
+                            }
                             TournamentTextField(
-                                value = addonCostText,
-                                onValueChange = { addonCostText = it.filter(Char::isDigit).take(9) },
-                                label = "Add-on Cost",
+                                value = bountyChipsText,
+                                onValueChange = {
+                                    bountyChipsText = it.filter(Char::isDigit).take(9)
+                                    activePreset = null
+                                },
+                                label = "Bounty Chips per Entry",
                                 keyboardType = KeyboardType.Number,
-                                modifier = Modifier.weight(1f),
+                                supporting = "$ruleHint • Max ${nf.format(maxAvail)}",
                             )
                         }
                     }
                 }
 
-                // Bounty Mode
-                SheetSectionLabel("BOUNTY MODE")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BountyMode.entries.forEach { bm ->
-                        ChoiceChipPill(
-                            label = bm.label,
-                            selected = bountyMode == bm,
-                            onClick = { bountyMode = bm },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                AnimatedVisibility(visible = bountyMode != BountyMode.NONE) {
-                    TournamentTextField(
-                        value = bountyChipsText,
-                        onValueChange = { bountyChipsText = it.filter(Char::isDigit).take(9) },
-                        label = "Bounty Chips per Entry",
-                        keyboardType = KeyboardType.Number,
-                        supporting = if (bountyMode == BountyMode.PROGRESSIVE) {
-                            "50% locks immediately, 50% added to eliminator's bounty"
-                        } else {
-                            "Full bounty awarded on knockout"
-                        },
-                    )
-                }
-
-                // Blind Speed & Editable Schedule Preview
+                // 6. Blind Structure
                 SheetSectionLabel("BLIND STRUCTURE")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(BlindSpeed.DEEPSTACK, BlindSpeed.REGULAR, BlindSpeed.TURBO, BlindSpeed.HYPER).forEach { sp ->
@@ -735,218 +1041,82 @@ fun CreateTournamentSheet(
                             onClick = {
                                 blindSpeed = sp
                                 blindScheduleEdited = false
+                                activePreset = null
                                 blindLevels = generatePreviewBlindLevels(sp, startingStackText.toLongOrNull() ?: 5000L, bigBlindAnte)
                             },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Big Blind Ante (BBA)", color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Switch(
-                        checked = bigBlindAnte,
-                        onCheckedChange = { checked ->
-                            bigBlindAnte = checked
-                            blindLevels = if (blindScheduleEdited) {
-                                blindLevels.map { if (it.isBreak || it.ante <= 0L) it else it.copy(bigBlindAnte = checked) }
-                            } else {
-                                generatePreviewBlindLevels(blindSpeed, startingStackText.toLongOrNull() ?: 5000L, checked)
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF1A1304),
-                            checkedTrackColor = PokerColors.Gold,
-                        ),
-                    )
-                }
-                Surface(
-                    color = PokerColors.SurfaceElevated.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showBlindPreview = !showBlindPreview },
-                ) {
+                val startStackNum = startingStackText.toLongOrNull()?.coerceAtLeast(1L) ?: 5000L
+                val firstBb = blindLevels.firstOrNull { !it.isBreak }?.bigBlind?.coerceAtLeast(1L) ?: 50L
+                val approxBbs = (startStackNum / firstBb).coerceAtLeast(1L)
+                Text(
+                    text = if (blindScheduleEdited) {
+                        "Custom schedule • ${blindLevels.size} rows"
+                    } else {
+                        "~$approxBbs BB start • ${blindSpeed.defaultDurationSecs / 60}m levels"
+                    },
+                    color = PokerColors.TextMuted,
+                    fontSize = 11.5.sp,
+                )
+
+                // 7. Chip Prize Split (dynamically filtered by effectiveMaxPlayers)
+                SheetSectionLabel("CHIP PRIZE SPLIT")
+                if (effectiveMaxPlayers <= 2) {
+                    Surface(
+                        color = PokerColors.SurfaceElevated.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Winner Take All (100% to 1st)",
+                            color = PokerColors.TextPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                } else {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = if (blindScheduleEdited) {
-                                "Custom Schedule (${blindLevels.size} rows)"
-                            } else {
-                                "Preview Schedule (${blindSpeed.defaultDurationSecs / 60}m levels)"
-                            },
-                            color = PokerColors.Gold,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Icon(
-                            if (showBlindPreview) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = PokerColors.Gold,
-                        )
-                    }
-                }
-                AnimatedVisibility(visible = showBlindPreview) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PokerColors.DeepBg.copy(alpha = 0.7f))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        blindLevels.take(12).forEachIndexed { idx, lvl ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (lvl.isBreak) {
-                                    Text(
-                                        text = "BREAK",
-                                        color = PokerColors.SignalFair,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                } else {
-                                    Text(
-                                        text = "L${lvl.level}: ${formatBlindsSummary(lvl.smallBlind, lvl.bigBlind, lvl.ante, lvl.bigBlindAnte)}",
-                                        color = PokerColors.TextPrimary,
-                                        fontSize = 11.5.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = "${lvl.durationSecs / 60}m",
-                                        color = PokerColors.Gold,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = "−",
-                                        color = PokerColors.TextMuted,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clickable {
-                                                val nextDur = (lvl.durationSecs - 60L).coerceAtLeast(60L)
-                                                blindLevels = blindLevels.toMutableList().also {
-                                                    it[idx] = lvl.copy(durationSecs = nextDur)
-                                                }
-                                                blindScheduleEdited = true
-                                            }
-                                            .padding(horizontal = 6.dp),
-                                    )
-                                    Text(
-                                        text = "+",
-                                        color = PokerColors.Gold,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clickable {
-                                                val nextDur = (lvl.durationSecs + 60L).coerceAtMost(3600L)
-                                                blindLevels = blindLevels.toMutableList().also {
-                                                    it[idx] = lvl.copy(durationSecs = nextDur)
-                                                }
-                                                blindScheduleEdited = true
-                                            }
-                                            .padding(horizontal = 6.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(
+                        eligiblePayouts.forEach { key ->
+                            FilterChip(
+                                selected = resolvedPayoutKind == key,
                                 onClick = {
-                                    blindLevels = blindLevels + BlindLevel(
-                                        level = 0,
-                                        smallBlind = 0L,
-                                        bigBlind = 0L,
-                                        ante = 0L,
-                                        bigBlindAnte = false,
-                                        durationSecs = 300L,
-                                        isBreak = true,
-                                    )
-                                    blindScheduleEdited = true
+                                    selectedPayoutKind = key
+                                    activePreset = null
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(14.dp))
-                                Text("Add Break", color = PokerColors.Gold, fontSize = 11.5.sp)
-                            }
-                            if (blindScheduleEdited) {
-                                TextButton(
-                                    onClick = {
-                                        blindScheduleEdited = false
-                                        blindLevels = generatePreviewBlindLevels(blindSpeed, startingStackText.toLongOrNull() ?: 5000L, bigBlindAnte)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                ) {
-                                    Text("Reset Default", color = PokerColors.TextMuted, fontSize = 11.5.sp)
-                                }
-                            }
+                                label = { Text(payoutKindLabel(key), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PokerColors.Gold,
+                                    selectedLabelColor = Color(0xFF1A1304),
+                                    containerColor = PokerColors.SurfaceElevated,
+                                    labelColor = PokerColors.TextPrimary,
+                                ),
+                            )
                         }
                     }
-                }
-
-                // Payout Scheme
-                SheetSectionLabel("CHIP PRIZE SPLIT")
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(
-                        "WinnerTakeAll" to "Winner Take All",
-                        "Top2" to "Top 2",
-                        "Top3" to "Top 3",
-                        "Top15Pct" to "Top 15%",
-                        "Top20Pct" to "Top 20%",
-                        "Custom" to "Custom",
-                    ).forEach { (key, label) ->
-                        FilterChip(
-                            selected = selectedPayoutKind == key,
-                            onClick = { selectedPayoutKind = key },
-                            label = { Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold,
-                                selectedLabelColor = Color(0xFF1A1304),
-                                containerColor = PokerColors.SurfaceElevated,
-                                labelColor = PokerColors.TextPrimary,
-                            ),
+                    AnimatedVisibility(visible = resolvedPayoutKind == "Custom") {
+                        TournamentTextField(
+                            value = customPayoutText,
+                            onValueChange = { customPayoutText = it },
+                            label = "Weights (basis points, sum = 10,000)",
+                            supporting = "Example: 5000,3000,2000 for 50% / 30% / 20%",
                         )
                     }
-                }
-                AnimatedVisibility(visible = selectedPayoutKind == "Custom") {
-                    TournamentTextField(
-                        value = customPayoutText,
-                        onValueChange = { customPayoutText = it },
-                        label = "Weights (basis points, sum = 10,000)",
-                        supporting = "Example: 5000,3000,2000 for 50% / 30% / 20%",
-                    )
                 }
                 val previewScheme = resolvePayoutScheme().getOrNull()
                 if (previewScheme != null && prizePoolPerEntry > 0L) {
-                    val estPool = prizePoolPerEntry * previewMaxPlayers.toLong()
-                    val split = computePayoutPreviewChips(estPool, previewMaxPlayers, previewScheme)
+                    val estPool = prizePoolPerEntry * effectiveMaxPlayers.toLong()
+                    val split = computePayoutPreviewChips(estPool, effectiveMaxPlayers, previewScheme)
                     if (split.isNotEmpty()) {
                         Text(
-                            text = "Est. Virtual Prize Pool (${previewMaxPlayers} entries): ${nf.format(estPool)} • " +
+                            text = "Est. Virtual Prize Pool ($effectiveMaxPlayers entries): ${nf.format(estPool)} • " +
                                 split.take(4).joinToString(" / ") { "#${it.first} ${nf.format(it.second)}" } +
                                 if (split.size > 4) " / …" else "",
                             color = PokerColors.TextMuted,
@@ -955,61 +1125,279 @@ fun CreateTournamentSheet(
                     }
                 }
 
-                // Action Clock & Timebank
-                SheetSectionLabel("CLOCK & TIMEBANK")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "Off", 15 to "15s", 20 to "20s", 30 to "30s", 45 to "45s").forEach { (secs, lbl) ->
-                        ChoiceChipPill(
-                            label = lbl,
-                            selected = actionClockSecs == secs,
-                            onClick = { actionClockSecs = secs },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Timebank: ${timebankSecs}s", color = PokerColors.TextPrimary, fontSize = 12.sp)
-                        Slider(
-                            value = timebankSecs.toFloat(),
-                            onValueChange = { timebankSecs = (it / 5f).toInt() * 5 },
-                            valueRange = 0f..120f,
-                            colors = SliderDefaults.colors(thumbColor = PokerColors.Gold, activeTrackColor = PokerColors.Gold),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Chips: $timebankMaxChips", color = PokerColors.TextPrimary, fontSize = 12.sp)
-                        Slider(
-                            value = timebankMaxChips.toFloat(),
-                            onValueChange = { timebankMaxChips = it.toInt() },
-                            valueRange = 0f..10f,
-                            steps = 9,
-                            colors = SliderDefaults.colors(thumbColor = PokerColors.Gold, activeTrackColor = PokerColors.Gold),
-                        )
-                    }
-                }
-
-                // Registration Approval
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                // 8. Collapsible Advanced Options
+                val clockSummary = if (actionClockSecs == 0) "No clock" else "${actionClockSecs}s clock · ${timebankMaxChips}×${timebankSecs}s bank"
+                val bbaSummary = if (bigBlindAnte) "BBA on" else "BBA off"
+                val approvalSummary = if (requireApproval) "Approval req." else "Auto-approve"
+                Surface(
+                    color = PokerColors.SurfaceElevated.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvanced = !showAdvanced },
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Require Director Approval", color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("Players enter Pending until approved by Owner/Manager", color = PokerColors.TextMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Advanced Options",
+                                color = PokerColors.Gold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "$clockSummary · $bbaSummary · $approvalSummary",
+                                color = PokerColors.TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Icon(
+                            if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = PokerColors.Gold,
+                        )
                     }
-                    Switch(
-                        checked = requireApproval,
-                        onCheckedChange = { requireApproval = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF1A1304),
-                            checkedTrackColor = PokerColors.Gold,
-                        ),
-                    )
                 }
 
-                // Optional Club Pool (Play Chips) — strictly gated by RemoteConfig + Owner/Manager
+                AnimatedVisibility(visible = showAdvanced) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PokerColors.DeepBg.copy(alpha = 0.6f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // Big Blind Ante
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Big Blind Ante (BBA)", color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Switch(
+                                checked = bigBlindAnte,
+                                onCheckedChange = { checked ->
+                                    bigBlindAnte = checked
+                                    blindLevels = if (blindScheduleEdited) {
+                                        blindLevels.map { if (it.isBreak || it.ante <= 0L) it else it.copy(bigBlindAnte = checked) }
+                                    } else {
+                                        generatePreviewBlindLevels(blindSpeed, startingStackText.toLongOrNull() ?: 5000L, checked)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF1A1304),
+                                    checkedTrackColor = PokerColors.Gold,
+                                ),
+                            )
+                        }
+
+                        // Preview & Edit Schedule
+                        Surface(
+                            color = PokerColors.SurfaceElevated.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showBlindPreview = !showBlindPreview },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (blindScheduleEdited) {
+                                        "Edit Blind Schedule (${blindLevels.size} rows)"
+                                    } else {
+                                        "Preview & Edit Schedule (${blindSpeed.defaultDurationSecs / 60}m levels)"
+                                    },
+                                    color = PokerColors.Gold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(
+                                    if (showBlindPreview) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = PokerColors.Gold,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = showBlindPreview) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PokerColors.DeepBg.copy(alpha = 0.8f))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                blindLevels.take(12).forEachIndexed { idx, lvl ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (lvl.isBreak) {
+                                            Text(
+                                                text = "BREAK",
+                                                color = PokerColors.SignalFair,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "L${lvl.level}: ${formatBlindsSummary(lvl.smallBlind, lvl.bigBlind, lvl.ante, lvl.bigBlindAnte)}",
+                                                color = PokerColors.TextPrimary,
+                                                fontSize = 11.5.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = "${lvl.durationSecs / 60}m",
+                                                color = PokerColors.Gold,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(
+                                                text = "−",
+                                                color = PokerColors.TextMuted,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        val nextDur = (lvl.durationSecs - 60L).coerceAtLeast(60L)
+                                                        blindLevels = blindLevels.toMutableList().also {
+                                                            it[idx] = lvl.copy(durationSecs = nextDur)
+                                                        }
+                                                        blindScheduleEdited = true
+                                                    }
+                                                    .padding(horizontal = 6.dp),
+                                            )
+                                            Text(
+                                                text = "+",
+                                                color = PokerColors.Gold,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        val nextDur = (lvl.durationSecs + 60L).coerceAtMost(3600L)
+                                                        blindLevels = blindLevels.toMutableList().also {
+                                                            it[idx] = lvl.copy(durationSecs = nextDur)
+                                                        }
+                                                        blindScheduleEdited = true
+                                                    }
+                                                    .padding(horizontal = 6.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            blindLevels = blindLevels + BlindLevel(
+                                                level = 0,
+                                                smallBlind = 0L,
+                                                bigBlind = 0L,
+                                                ante = 0L,
+                                                bigBlindAnte = false,
+                                                durationSecs = 300L,
+                                                isBreak = true,
+                                            )
+                                            blindScheduleEdited = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(14.dp))
+                                        Text("Add Break", color = PokerColors.Gold, fontSize = 11.5.sp)
+                                    }
+                                    if (blindScheduleEdited) {
+                                        TextButton(
+                                            onClick = {
+                                                blindScheduleEdited = false
+                                                blindLevels = generatePreviewBlindLevels(blindSpeed, startingStackText.toLongOrNull() ?: 5000L, bigBlindAnte)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("Reset Default", color = PokerColors.TextMuted, fontSize = 11.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Action Clock & Timebank
+                        SheetSectionLabel("ACTION CLOCK")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0 to "Off", 15 to "15s", 20 to "20s", 30 to "30s", 45 to "45s").forEach { (secs, lbl) ->
+                                ChoiceChipPill(
+                                    label = lbl,
+                                    selected = actionClockSecs == secs,
+                                    onClick = { actionClockSecs = secs },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = actionClockSecs > 0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Timebank: ${timebankSecs}s", color = PokerColors.TextPrimary, fontSize = 12.sp)
+                                    Slider(
+                                        value = timebankSecs.toFloat(),
+                                        onValueChange = { timebankSecs = (it / 5f).toInt() * 5 },
+                                        valueRange = 0f..120f,
+                                        colors = SliderDefaults.colors(thumbColor = PokerColors.Gold, activeTrackColor = PokerColors.Gold),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Chips: $timebankMaxChips", color = PokerColors.TextPrimary, fontSize = 12.sp)
+                                    Slider(
+                                        value = timebankMaxChips.toFloat(),
+                                        onValueChange = { timebankMaxChips = it.toInt() },
+                                        valueRange = 0f..10f,
+                                        steps = 9,
+                                        colors = SliderDefaults.colors(thumbColor = PokerColors.Gold, activeTrackColor = PokerColors.Gold),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Registration Approval
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Require Director Approval", color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("Players enter Pending until approved by Owner/Manager", color = PokerColors.TextMuted, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = requireApproval,
+                                onCheckedChange = { requireApproval = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF1A1304),
+                                    checkedTrackColor = PokerColors.Gold,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                // 9. Optional Club Pool (Play Chips) — strictly gated by RemoteConfig + Owner/Manager
                 if (canUseClubPool) {
                     HorizontalDivider(color = PokerColors.SurfaceElevated)
                     Row(
@@ -1019,13 +1407,13 @@ fun CreateTournamentSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Club Pool (Play Chips)", color = PokerColors.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("Owner & Manager private • Max ${remoteConfig.tables.clubPoolMaxBps / 100}%", color = PokerColors.TextMuted, fontSize = 11.sp)
+                            Text("Owner & Manager private • Max ${maxPoolBps / 100}%", color = PokerColors.TextMuted, fontSize = 11.sp)
                         }
                         Switch(
                             checked = clubPoolEnabled,
                             onCheckedChange = {
                                 clubPoolEnabled = it
-                                if (it && clubPoolBps == 0) clubPoolBps = 500
+                                if (it && clubPoolBps == 0) clubPoolBps = minOf(500, maxPoolBps)
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color(0xFF1A1304),
@@ -1035,19 +1423,19 @@ fun CreateTournamentSheet(
                     }
                     AnimatedVisibility(visible = clubPoolEnabled) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            val pctLabel = String.format(Locale.US, "%.1f%%", clubPoolBps / 100.0)
+                            val pctLabel = String.format(Locale.US, "%.1f%%", clubPoolBps.coerceIn(0, maxPoolBps) / 100.0)
                             Text("Per-entry allocation: $pctLabel (${nf.format(clubPoolPerEntry)} play chips)", color = PokerColors.TextPrimary, fontSize = 12.sp)
                             Slider(
-                                value = clubPoolBps.toFloat(),
-                                onValueChange = { clubPoolBps = ((it / 50f).toInt() * 50).coerceIn(0, remoteConfig.tables.clubPoolMaxBps.coerceAtMost(1000)) },
-                                valueRange = 0f..remoteConfig.tables.clubPoolMaxBps.coerceAtMost(1000).toFloat(),
+                                value = clubPoolBps.coerceIn(0, maxPoolBps).toFloat(),
+                                onValueChange = { clubPoolBps = ((it / 50f).toInt() * 50).coerceIn(0, maxPoolBps) },
+                                valueRange = 0f..maxPoolBps.toFloat().coerceAtLeast(50f),
                                 colors = SliderDefaults.colors(thumbColor = PokerColors.Gold, activeTrackColor = PokerColors.Gold),
                             )
                         }
                     }
                 }
 
-                // Per-Entry Breakdown Summary
+                // 10. Per-Entry Breakdown Summary
                 Card(
                     colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
                     shape = RoundedCornerShape(12.dp),
@@ -1063,7 +1451,7 @@ fun CreateTournamentSheet(
                             Text("Virtual Prize Pool", color = PokerColors.TextMuted, fontSize = 12.sp)
                             Text(nf.format(prizePoolPerEntry), color = PokerColors.SignalGood, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                        if (bountyMode != BountyMode.NONE) {
+                        if (effectiveBountyMode != BountyMode.NONE) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Bounty Share", color = PokerColors.TextMuted, fontSize = 12.sp)
                                 Text(nf.format(previewBountyPerEntry), color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)

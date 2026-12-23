@@ -405,7 +405,8 @@ data class TableUiState(
             street == Street.WAITING &&
             !isPaused &&
             !isTerminating &&
-            !tableTerminated
+            !tableTerminated &&
+            !inTournamentMode
 
     val isShowdownWithAwards: Boolean
         get() = street == Street.SHOWDOWN && lastAwards.isNotEmpty()
