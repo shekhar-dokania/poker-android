@@ -410,4 +410,21 @@ class StatsModelsTest {
         val afterSuccess = com.example.clubpoker.ui.stats.nextPassRedemptionKey(null, null, "30d", gen)
         assertEquals("30d" to "idem-3", afterSuccess)
     }
+
+    @Test
+    fun statsClubFilterExcludesPendingAndInvalidAndResetsRemovedSelection() {
+        val raw = listOf(
+            com.example.clubpoker.data.ClubSummary(clubId = 1L, name = "Alpha", status = "Active"),
+            com.example.clubpoker.data.ClubSummary(clubId = 2L, name = "Pending Club", status = "Pending"),
+            com.example.clubpoker.data.ClubSummary(clubId = 0L, name = "Invalid", status = "Active"),
+            com.example.clubpoker.data.ClubSummary(clubId = 1L, name = "Alpha Duplicate", status = "Active"),
+            com.example.clubpoker.data.ClubSummary(clubId = 3L, name = "Beta", status = "Active"),
+        )
+        val filtered = com.example.clubpoker.ui.stats.filterActiveStatsClubs(raw)
+        assertEquals(listOf(1L, 3L), filtered.map { it.clubId })
+        assertEquals("Alpha", filtered.first().name)
+        assertEquals(3L, com.example.clubpoker.ui.stats.resolveSelectedStatsClubId(3L, filtered))
+        assertNull(com.example.clubpoker.ui.stats.resolveSelectedStatsClubId(2L, filtered))
+        assertNull(com.example.clubpoker.ui.stats.resolveSelectedStatsClubId(null, filtered))
+    }
 }

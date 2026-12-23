@@ -733,4 +733,64 @@ class UiLogicAndValidationTest {
         assertTrue(compactMat <= 300f)
         assertEquals(600f, compactTable + compactMat + 2.5f, 0.01f)
     }
+
+    @Test
+    fun quickSeatOptionsMatchHeroAndSheetAndHudNoticeIsClear() {
+        assertEquals(listOf("NLH", "PLO4", "ROE"), com.example.clubpoker.ui.lobby.QUICK_SEAT_VARIANTS)
+        assertEquals(
+            listOf(6 to "6-Max", 9 to "9-Max", 2 to "Heads-Up"),
+            com.example.clubpoker.ui.lobby.QUICK_SEAT_SEAT_OPTIONS,
+        )
+        assertEquals("HUD: Club tables only", com.example.clubpoker.ui.lobby.QUICK_SEAT_HUD_NOTICE)
+    }
+
+    @Test
+    fun formatPendingLinkContextCoversAllDeepLinkTypes() {
+        assertNull(formatPendingLinkContext())
+        assertEquals(
+            "Sign in to join Table • ABCDE",
+            formatPendingLinkContext(pendingTableCode = " abcde "),
+        )
+        assertEquals(
+            "Sign in to join Club",
+            formatPendingLinkContext(pendingInviteCode = "XY78ZQ99"),
+        )
+        assertEquals(
+            "Sign in to join Tournament",
+            formatPendingLinkContext(pendingTournamentCode = "TRN123"),
+        )
+        assertEquals(
+            "Sign in to view Shared Hand",
+            formatPendingLinkContext(pendingHandReplayId = 42L),
+        )
+        assertEquals(
+            "Sign in to view Shared Hand",
+            formatPendingLinkContext(pendingHandShareSlug = "slug123"),
+        )
+        assertNull(formatPendingLinkContext(pendingHandReplayId = 0L))
+        assertEquals(
+            "Sign in to open your table",
+            formatPendingLinkContext(
+                pendingNotifLink = com.example.clubpoker.data.NotificationDeepLinkTarget.OpenTable(9L),
+            ),
+        )
+        assertEquals(
+            "Sign in to open Tournament",
+            formatPendingLinkContext(
+                pendingNotifLink = com.example.clubpoker.data.NotificationDeepLinkTarget.OpenTournament(1L, 2L),
+            ),
+        )
+        assertEquals(
+            "Sign in to open Club",
+            formatPendingLinkContext(
+                pendingNotifLink = com.example.clubpoker.data.NotificationDeepLinkTarget.OpenClubMembers(1L),
+            ),
+        )
+        assertEquals(
+            "Sign in to view Hosting Credits",
+            formatPendingLinkContext(
+                pendingNotifLink = com.example.clubpoker.data.NotificationDeepLinkTarget.OpenBilling,
+            ),
+        )
+    }
 }

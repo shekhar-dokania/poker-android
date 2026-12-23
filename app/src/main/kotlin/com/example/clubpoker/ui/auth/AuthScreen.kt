@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -101,6 +102,7 @@ fun AuthScreen(
     onAuthenticated: (UserSession) -> Unit,
     socialAuthClient: SocialAuthClient? = null,
     remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
+    pendingLinkContext: String? = null,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -371,6 +373,45 @@ fun AuthScreen(
                         if (!BuildConfig.DEBUG && BuildConfig.ALLOW_ENV_SWITCH && activePreset == ServerPreset.FLY) {
                             Spacer(modifier = Modifier.height(8.dp))
                             ProdWarningPill(onClick = { showSandboxEnvDialog = true })
+                        }
+                    }
+                }
+
+                if (!pendingLinkContext.isNullOrBlank()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PokerColors.Gold.copy(alpha = 0.14f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_pending_link_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = pendingLinkContext,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.Gold,
+                                )
+                                Text(
+                                    text = "You'll go straight there after signing in.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                            }
                         }
                     }
                 }

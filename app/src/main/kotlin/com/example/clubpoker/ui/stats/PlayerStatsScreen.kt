@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -60,8 +61,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.MyStatsResponse
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.RemoteConfig
@@ -86,12 +89,19 @@ import java.util.Locale
 private val FORMAT_OPTIONS = listOf("all" to "All", "cash" to "Cash", "tournament" to "Tournament")
 private val VARIANT_OPTIONS = listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4", "Roe" to "ROE")
 
+internal fun filterActiveStatsClubs(clubs: List<ClubSummary>): List<ClubSummary> =
+    clubs.filter { it.isActive && it.clubId > 0L }.distinctBy { it.clubId }
+
+internal fun resolveSelectedStatsClubId(selectedClubId: Long?, availableClubs: List<ClubSummary>): Long? =
+    selectedClubId?.takeIf { id -> availableClubs.any { it.clubId == id } }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerStatsScreen(
     api: PokerApiClient,
     session: UserSession,
     remoteConfig: RemoteConfig,
+    clubs: List<ClubSummary> = emptyList(),
     onOpenBilling: () -> Unit = {},
     onPlayHand: (() -> Unit)? = null,
     onBack: () -> Unit,
@@ -102,6 +112,9 @@ fun PlayerStatsScreen(
 
     var selectedFormat by remember { mutableStateOf("all") }
     var selectedVariant by remember { mutableStateOf("all") }
+    var fetchedClubs by remember(session.userId, session.serverUrl) { mutableStateOf<List<ClubSummary>?>(null) }
+    val availableClubs = remember(clubs, fetchedClubs) { filterActiveStatsClubs(fetchedClubs ?: clubs) }
+    var selectedClubId by remember(session.userId, session.serverUrl) { mutableStateOf<Long?>(null) }
     var stats by remember { mutableStateOf<MyStatsResponse?>(null) }
     var entitlement by remember { mutableStateOf<StatsEntitlement?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -111,7 +124,7 @@ fun PlayerStatsScreen(
     var showPaywall by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    suspend fun loadData(isRefresh: Boolean = false) {
+    suspend fun loadData(isRefresh: Boolean = false, reloadClubs: Boolean = false) {
         if (isRefresh) refreshing = true else if (stats == null) loading = true
         errorMsg = null
         coroutineScope {
@@ -119,6 +132,7 @@ fun PlayerStatsScreen(
                 api.getMyStats(
                     serverUrl = session.serverUrl,
                     token = session.accessToken,
+                    clubId = selectedClubId,
                     variant = selectedVariant,
                     format = selectedFormat,
                 )
@@ -126,18 +140,32 @@ fun PlayerStatsScreen(
             val entDef = async {
                 api.getStatsEntitlement(session.serverUrl, session.accessToken)
             }
+            val clubsDef = if (reloadClubs || fetchedClubs == null) {
+                async { api.listClubs(session.serverUrl, session.accessToken) }
+            } else {
+                null
+            }
             val statsRes = statsDef.await()
             val entRes = entDef.await()
+            val clubsRes = clubsDef?.await()
             statsRes
                 .onSuccess { stats = it }
                 .onFailure { errorMsg = it.userFriendlyMessage("Unable to load player stats.") }
             entRes.onSuccess { entitlement = it }
+            clubsRes?.onSuccess { fetched ->
+                val active = filterActiveStatsClubs(fetched)
+                fetchedClubs = active
+                val nextSelected = resolveSelectedStatsClubId(selectedClubId, active)
+                if (nextSelected != selectedClubId) {
+                    selectedClubId = nextSelected
+                }
+            }
         }
         loading = false
         refreshing = false
     }
 
-    LaunchedEffect(selectedFormat, selectedVariant, reloadNonce, session.userId, session.serverUrl) {
+    LaunchedEffect(selectedFormat, selectedVariant, selectedClubId, reloadNonce, session.userId, session.serverUrl) {
         loadData(isRefresh = stats != null)
     }
 
@@ -192,7 +220,7 @@ fun PlayerStatsScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { scope.launch { loadData(isRefresh = true) } }) {
+                        IconButton(onClick = { scope.launch { loadData(isRefresh = true, reloadClubs = true) } }) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh stats",
@@ -234,7 +262,7 @@ fun PlayerStatsScreen(
 
             PullToRefreshBox(
                 isRefreshing = refreshing,
-                onRefresh = { scope.launch { loadData(isRefresh = true) } },
+                onRefresh = { scope.launch { loadData(isRefresh = true, reloadClubs = true) } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -288,6 +316,56 @@ fun PlayerStatsScreen(
                                         )
                                     }
                                 }
+                                if (availableClubs.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedClubId == null,
+                                            onClick = { selectedClubId = null },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Groups,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            },
+                                            label = { Text("All Clubs", fontSize = 12.sp, maxLines = 1) },
+                                            modifier = Modifier.testTag("stats_club_chip_all"),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.22f),
+                                                selectedLabelColor = PokerColors.Gold,
+                                                selectedLeadingIconColor = PokerColors.Gold,
+                                                labelColor = PokerColors.TextMuted,
+                                                iconColor = PokerColors.TextMuted,
+                                            ),
+                                        )
+                                        availableClubs.forEach { club ->
+                                            FilterChip(
+                                                selected = selectedClubId == club.clubId,
+                                                onClick = { selectedClubId = club.clubId },
+                                                label = {
+                                                    Text(
+                                                        text = club.name,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.widthIn(max = 180.dp),
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("stats_club_chip_${club.clubId}"),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = PokerColors.Gold.copy(alpha = 0.22f),
+                                                    selectedLabelColor = PokerColors.Gold,
+                                                    labelColor = PokerColors.TextMuted,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -314,11 +392,15 @@ fun PlayerStatsScreen(
                                 }
                             }
                         } else if (data != null) {
+                            val selectedClubName = selectedClubId?.let { id ->
+                                availableClubs.firstOrNull { it.clubId == id }?.name
+                            }
                             // Archetype & Sample Confidence + Career KPIs
                             item {
                                 StatsSectionCard(
                                     title = "Career Overview",
-                                    subtitle = "Virtual Chip Win Rate • Play Chips",
+                                    subtitle = selectedClubName?.let { "$it • Virtual Chip Win Rate" }
+                                        ?: "Virtual Chip Win Rate • Play Chips",
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

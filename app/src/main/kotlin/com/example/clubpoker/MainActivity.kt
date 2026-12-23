@@ -487,12 +487,15 @@ private fun ClubPokerRoot(
     var globalErrorBanner by remember { mutableStateOf<String?>(null) }
     var notifClubs by remember { mutableStateOf<List<ClubSummary>>(emptyList()) }
     var notifPermissionRequested by remember { mutableStateOf(false) }
-    val hasLaunchDeepLink = pendingNotifLink != null ||
-        !pendingInviteCode.isNullOrBlank() ||
-        !pendingTableCode.isNullOrBlank() ||
-        !pendingTournamentCode.isNullOrBlank() ||
-        pendingHandReplayId != null ||
-        !pendingHandShareSlug.isNullOrBlank()
+    val pendingLinkContext = formatPendingLinkContext(
+        pendingTableCode = pendingTableCode,
+        pendingInviteCode = pendingInviteCode,
+        pendingTournamentCode = pendingTournamentCode,
+        pendingHandReplayId = pendingHandReplayId,
+        pendingHandShareSlug = pendingHandShareSlug,
+        pendingNotifLink = pendingNotifLink,
+    )
+    val hasLaunchDeepLink = pendingLinkContext != null
     val initialResumableTable = remember {
         if (session.isSignedIn && session.ageVerified && !hasLaunchDeepLink) {
             sessionStore.loadActiveTable(session.serverUrl)
@@ -1195,6 +1198,7 @@ private fun ClubPokerRoot(
                 setBackStack(listOf(AppRoute.Lobby))
             },
             remoteConfig = remoteConfig,
+            pendingLinkContext = pendingLinkContext,
         )
 
         AppRoute.Lobby -> LobbyScreen(
@@ -1532,6 +1536,7 @@ private fun ClubPokerRoot(
             api = api,
             session = session,
             remoteConfig = remoteConfig,
+            clubs = notifClubs.ifEmpty { sessionStore.savedClubs(session.serverUrl) },
             onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
             onBack = { popRoute() },
         )
@@ -1665,6 +1670,34 @@ private fun ClubPokerRoot(
             },
             onDismiss = { closeNotificationsSheetAndMarkFyi() },
         )
+    }
+}
+
+internal fun formatPendingLinkContext(
+    pendingTableCode: String? = null,
+    pendingInviteCode: String? = null,
+    pendingTournamentCode: String? = null,
+    pendingHandReplayId: Long? = null,
+    pendingHandShareSlug: String? = null,
+    pendingNotifLink: NotificationDeepLinkTarget? = null,
+): String? {
+    val tableCode = pendingTableCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+    if (tableCode != null) return "Sign in to join Table • $tableCode"
+    if (!pendingInviteCode.isNullOrBlank()) return "Sign in to join Club"
+    if (!pendingTournamentCode.isNullOrBlank()) return "Sign in to join Tournament"
+    if ((pendingHandReplayId != null && pendingHandReplayId > 0L) || !pendingHandShareSlug.isNullOrBlank()) {
+        return "Sign in to view Shared Hand"
+    }
+    return when (pendingNotifLink) {
+        is NotificationDeepLinkTarget.OpenTable -> "Sign in to open your table"
+        is NotificationDeepLinkTarget.OpenTournament -> "Sign in to open Tournament"
+        is NotificationDeepLinkTarget.OpenClubMembers,
+        is NotificationDeepLinkTarget.OpenClubDetail,
+        is NotificationDeepLinkTarget.OpenClubLedger,
+        NotificationDeepLinkTarget.OpenClubs, -> "Sign in to open Club"
+        NotificationDeepLinkTarget.OpenBilling -> "Sign in to view Hosting Credits"
+        NotificationDeepLinkTarget.OpenLobby -> "Sign in to continue"
+        null -> null
     }
 }
 

@@ -1,5 +1,13 @@
 package com.example.clubpoker.ui.notifications
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +40,8 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -54,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -72,6 +84,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.clubpoker.data.ApiHttpException
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.DirectorActionRequest
@@ -81,6 +98,7 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.TournamentDirectorAction
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.notifications.ClubPokerPushManager
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
@@ -147,9 +165,12 @@ fun NotificationsSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var showingPrefs by remember { mutableStateOf(false) }
+    var pushEnabled by remember { mutableStateOf(arePushNotificationsEnabled(context)) }
     var loading by remember { mutableStateOf(true) }
     var notifications by remember { mutableStateOf<List<NotificationItem>>(emptyList()) }
     var selectedFilter by remember { mutableStateOf(NotificationTrayFilter.ALL) }
@@ -157,6 +178,20 @@ fun NotificationsSheet(
     var prefs by remember { mutableStateOf(NotificationPreferences()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowEnabled = arePushNotificationsEnabled(context)
+                if (nowEnabled && !pushEnabled) {
+                    ClubPokerPushManager.syncCurrentToken(context, api)
+                }
+                pushEnabled = nowEnabled
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun loadAll() {
         scope.launch {
@@ -405,6 +440,10 @@ fun NotificationsSheet(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    PushPermissionStatusCard(
+                        enabled = pushEnabled,
+                        onManageSettings = { openAppNotificationSettings(context) },
+                    )
                     PrefToggleRow(
                         title = "New Club Games",
                         subtitle = "Alert when a club table starts",
@@ -738,6 +777,127 @@ private fun NotificationRowCard(
             }
         }
     }
+}
+
+@Composable
+private fun PushPermissionStatusCard(
+    enabled: Boolean,
+    onManageSettings: () -> Unit,
+) {
+    val accent = if (enabled) PokerColors.SignalGood else PokerColors.Gold
+    val container = if (enabled) PokerColors.EmeraldAction.copy(alpha = 0.16f) else Color(0xFF211C0D)
+    Card(
+        colors = CardDefaults.cardColors(containerColor = container),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("notif_push_status_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = if (enabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Device Push Notifications",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PokerColors.TextPrimary,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accent.copy(alpha = 0.18f))
+                                .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 7.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = if (enabled) "On" else "Off",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent,
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (enabled) {
+                            "System notifications are enabled for game, club, and ledger alerts."
+                        } else {
+                            "System notifications are disabled. Turn them on in Android Settings for live alerts."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.TextMuted,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onManageSettings,
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .height(34.dp)
+                    .testTag("notif_manage_settings_btn"),
+            ) {
+                Text(
+                    text = "Manage in Settings",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                )
+            }
+        }
+    }
+}
+
+private fun arePushNotificationsEnabled(context: Context): Boolean {
+    val systemEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    val postPermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+    return systemEnabled && postPermissionGranted
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    val primaryIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+    }
+    runCatching { context.startActivity(primaryIntent) }
+        .onFailure {
+            val fallbackIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            runCatching { context.startActivity(fallbackIntent) }
+        }
 }
 
 @Composable

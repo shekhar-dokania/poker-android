@@ -137,6 +137,10 @@ import kotlinx.coroutines.launch
 internal fun formatLobbyWalletLabel(walletCenti: Long?): String =
     walletCenti?.let { "${formatCredits(it)} Credits • Runway ›" } ?: "Hosting Credits ›"
 
+internal val QUICK_SEAT_VARIANTS = listOf("NLH", "PLO4", "ROE")
+internal val QUICK_SEAT_SEAT_OPTIONS = listOf(6 to "6-Max", 9 to "9-Max", 2 to "Heads-Up")
+internal const val QUICK_SEAT_HUD_NOTICE = "HUD: Club tables only"
+
 internal fun sanitizeDisplayTableName(label: String): String {
     val trimmed = label.trim()
     if (trimmed.isEmpty() || trimmed.matches(Regex("^(Table\\s*#?\\d+|\\d+)$", RegexOption.IGNORE_CASE))) {
@@ -558,7 +562,7 @@ fun LobbyScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                listOf("NLH", "PLO4", "ROE").forEach { v ->
+                                QUICK_SEAT_VARIANTS.forEach { v ->
                                     FilterChip(
                                         selected = quickSeatVariant == v,
                                         onClick = { quickSeatVariant = v },
@@ -573,10 +577,12 @@ fun LobbyScreen(
                                 }
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                listOf(6 to "6-Max", 9 to "9-Max", 2 to "Heads-Up").forEach { (seats, label) ->
+                                QUICK_SEAT_SEAT_OPTIONS.forEach { (seats, label) ->
                                     FilterChip(
                                         selected = quickSeatMaxSeats == seats,
                                         onClick = { quickSeatMaxSeats = seats },
@@ -590,6 +596,12 @@ fun LobbyScreen(
                                     )
                                 }
                             }
+                            Text(
+                                text = QUICK_SEAT_HUD_NOTICE,
+                                fontSize = 11.sp,
+                                color = PokerColors.TextMuted.copy(alpha = 0.85f),
+                                modifier = Modifier.testTag("quick_seat_hero_hud_notice"),
+                            )
                             Button(
                                 onClick = { launchQuickSeat() },
                                 enabled = !launchingQuickSeat,
@@ -1688,7 +1700,7 @@ fun LobbyScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("NLH", "PLO4", "ROE").forEach { v ->
+                    QUICK_SEAT_VARIANTS.forEach { v ->
                         FilterChip(
                             selected = quickSeatVariant == v,
                             onClick = { quickSeatVariant = v },
@@ -1702,8 +1714,35 @@ fun LobbyScreen(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QUICK_SEAT_SEAT_OPTIONS.forEach { (seats, label) ->
+                        FilterChip(
+                            selected = quickSeatMaxSeats == seats,
+                            onClick = { quickSeatMaxSeats = seats },
+                            label = { Text(label, fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier.testTag("quick_seat_sheet_seats_$seats"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.EmeraldAction,
+                                selectedLabelColor = Color.White,
+                                containerColor = PokerColors.DeepBg,
+                                labelColor = PokerColors.TextPrimary,
+                            ),
+                        )
+                    }
+                }
+                Text(
+                    text = QUICK_SEAT_HUD_NOTICE,
+                    fontSize = 11.sp,
+                    color = PokerColors.TextMuted.copy(alpha = 0.85f),
+                    modifier = Modifier.testTag("quick_seat_sheet_hud_notice"),
+                )
                 Button(
-                    onClick = { launchQuickSeat(variant = quickSeatVariant, maxSeats = 9, forceSwitch = true) },
+                    onClick = { launchQuickSeat(variant = quickSeatVariant, maxSeats = quickSeatMaxSeats, forceSwitch = true) },
                     enabled = !launchingQuickSeat,
                     modifier = Modifier
                         .fillMaxWidth()
