@@ -1121,6 +1121,7 @@ fun RealWorldSplitTableLayout(
         state.showMuckDecidedHandId == state.handId &&
         state.showMuckChoice == ShowMask.MUCK
     val showRebuyCta = hero != null &&
+        !state.inTournamentMode &&
         hero.stack == 0L &&
         !state.isHeroTurn &&
         !state.isPaused &&

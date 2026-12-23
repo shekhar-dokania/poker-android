@@ -1,0 +1,1908 @@
+package com.example.clubpoker.ui.clubs
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.example.clubpoker.data.BountyMode
+import com.example.clubpoker.data.DirectorActionRequest
+import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.TournamentActiveTable
+import com.example.clubpoker.data.TournamentDirectorAction
+import com.example.clubpoker.data.TournamentEntryStatus
+import com.example.clubpoker.data.TournamentLobbyResponse
+import com.example.clubpoker.data.TournamentLobbyWsClient
+import com.example.clubpoker.data.TournamentRankingRow
+import com.example.clubpoker.data.TournamentResultsResponse
+import com.example.clubpoker.data.TournamentStanding
+import com.example.clubpoker.data.TournamentStatus
+import com.example.clubpoker.data.TournamentTableStatus
+import com.example.clubpoker.data.TournamentWsEvent
+import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.data.formatBlindsSummary
+import com.example.clubpoker.data.formatCompactNumber
+import com.example.clubpoker.data.formatStackInBigBlinds
+import com.example.clubpoker.data.formatTournamentClock
+import com.example.clubpoker.data.formatTournamentFormatBadges
+import com.example.clubpoker.data.formatTournamentResultsCsv
+import com.example.clubpoker.data.formatTournamentResultsShareText
+import com.example.clubpoker.data.formatTournamentVariantLabel
+import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.TopBannerTone
+import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class TournamentLobbyTab(val label: String) {
+    OVERVIEW("Overview"),
+    PLAYERS("Players"),
+    TABLES("Tables"),
+    BLINDS("Blinds"),
+    PAYOUTS("Payouts"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TournamentLobbyScreen(
+    api: PokerApiClient,
+    session: UserSession,
+    clubId: Long,
+    clubName: String,
+    tournamentId: Long,
+    isAdminOrManager: Boolean = false,
+    onOpenTable: (tableId: Long, tableName: String) -> Unit,
+    onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val timeFmt = remember { SimpleDateFormat("MMM d • h:mm a", Locale.US) }
+
+    var lobby by remember { mutableStateOf<TournamentLobbyResponse?>(null) }
+    var results by remember { mutableStateOf<TournamentResultsResponse?>(null) }
+    var selectedTab by remember { mutableStateOf(TournamentLobbyTab.OVERVIEW) }
+    var loading by remember { mutableStateOf(false) }
+    var actionBusy by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+    var announcementBanner by remember { mutableStateOf<String?>(null) }
+    var playerQuery by remember { mutableStateOf("") }
+    var displayRemainingMs by remember { mutableLongStateOf(0L) }
+
+    var showAnnounceDialog by remember { mutableStateOf(false) }
+    var announceDraft by remember { mutableStateOf("") }
+    var showBreakDialog by remember { mutableStateOf(false) }
+    var breakDurationMins by remember { mutableIntStateOf(5) }
+    var showCancelDialog by remember { mutableStateOf(false) }
+    var removeTarget by remember { mutableStateOf<TournamentStanding?>(null) }
+
+    val wsClient = remember(tournamentId) { TournamentLobbyWsClient(scope, api.httpClient) }
+
+    fun loadResultsIfNeeded(status: TournamentStatus) {
+        if (status != TournamentStatus.FINISHED && status != TournamentStatus.CANCELLED) return
+        scope.launch {
+            api.getTournamentResults(session.serverUrl, session.accessToken, clubId, tournamentId)
+                .onSuccess { results = it }
+        }
+    }
+
+    fun refreshLobby(silent: Boolean = false) {
+        scope.launch {
+            if (!silent) loading = true
+            if (!silent) errorMessage = null
+            api.getTournamentLobby(session.serverUrl, session.accessToken, clubId, tournamentId)
+                .onSuccess { resp ->
+                    lobby = resp
+                    displayRemainingMs = resp.levelRemainingMs
+                    loadResultsIfNeeded(resp.status)
+                }
+                .onFailure { err ->
+                    if (!silent) errorMessage = err.userFriendlyMessage("Failed to load tournament")
+                }
+            if (!silent) loading = false
+        }
+    }
+
+    LaunchedEffect(clubId, tournamentId, session.serverUrl, session.accessToken) {
+        refreshLobby()
+    }
+
+    // Authenticated lobby observer WS
+    DisposableEffect(session.serverUrl, session.accessToken, tournamentId) {
+        wsClient.connect(session.serverUrl, tournamentId, session.accessToken)
+        onDispose { wsClient.disconnect() }
+    }
+
+    LaunchedEffect(wsClient) {
+        wsClient.events.collect { env ->
+            when (val ev = env.event) {
+                is TournamentWsEvent.HudUpdate -> {
+                    displayRemainingMs = ev.levelRemainingMs
+                    lobby = lobby?.copy(
+                        status = ev.status,
+                        currentLevelIdx = ev.currentLevelIdx,
+                        levelRemainingMs = ev.levelRemainingMs,
+                        currentBlinds = lobby!!.currentBlinds.copy(
+                            level = ev.currentLevel,
+                            smallBlind = ev.smallBlind,
+                            bigBlind = ev.bigBlind,
+                            ante = ev.ante,
+                            bigBlindAnte = ev.bigBlindAnte,
+                            isBreak = ev.isBreak,
+                        ),
+                        lateRegClosed = ev.lateRegClosed,
+                        prizePoolChips = ev.prizePoolChips,
+                        playersRemaining = ev.playersRemaining,
+                        totalEntries = ev.totalEntries,
+                        avgStack = ev.avgStack,
+                    )
+                }
+                is TournamentWsEvent.Announcement -> {
+                    if (ev.message.isNotBlank()) announcementBanner = "Director: ${ev.message}"
+                }
+                is TournamentWsEvent.BreakStarted -> {
+                    displayRemainingMs = ev.remainingMs
+                    refreshLobby(silent = true)
+                }
+                is TournamentWsEvent.BreakEnded,
+                is TournamentWsEvent.Eliminated,
+                is TournamentWsEvent.Finished, -> {
+                    refreshLobby(silent = true)
+                }
+                is TournamentWsEvent.TableMoved -> {
+                    if (ev.userId == session.userId) {
+                        val dest = if (ev.isFinalTable) "Final Table" else "Table ${ev.toTableNumber}"
+                        statusNotice = "Moved to $dest • Seat ${ev.toSeat + 1}"
+                        refreshLobby(silent = true)
+                    }
+                }
+            }
+        }
+    }
+
+    // Smooth 1s local clock countdown between WS ticks
+    LaunchedEffect(lobby?.status) {
+        while (isActive) {
+            delay(1_000L)
+            val st = lobby?.status
+            if (st == TournamentStatus.RUNNING || st == TournamentStatus.ON_BREAK || st == TournamentStatus.HAND_FOR_HAND) {
+                if (displayRemainingMs > 0L) {
+                    displayRemainingMs = (displayRemainingMs - 1_000L).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
+
+    fun runPlayerAction(label: String, block: suspend () -> Result<TournamentLobbyResponse>) {
+        if (actionBusy) return
+        actionBusy = true
+        errorMessage = null
+        scope.launch {
+            block()
+                .onSuccess { updated ->
+                    lobby = updated
+                    displayRemainingMs = updated.levelRemainingMs
+                    statusNotice = label
+                    actionBusy = false
+                    loadResultsIfNeeded(updated.status)
+                    val seatedTableId = updated.myEntry?.takeIf { it.status == TournamentEntryStatus.SEATED }?.tableId
+                    if (label.startsWith("Registered") && updated.status.isLive && seatedTableId != null) {
+                        onOpenTable(seatedTableId, updated.name)
+                    }
+                }
+                .onFailure { err ->
+                    errorMessage = err.userFriendlyMessage("Action failed")
+                    actionBusy = false
+                }
+        }
+    }
+
+    fun runDirectorAction(
+        action: TournamentDirectorAction,
+        successMsg: String,
+        targetUserId: Long? = null,
+        breakDurationSecs: Long? = null,
+        message: String? = null,
+    ) {
+        if (actionBusy) return
+        actionBusy = true
+        errorMessage = null
+        scope.launch {
+            api.executeTournamentDirectorAction(
+                serverUrl = session.serverUrl,
+                token = session.accessToken,
+                clubId = clubId,
+                tournamentId = tournamentId,
+                request = DirectorActionRequest(
+                    action = action,
+                    targetUserId = targetUserId,
+                    breakDurationSecs = breakDurationSecs,
+                    message = message,
+                ),
+            ).onSuccess { updated ->
+                lobby = updated
+                displayRemainingMs = updated.levelRemainingMs
+                statusNotice = successMsg
+                actionBusy = false
+                loadResultsIfNeeded(updated.status)
+            }.onFailure { err ->
+                errorMessage = err.userFriendlyMessage("Director action failed")
+                actionBusy = false
+            }
+        }
+    }
+
+    fun shareResultsText(res: TournamentResultsResponse) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${res.name} Results")
+            putExtra(Intent.EXTRA_TEXT, formatTournamentResultsShareText(res))
+        }
+        try {
+            context.startActivity(Intent.createChooser(sendIntent, "Share Tournament Results"))
+        } catch (_: ActivityNotFoundException) {
+            errorMessage = "No app available to share results."
+        }
+    }
+
+    fun exportResultsCsv(res: TournamentResultsResponse) {
+        scope.launch {
+            runCatching {
+                val csvFile = withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    File(dir, "tournament_${res.tournamentId}_results.csv").apply {
+                        writeText(formatTournamentResultsCsv(res))
+                    }
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", csvFile)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/csv"
+                    putExtra(Intent.EXTRA_SUBJECT, "${res.name} Results CSV")
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newUri(context.contentResolver, "Tournament Results CSV", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "Export Results CSV"))
+            }.onFailure { err ->
+                errorMessage = err.userFriendlyMessage("Unable to export CSV")
+            }
+        }
+    }
+
+    fun shareResultsPng(res: TournamentResultsResponse) {
+        scope.launch {
+            runCatching {
+                val pngFile = withContext(Dispatchers.IO) {
+                    val bytes = renderTournamentScorecardPng(res)
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    File(dir, "tournament_${res.tournamentId}_scorecard.png").apply {
+                        writeBytes(bytes)
+                    }
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pngFile)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_SUBJECT, "${res.name} Scorecard")
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newUri(context.contentResolver, "Tournament Scorecard", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "Share Scorecard Image"))
+            }.onFailure { err ->
+                errorMessage = err.userFriendlyMessage("Unable to render scorecard")
+            }
+        }
+    }
+
+    val currentLobby = lobby
+    val effectiveIsDirector = currentLobby?.isDirector ?: isAdminOrManager
+
+    Scaffold(
+        containerColor = PokerColors.DeepBg,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PokerColors.TextPrimary)
+                    }
+                },
+                title = {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = currentLobby?.name ?: "Tournament",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            currentLobby?.let { TournamentStatusPill(it.status) }
+                        }
+                        Text(
+                            text = clubName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.Gold,
+                            maxLines = 1,
+                        )
+                    }
+                },
+                actions = {
+                    val res = results
+                    if (currentLobby?.status == TournamentStatus.FINISHED && res != null) {
+                        IconButton(onClick = { shareResultsText(res) }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Results", tint = PokerColors.Gold)
+                        }
+                    }
+                    IconButton(onClick = { refreshLobby() }, enabled = !loading) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Banners
+            if (announcementBanner != null || statusNotice != null || errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TopMessageBanner(
+                        message = announcementBanner,
+                        tone = TopBannerTone.NOTICE,
+                        maxWidth = 720.dp,
+                        onDismiss = { announcementBanner = null },
+                    )
+                    TopMessageBanner(
+                        message = statusNotice,
+                        tone = TopBannerTone.SUCCESS,
+                        maxWidth = 720.dp,
+                        onDismiss = { statusNotice = null },
+                    )
+                    TopMessageBanner(
+                        message = errorMessage,
+                        tone = TopBannerTone.ERROR,
+                        maxWidth = 720.dp,
+                        actionLabel = "Retry",
+                        onAction = { refreshLobby() },
+                        onDismiss = { errorMessage = null },
+                    )
+                }
+            }
+
+            if (loading && currentLobby == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = PokerColors.Gold)
+                }
+                return@Column
+            }
+
+            if (currentLobby == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Unable to load tournament details.", color = PokerColors.TextMuted)
+                }
+                return@Column
+            }
+
+            PullToRefreshBox(
+                isRefreshing = loading,
+                onRefresh = { refreshLobby() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 720.dp),
+                    ) {
+                        // Live KPI Banner + Player CTA + Director Controls
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TournamentKpiBanner(
+                                lobby = currentLobby,
+                                remainingMs = displayRemainingMs,
+                                nf = nf,
+                            )
+
+                            TournamentPrimaryCtaRow(
+                                lobby = currentLobby,
+                                busy = actionBusy,
+                                nf = nf,
+                                onRegister = {
+                                    runPlayerAction("Registered for ${currentLobby.name}") {
+                                        api.registerTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                                    }
+                                },
+                                onUnregister = {
+                                    runPlayerAction("Withdrew registration") {
+                                        api.unregisterTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                                    }
+                                },
+                                onReenter = {
+                                    runPlayerAction("Re-entered ${currentLobby.name}") {
+                                        api.reenterTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                                    }
+                                },
+                                onRebuy = {
+                                    runPlayerAction("Rebuy applied!") {
+                                        api.rebuyTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                                    }
+                                },
+                                onAddon = {
+                                    runPlayerAction("Add-on applied!") {
+                                        api.addonTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                                    }
+                                },
+                                onTakeSeat = { tableId ->
+                                    onOpenTable(tableId, currentLobby.name)
+                                },
+                                onViewResults = {
+                                    selectedTab = TournamentLobbyTab.PAYOUTS
+                                },
+                            )
+
+                            // Director Controls Bar (Owners & Managers ONLY)
+                            if (effectiveIsDirector && !currentLobby.status.isTerminal) {
+                                DirectorControlsBar(
+                                    status = currentLobby.status,
+                                    lateRegClosed = currentLobby.lateRegClosed,
+                                    busy = actionBusy,
+                                    onStartNow = { runDirectorAction(TournamentDirectorAction.START_NOW, "Tournament started!") },
+                                    onPause = { runDirectorAction(TournamentDirectorAction.PAUSE, "Tournament paused") },
+                                    onResume = { runDirectorAction(TournamentDirectorAction.RESUME, "Tournament resumed") },
+                                    onOpenBreak = { showBreakDialog = true },
+                                    onCloseLateReg = { runDirectorAction(TournamentDirectorAction.CLOSE_LATE_REG, "Late registration closed") },
+                                    onOpenAnnounce = {
+                                        announceDraft = ""
+                                        showAnnounceDialog = true
+                                    },
+                                    onOpenCancel = { showCancelDialog = true },
+                                )
+                            }
+                        }
+
+                        // Workspace Tabs
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PokerColors.SurfaceDark)
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
+                            TournamentLobbyTab.entries.forEach { tab ->
+                                val selected = selectedTab == tab
+                                val badge = when (tab) {
+                                    TournamentLobbyTab.PLAYERS -> "${currentLobby.playersRemaining}"
+                                    TournamentLobbyTab.TABLES -> currentLobby.tables.count { it.status == TournamentTableStatus.ACTIVE }.takeIf { it > 0 }?.toString()
+                                    else -> null
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .clickable { selectedTab = tab }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = if (selected) PokerColors.Gold else PokerColors.TextMuted,
+                                            maxLines = 1,
+                                        )
+                                        if (badge != null) {
+                                            Text(
+                                                text = badge,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color(0xFF1A1304) else PokerColors.TextPrimary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(if (selected) PokerColors.Gold else PokerColors.SurfaceElevated)
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .height(2.5.dp)
+                                            .background(if (selected) PokerColors.Gold else Color.Transparent),
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = PokerColors.SurfaceElevated)
+
+                        // Tab Body
+                        when (selectedTab) {
+                            TournamentLobbyTab.OVERVIEW -> OverviewTabContent(currentLobby, timeFmt, nf)
+                            TournamentLobbyTab.PLAYERS -> PlayersTabContent(
+                                lobby = currentLobby,
+                                query = playerQuery,
+                                onQueryChange = { playerQuery = it },
+                                isDirector = effectiveIsDirector,
+                                busy = actionBusy,
+                                nf = nf,
+                                onApprove = { uid -> runDirectorAction(TournamentDirectorAction.APPROVE_ENTRY, "Entry approved", targetUserId = uid) },
+                                onReject = { uid -> runDirectorAction(TournamentDirectorAction.REJECT_ENTRY, "Entry rejected", targetUserId = uid) },
+                                onRemove = { st -> removeTarget = st },
+                            )
+                            TournamentLobbyTab.TABLES -> TablesTabContent(
+                                lobby = currentLobby,
+                                nf = nf,
+                                onSpectate = { tbl ->
+                                    val label = if (tbl.isFinalTable) "${currentLobby.name} • Final Table" else "${currentLobby.name} • Table ${tbl.tableNumber}"
+                                    onOpenTable(tbl.tableId, label)
+                                },
+                                onHandHistory = { tbl ->
+                                    val label = if (tbl.isFinalTable) "${currentLobby.name} • Final Table" else "${currentLobby.name} • Table ${tbl.tableNumber}"
+                                    onOpenHandHistory(tbl.tableId.toString(), label)
+                                },
+                            )
+                            TournamentLobbyTab.BLINDS -> BlindsTabContent(currentLobby)
+                            TournamentLobbyTab.PAYOUTS -> PayoutsTabContent(
+                                lobby = currentLobby,
+                                results = results,
+                                nf = nf,
+                                onShareText = { shareResultsText(it) },
+                                onSharePng = { shareResultsPng(it) },
+                                onExportCsv = { exportResultsCsv(it) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Director Announce Dialog
+    if (showAnnounceDialog) {
+        AlertDialog(
+            onDismissRequest = { showAnnounceDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Broadcast Announcement", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = announceDraft,
+                    onValueChange = { if (it.length <= 160) announceDraft = it },
+                    label = { Text("Message to all active tables") },
+                    supportingText = { Text("${announceDraft.trim().length}/160", color = PokerColors.TextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PokerColors.Gold,
+                        focusedLabelColor = PokerColors.Gold,
+                        cursorColor = PokerColors.Gold,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = announceDraft.trim().isNotEmpty(),
+                    onClick = {
+                        val msg = announceDraft.trim()
+                        showAnnounceDialog = false
+                        runDirectorAction(TournamentDirectorAction.ANNOUNCE, "Announcement sent", message = msg)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                ) { Text("Send", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAnnounceDialog = false }) { Text("Cancel", color = PokerColors.TextMuted) }
+            },
+        )
+    }
+
+    // Call Break Dialog
+    if (showBreakDialog) {
+        AlertDialog(
+            onDismissRequest = { showBreakDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Call Synchronized Break", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Tables will pause after the current hand finishes.", color = PokerColors.TextMuted, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(2, 5, 10, 15).forEach { mins ->
+                            FilterChip(
+                                selected = breakDurationMins == mins,
+                                onClick = { breakDurationMins = mins },
+                                label = { Text("${mins}m", fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PokerColors.Gold,
+                                    selectedLabelColor = Color(0xFF1A1304),
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBreakDialog = false
+                        runDirectorAction(
+                            TournamentDirectorAction.TRIGGER_BREAK,
+                            "Called ${breakDurationMins}m break",
+                            breakDurationSecs = breakDurationMins.toLong() * 60L,
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                ) { Text("Call Break", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBreakDialog = false }) { Text("Cancel", color = PokerColors.TextMuted) }
+            },
+        )
+    }
+
+    // Cancel Tournament Dialog
+    if (showCancelDialog) {
+        AlertDialog(
+            onDismissRequest = { showCancelDialog = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Cancel Tournament?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "All active tables will close and stop accruing hosting credits immediately. This action cannot be undone.",
+                    color = PokerColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCancelDialog = false
+                        runDirectorAction(TournamentDirectorAction.CANCEL, "Tournament cancelled")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CrimsonFold, contentColor = Color.White),
+                ) { Text("Cancel Tournament", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelDialog = false }) { Text("Keep Running", color = PokerColors.TextMuted) }
+            },
+        )
+    }
+
+    val rem = removeTarget
+    if (rem != null) {
+        AlertDialog(
+            onDismissRequest = { removeTarget = null },
+            containerColor = PokerColors.SurfaceDark,
+            title = { Text("Remove ${rem.displayName}?", fontWeight = FontWeight.Bold) },
+            text = { Text("Removes this player from the tournament entry list.", color = PokerColors.TextMuted) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        removeTarget = null
+                        runDirectorAction(TournamentDirectorAction.REMOVE_ENTRY, "Removed ${rem.displayName}", targetUserId = rem.userId)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.CrimsonFold, contentColor = Color.White),
+                ) { Text("Remove", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeTarget = null }) { Text("Cancel", color = PokerColors.TextMuted) }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun TournamentStatusPill(status: TournamentStatus) {
+    val (bg, fg) = when (status) {
+        TournamentStatus.REGISTERING -> PokerColors.Gold.copy(alpha = 0.2f) to PokerColors.Gold
+        TournamentStatus.RUNNING -> PokerColors.SignalGood.copy(alpha = 0.18f) to PokerColors.SignalGood
+        TournamentStatus.ON_BREAK -> PokerColors.SignalFair.copy(alpha = 0.2f) to PokerColors.SignalFair
+        TournamentStatus.HAND_FOR_HAND -> PokerColors.CrimsonFold.copy(alpha = 0.26f) to Color(0xFFFFD0CB)
+        TournamentStatus.PAUSED -> PokerColors.SignalFair.copy(alpha = 0.18f) to PokerColors.SignalFair
+        TournamentStatus.FINISHED -> PokerColors.SurfaceElevated to PokerColors.TextPrimary
+        TournamentStatus.CANCELLED -> PokerColors.CrimsonFold.copy(alpha = 0.2f) to PokerColors.SignalPoor
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, fg.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 2.5.dp),
+    ) {
+        Text(
+            text = status.label.uppercase(Locale.US),
+            color = fg,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TournamentKpiBanner(
+    lobby: TournamentLobbyResponse,
+    remainingMs: Long,
+    nf: NumberFormat,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, PokerColors.GoldSoft),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (lobby.currentBlinds.isBreak) {
+                            "BREAK"
+                        } else {
+                            "LEVEL ${lobby.currentBlinds.level} • ${formatBlindsSummary(lobby.currentBlinds.smallBlind, lobby.currentBlinds.bigBlind, lobby.currentBlinds.ante, lobby.currentBlinds.bigBlindAnte)}"
+                        },
+                        color = if (lobby.currentBlinds.isBreak) PokerColors.SignalFair else PokerColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    val nextText = lobby.nextBlinds?.let {
+                        "Next: ${formatBlindsSummary(it.smallBlind, it.bigBlind, it.ante, it.bigBlindAnte)}"
+                    } ?: if (lobby.status == TournamentStatus.REGISTERING) {
+                        "Starts when full or by director"
+                    } else "Final level"
+                    Text(nextText, color = PokerColors.TextMuted, fontSize = 11.5.sp)
+                }
+                Surface(
+                    color = PokerColors.DeepBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f)),
+                ) {
+                    Text(
+                        text = formatTournamentClock(remainingMs),
+                        color = PokerColors.Gold,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = PokerColors.SurfaceElevated)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                KpiCell("Players", "${lobby.playersRemaining}/${lobby.totalEntries}", PokerColors.TextPrimary)
+                KpiCell(
+                    "Avg Stack",
+                    if (lobby.avgStack > 0L) "${formatCompactNumber(lobby.avgStack)} (${formatStackInBigBlinds(lobby.avgStack, lobby.currentBlinds.bigBlind)})" else "—",
+                    PokerColors.TextPrimary,
+                )
+                KpiCell("Virtual Prize Pool", formatCompactNumber(lobby.prizePoolChips), PokerColors.SignalGood)
+            }
+
+            // Club Pool strictly shown ONLY when returned by backend (Owner/Manager private!)
+            val poolChips = lobby.clubPoolChips
+            if (lobby.isDirector && poolChips != null && poolChips > 0L) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PokerColors.Gold.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(13.dp))
+                    Text(
+                        text = "Club Pool (Owner/Manager Private): ${nf.format(poolChips)} play chips",
+                        color = PokerColors.Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiCell(label: String, value: String, color: Color) {
+    Column {
+        Text(label, color = PokerColors.TextMuted, fontSize = 10.5.sp)
+        Text(value, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun TournamentPrimaryCtaRow(
+    lobby: TournamentLobbyResponse,
+    busy: Boolean,
+    nf: NumberFormat,
+    onRegister: () -> Unit,
+    onUnregister: () -> Unit,
+    onReenter: () -> Unit,
+    onRebuy: () -> Unit,
+    onAddon: () -> Unit,
+    onTakeSeat: (Long) -> Unit,
+    onViewResults: () -> Unit,
+) {
+    val me = lobby.myEntry
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            lobby.status == TournamentStatus.FINISHED -> {
+                Button(
+                    onClick = onViewResults,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Text("View Results", fontWeight = FontWeight.Bold)
+                }
+            }
+            lobby.status == TournamentStatus.CANCELLED -> {
+                Surface(
+                    color = PokerColors.CrimsonFold.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Tournament Cancelled", color = PokerColors.SignalPoor, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            me != null && me.status == TournamentEntryStatus.SEATED && me.tableId != null -> {
+                Button(
+                    enabled = !busy,
+                    onClick = { onTakeSeat(me.tableId) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction, contentColor = Color.White),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Text("Take Seat${me.seatIdx?.let { " • Seat ${it + 1}" } ?: ""}", fontWeight = FontWeight.Bold)
+                }
+            }
+            me != null && me.canReenter -> {
+                Button(
+                    enabled = !busy,
+                    onClick = onReenter,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Text("Re-enter (${nf.format(lobby.config.buyinChips)} chips)", fontWeight = FontWeight.Bold)
+                }
+            }
+            me != null && me.status == TournamentEntryStatus.PENDING -> {
+                Surface(
+                    color = PokerColors.SignalFair.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PokerColors.SignalFair.copy(alpha = 0.5f)),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Pending Approval", color = PokerColors.SignalFair, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (lobby.status == TournamentStatus.REGISTERING) {
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = onUnregister,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(44.dp),
+                    ) { Text("Withdraw", color = PokerColors.TextMuted) }
+                }
+            }
+            me != null && me.status == TournamentEntryStatus.REGISTERED && lobby.status == TournamentStatus.REGISTERING -> {
+                Surface(
+                    color = PokerColors.SignalGood.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PokerColors.SignalGood.copy(alpha = 0.4f)),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Registered ✓", color = PokerColors.SignalGood, fontWeight = FontWeight.Bold)
+                    }
+                }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = onUnregister,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.6f)),
+                    modifier = Modifier.height(44.dp),
+                ) { Text("Unregister", color = PokerColors.SignalPoor, fontWeight = FontWeight.SemiBold) }
+            }
+            me == null || me.status == TournamentEntryStatus.REMOVED -> {
+                if (!lobby.lateRegClosed) {
+                    Button(
+                        enabled = !busy,
+                        onClick = onRegister,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                        val label = if (lobby.status == TournamentStatus.REGISTERING) "Register" else "Late Register"
+                        Text("$label • ${nf.format(lobby.config.buyinChips)} chips", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Surface(
+                        color = PokerColors.SurfaceElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("Registration Closed", color = PokerColors.TextMuted, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (lobby.canMyEntryRebuy) {
+            OutlinedButton(
+                enabled = !busy,
+                onClick = onRebuy,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, PokerColors.Gold),
+                modifier = Modifier.height(44.dp),
+            ) {
+                Text("Rebuy", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (lobby.canMyEntryAddon) {
+            OutlinedButton(
+                enabled = !busy,
+                onClick = onAddon,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, PokerColors.Gold),
+                modifier = Modifier.height(44.dp),
+            ) {
+                Text("Add-on", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectorControlsBar(
+    status: TournamentStatus,
+    lateRegClosed: Boolean,
+    busy: Boolean,
+    onStartNow: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onOpenBreak: () -> Unit,
+    onCloseLateReg: () -> Unit,
+    onOpenAnnounce: () -> Unit,
+    onOpenCancel: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PokerColors.SurfaceDark)
+            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "DIRECTOR CONTROLS",
+            color = PokerColors.Gold,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.8.sp,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (status == TournamentStatus.REGISTERING) {
+                DirectorActionChip("Start Now", Icons.Default.PlayArrow, PokerColors.EmeraldAction, !busy, onStartNow)
+            }
+            if (status == TournamentStatus.PAUSED) {
+                DirectorActionChip("Resume", Icons.Default.PlayArrow, PokerColors.EmeraldAction, !busy, onResume)
+            } else if (status == TournamentStatus.RUNNING || status == TournamentStatus.HAND_FOR_HAND || status == TournamentStatus.ON_BREAK) {
+                DirectorActionChip("Pause", Icons.Default.Pause, PokerColors.SignalFair, !busy, onPause)
+            }
+            if (status == TournamentStatus.RUNNING || status == TournamentStatus.HAND_FOR_HAND) {
+                DirectorActionChip("Call Break", Icons.Default.Coffee, PokerColors.Gold, !busy, onOpenBreak)
+            }
+            if (!lateRegClosed && status != TournamentStatus.REGISTERING) {
+                DirectorActionChip("Close Late Reg", Icons.Default.Lock, PokerColors.Gold, !busy, onCloseLateReg)
+            }
+            DirectorActionChip("Announce", Icons.Default.Campaign, PokerColors.Gold, !busy, onOpenAnnounce)
+            DirectorActionChip("Cancel", Icons.Default.Cancel, PokerColors.SignalPoor, !busy, onOpenCancel)
+        }
+    }
+}
+
+@Composable
+private fun DirectorActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = tint.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+            Text(label, color = tint, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun OverviewTabContent(
+    lobby: TournamentLobbyResponse,
+    timeFmt: SimpleDateFormat,
+    nf: NumberFormat,
+) {
+    val badges = formatTournamentFormatBadges(
+        startMode = lobby.config.startMode,
+        entryMode = lobby.config.entryMode,
+        bountyMode = lobby.config.bountyMode,
+        maxPlayers = lobby.config.maxPlayers,
+        tableSize = lobby.config.tableSize,
+    )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FormatPill(formatTournamentVariantLabel(lobby.config.variant), PokerColors.Gold)
+                        badges.forEach { b -> FormatPill(b, PokerColors.SignalGood) }
+                    }
+                    InfoRow("Buy-In (Play Chips)", nf.format(lobby.config.buyinChips))
+                    InfoRow("Starting Stack", "${nf.format(lobby.config.startingStack)} chips")
+                    InfoRow("Field Size", "${lobby.config.minPlayers}–${lobby.config.maxPlayers} players (${lobby.config.tableSize}-max)")
+                    InfoRow("Blind Speed", lobby.config.blindSpeed.label)
+                    InfoRow("Entry Mode", lobby.config.entryMode.label + if (lobby.config.maxReentries > 0) " (max ${lobby.config.maxReentries})" else "")
+                    if (lobby.config.bountyMode != BountyMode.NONE) {
+                        InfoRow("Bounty", "${lobby.config.bountyMode.label} • ${nf.format(lobby.config.bountyChips)} chips")
+                    }
+                    InfoRow("Chip Prize Split", lobby.config.payoutScheme.label)
+                    InfoRow("Late Registration", if (lobby.lateRegClosed) "Closed" else "Open (${lobby.config.lateRegLevels} lvls)")
+                    if (lobby.config.scheduledStartMs != null && lobby.config.scheduledStartMs > 0L) {
+                        InfoRow("Scheduled Start", timeFmt.format(Date(lobby.config.scheduledStartMs)))
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "ACTIVITY FEED",
+                color = PokerColors.Gold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.7.sp,
+            )
+        }
+        if (lobby.events.isEmpty()) {
+            item {
+                Text("No tournament events yet.", color = PokerColors.TextMuted, fontSize = 12.5.sp)
+            }
+        } else {
+            items(lobby.events, key = { it.id }) { ev ->
+                Surface(
+                    color = PokerColors.SurfaceDark,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = ev.message,
+                            color = PokerColors.TextPrimary,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Text(
+                            text = SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.createdAtMs)),
+                            color = PokerColors.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun PlayersTabContent(
+    lobby: TournamentLobbyResponse,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    isDirector: Boolean,
+    busy: Boolean,
+    nf: NumberFormat,
+    onApprove: (Long) -> Unit,
+    onReject: (Long) -> Unit,
+    onRemove: (TournamentStanding) -> Unit,
+) {
+    val q = query.trim().lowercase(Locale.US)
+    val tableNums = remember(lobby.tables) { lobby.tables.associate { it.tableId to it.tableNumber } }
+    val filtered = remember(lobby.standings, q) {
+        lobby.standings
+            .filter { q.isEmpty() || it.displayName.lowercase(Locale.US).contains(q) }
+            .sortedWith(
+                compareBy<TournamentStanding> {
+                    when (it.status) {
+                        TournamentEntryStatus.PENDING -> 0
+                        TournamentEntryStatus.SEATED -> 1
+                        TournamentEntryStatus.REGISTERED -> 2
+                        TournamentEntryStatus.FINISHED -> 3
+                        TournamentEntryStatus.ELIMINATED -> 4
+                        TournamentEntryStatus.REMOVED -> 5
+                    }
+                }
+                    .thenBy { it.finishRank ?: Int.MAX_VALUE }
+                    .thenByDescending { it.stackChips },
+            )
+    }
+    val hasBounty = lobby.config.bountyMode != BountyMode.NONE
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text("Search players…", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = PokerColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PokerColors.Gold,
+                    unfocusedBorderColor = PokerColors.SurfaceElevated,
+                    cursorColor = PokerColors.Gold,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Text("No players match your filter.", color = PokerColors.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
+            }
+        } else {
+            items(filtered, key = { it.userId }) { p ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = p.finishRank?.let { "#$it" } ?: "•",
+                                    color = if (p.finishRank in 1..3) PokerColors.Gold else PokerColors.TextMuted,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                Column {
+                                    Text(
+                                        text = p.displayName,
+                                        color = PokerColors.TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sub = buildList {
+                                        p.tableId?.let { tid -> add("T${tableNums[tid] ?: tid}") }
+                                        if (p.entryCount > 1) add("${p.entryCount}x")
+                                        if (p.rebuyCount > 0) add("${p.rebuyCount}R")
+                                        if (hasBounty && (p.currentBountyChips > 0L || p.bountiesWonChips > 0L)) {
+                                            add("Bounty ${formatCompactNumber(p.currentBountyChips)} • Won ${formatCompactNumber(p.bountiesWonChips)}")
+                                        }
+                                    }.joinToString(" • ")
+                                    if (sub.isNotEmpty()) {
+                                        Text(sub, color = PokerColors.TextMuted, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                if (p.status == TournamentEntryStatus.SEATED || p.status == TournamentEntryStatus.REGISTERED) {
+                                    Text(
+                                        text = formatCompactNumber(p.stackChips),
+                                        color = PokerColors.Gold,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    if (lobby.currentBlinds.bigBlind > 0L && p.stackChips > 0L) {
+                                        Text(
+                                            text = formatStackInBigBlinds(p.stackChips, lobby.currentBlinds.bigBlind),
+                                            color = PokerColors.TextMuted,
+                                            fontSize = 10.5.sp,
+                                        )
+                                    }
+                                } else {
+                                    val badgeColor = when (p.status) {
+                                        TournamentEntryStatus.PENDING -> PokerColors.SignalFair
+                                        TournamentEntryStatus.FINISHED -> PokerColors.SignalGood
+                                        else -> PokerColors.SignalPoor
+                                    }
+                                    Text(
+                                        text = p.status.label.uppercase(Locale.US),
+                                        color = badgeColor,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    if (p.payoutChips > 0L) {
+                                        Text("+${nf.format(p.payoutChips)}", color = PokerColors.SignalGood, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isDirector && !lobby.status.isTerminal &&
+                            p.status in listOf(TournamentEntryStatus.PENDING, TournamentEntryStatus.REGISTERED, TournamentEntryStatus.SEATED)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (p.status == TournamentEntryStatus.PENDING) {
+                                    OutlinedButton(
+                                        enabled = !busy,
+                                        onClick = { onApprove(p.userId) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        border = BorderStroke(1.dp, PokerColors.SignalGood),
+                                        modifier = Modifier.height(30.dp),
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = PokerColors.SignalGood, modifier = Modifier.size(13.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Approve", color = PokerColors.SignalGood, fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(
+                                        enabled = !busy,
+                                        onClick = { onReject(p.userId) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        border = BorderStroke(1.dp, PokerColors.CrimsonFold),
+                                        modifier = Modifier.height(30.dp),
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = null, tint = PokerColors.SignalPoor, modifier = Modifier.size(13.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Reject", color = PokerColors.SignalPoor, fontSize = 11.sp)
+                                    }
+                                } else {
+                                    TextButton(
+                                        enabled = !busy,
+                                        onClick = { onRemove(p) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp),
+                                    ) {
+                                        Text("Remove", color = PokerColors.SignalPoor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun TablesTabContent(
+    lobby: TournamentLobbyResponse,
+    nf: NumberFormat,
+    onSpectate: (TournamentActiveTable) -> Unit,
+    onHandHistory: (TournamentActiveTable) -> Unit,
+) {
+    val ordered = remember(lobby.tables) {
+        lobby.tables.sortedWith(
+            compareBy<TournamentActiveTable> { if (it.status == TournamentTableStatus.ACTIVE) 0 else 1 }
+                .thenByDescending { it.isFinalTable }
+                .thenBy { it.tableNumber },
+        )
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (ordered.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "Tables will appear once the tournament starts.",
+                        color = PokerColors.TextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        } else {
+            items(ordered, key = { it.tableId }) { tbl ->
+                val isActive = tbl.status == TournamentTableStatus.ACTIVE
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (tbl.isFinalTable && isActive) Color(0xFF1A2920) else PokerColors.SurfaceDark,
+                    ),
+                    border = if (tbl.isFinalTable && isActive) BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)) else null,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (tbl.isFinalTable) "Final Table" else "Table ${tbl.tableNumber}",
+                                    color = if (tbl.isFinalTable) PokerColors.Gold else PokerColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                FormatPill(
+                                    text = tbl.status.label.uppercase(Locale.US),
+                                    color = if (isActive) PokerColors.SignalGood else PokerColors.TextMuted,
+                                )
+                            }
+                            Text(
+                                text = "${tbl.seatedCount}/${lobby.config.tableSize} seated",
+                                color = PokerColors.Gold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Hand #${tbl.handNumber}", color = PokerColors.TextMuted, fontSize = 11.5.sp)
+                            Text(
+                                text = "Min ${formatCompactNumber(tbl.minStack)} • Avg ${formatCompactNumber(tbl.avgStack)} • Max ${formatCompactNumber(tbl.maxStack)}",
+                                color = PokerColors.TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isActive) {
+                                Button(
+                                    onClick = { onSpectate(tbl) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(34.dp),
+                                ) {
+                                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Spectate", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onHandHistory(tbl) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Hand History", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun BlindsTabContent(lobby: TournamentLobbyResponse) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(lobby.blindLevels.size) { idx ->
+            val lvl = lobby.blindLevels[idx]
+            val isCurrent = idx == lobby.currentLevelIdx && lobby.status.isLive
+            Surface(
+                color = when {
+                    isCurrent -> PokerColors.Gold.copy(alpha = 0.16f)
+                    lvl.isBreak -> PokerColors.SignalFair.copy(alpha = 0.08f)
+                    else -> PokerColors.SurfaceDark
+                },
+                shape = RoundedCornerShape(10.dp),
+                border = if (isCurrent) BorderStroke(1.dp, PokerColors.Gold) else null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (lvl.isBreak) {
+                        Text("BREAK", color = PokerColors.SignalFair, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "L${lvl.level}",
+                                color = if (isCurrent) PokerColors.Gold else PokerColors.TextMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                text = formatBlindsSummary(lvl.smallBlind, lvl.bigBlind, lvl.ante, lvl.bigBlindAnte),
+                                color = PokerColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${lvl.durationSecs / 60}m",
+                        color = if (isCurrent) PokerColors.Gold else PokerColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun PayoutsTabContent(
+    lobby: TournamentLobbyResponse,
+    results: TournamentResultsResponse?,
+    nf: NumberFormat,
+    onShareText: (TournamentResultsResponse) -> Unit,
+    onSharePng: (TournamentResultsResponse) -> Unit,
+    onExportCsv: (TournamentResultsResponse) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (results != null && lobby.status == TournamentStatus.FINISHED) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onSharePng(results) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text("Share Card", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = { onShareText(results) },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text("Share Text", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    OutlinedButton(
+                        onClick = { onExportCsv(results) },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text("Export CSV", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            item {
+                Text("FINAL RANKINGS", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+            }
+            items(results.rankings, key = { it.userId }) { row ->
+                Surface(
+                    color = PokerColors.SurfaceDark,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = when (row.finishRank) {
+                                    1 -> "🥇"
+                                    2 -> "🥈"
+                                    3 -> "🥉"
+                                    else -> "#${row.finishRank ?: "—"}"
+                                },
+                                fontSize = 14.sp,
+                                color = PokerColors.Gold,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Column {
+                                Text(row.displayName, color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                if (row.knockouts > 0 || row.entryCount > 1) {
+                                    Text(
+                                        text = listOfNotNull(
+                                            if (row.knockouts > 0) "${row.knockouts} KO" else null,
+                                            if (row.entryCount > 1) "${row.entryCount} entries" else null,
+                                        ).joinToString(" • "),
+                                        color = PokerColors.TextMuted,
+                                        fontSize = 10.5.sp,
+                                    )
+                                }
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "${nf.format(row.payoutChips)} chips",
+                                color = if (row.payoutChips > 0L) PokerColors.SignalGood else PokerColors.TextMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (row.bountiesWonChips > 0L) {
+                                Text(
+                                    text = "+${nf.format(row.bountiesWonChips)} bounty",
+                                    color = PokerColors.Gold,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            item {
+                Text(
+                    text = "VIRTUAL CHIP PRIZE SPLIT (${lobby.config.payoutScheme.label})",
+                    color = PokerColors.Gold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                )
+            }
+            if (lobby.payouts.isEmpty()) {
+                item {
+                    Text(
+                        "Prize split will populate as players register.",
+                        color = PokerColors.TextMuted,
+                        fontSize = 13.sp,
+                    )
+                }
+            } else {
+                items(lobby.payouts.size) { idx ->
+                    val prize = lobby.payouts[idx]
+                    val pct = if (lobby.prizePoolChips > 0L) (prize * 100.0 / lobby.prizePoolChips) else 0.0
+                    Surface(
+                        color = PokerColors.SurfaceDark,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Place #${idx + 1}",
+                                color = if (idx < 3) PokerColors.Gold else PokerColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${nf.format(prize)} chips (${String.format(Locale.US, "%.1f%%", pct)})",
+                                color = PokerColors.SignalGood,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                text = "Virtual play chips only • No cash value",
+                color = PokerColors.TextMuted,
+                fontSize = 10.5.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun FormatPill(text: String, color: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.16f))
+            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+    ) {
+        Text(text, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = PokerColors.TextMuted, fontSize = 12.5.sp)
+        Text(value, color = PokerColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private fun renderTournamentScorecardPng(results: TournamentResultsResponse): ByteArray {
+    val nf = NumberFormat.getIntegerInstance(Locale.US)
+    val rows = results.rankings.take(15)
+    val width = 1080
+    val pad = 54f
+    val rowHeight = 78f
+    val headerHeight = 250f
+    val footerHeight = 72f
+    val totalHeight = (headerHeight + rows.size * rowHeight + footerHeight + pad).toInt().coerceAtLeast(480)
+
+    val bitmap = Bitmap.createBitmap(width, totalHeight, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawRect(0f, 0f, width.toFloat(), totalHeight.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A1F17.toInt() })
+    canvas.drawRoundRect(
+        RectF(18f, 18f, width - 18f, totalHeight - 18f),
+        32f,
+        32f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x66D4AF37
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        },
+    )
+
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF3F6F4.toInt()
+        textSize = 42f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFD4AF37.toInt()
+        textSize = 26f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF9EB3A9.toInt()
+        textSize = 22f
+    }
+    canvas.drawText(results.name.take(30), pad, 92f, titlePaint)
+    val sub = "${results.totalEntries} entries • Virtual Prize Pool ${nf.format(results.prizePoolChips)}" +
+        if (results.isDirector && (results.clubPoolChips ?: 0L) > 0L) " • Club Pool ${nf.format(results.clubPoolChips ?: 0L)}" else ""
+    canvas.drawText(sub, pad, 134f, goldPaint)
+
+    val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF214A3B.toInt(); strokeWidth = 2f }
+    canvas.drawText("Rank", pad, 198f, goldPaint)
+    canvas.drawText("Player", pad + 120f, 198f, goldPaint)
+    val rightGold = Paint(goldPaint).apply { textAlign = Paint.Align.RIGHT }
+    canvas.drawText("Chip Prize", width - pad, 198f, rightGold)
+    canvas.drawLine(pad, 214f, width - pad, 214f, divider)
+
+    val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF3F6F4.toInt()
+        textSize = 28f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val prizePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF34D399.toInt()
+        textSize = 28f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.RIGHT
+    }
+
+    var y = 262f
+    rows.forEachIndexed { idx, row: TournamentRankingRow ->
+        canvas.drawText("#${row.finishRank ?: (idx + 1)}", pad, y, goldPaint)
+        canvas.drawText(row.displayName.take(24), pad + 120f, y, namePaint)
+        val prizeTxt = buildString {
+            append(nf.format(row.payoutChips))
+            if (row.bountiesWonChips > 0L) append(" (+${nf.format(row.bountiesWonChips)})")
+        }
+        canvas.drawText(prizeTxt, width - pad, y, prizePaint)
+        if (idx < rows.lastIndex) canvas.drawLine(pad, y + 26f, width - pad, y + 26f, divider)
+        y += rowHeight
+    }
+
+    val footerY = totalHeight - 36f
+    canvas.drawText("Ace Kicker", pad, footerY, mutedPaint)
+    val rightMuted = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
+    canvas.drawText("Virtual Play Chips • No Cash Value", width - pad, footerY, rightMuted)
+
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    bitmap.recycle()
+    return out.toByteArray()
+}

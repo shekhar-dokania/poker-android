@@ -89,8 +89,15 @@ import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.ClubTableListFilter
 import com.example.clubpoker.data.ClubTableSummary
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.TournamentListResponse
+import com.example.clubpoker.data.TournamentStatus
+import com.example.clubpoker.data.TournamentSummary
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.data.formatBlindsSummary
+import com.example.clubpoker.data.formatCompactNumber
 import com.example.clubpoker.data.formatReadableVariantName
+import com.example.clubpoker.data.formatTournamentFormatBadges
+import com.example.clubpoker.data.formatTournamentVariantLabel
 import com.example.clubpoker.data.groupAndFilterClubTables
 import com.example.clubpoker.data.isSameLocalCalendarDay
 import com.example.clubpoker.ui.theme.PokerColors
@@ -110,12 +117,16 @@ fun ClubDetailScreen(
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit,
     onOpenCombinedLedger: (clubId: Long, clubName: String, tableIds: List<Long>) -> Unit,
+    onOpenTournament: (clubId: Long, clubName: String, tournamentId: Long, isAdminOrManager: Boolean) -> Unit = { _, _, _, _ -> },
     onClubDeleted: () -> Unit,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var clubTables by remember { mutableStateOf<List<ClubTableSummary>>(emptyList()) }
-    var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members, 2 = Ranks
+    var tournamentList by remember { mutableStateOf<TournamentListResponse?>(null) }
+    var tournamentsLoading by remember { mutableStateOf(false) }
+    var showCreateTournamentSheet by remember { mutableStateOf(false) }
+    var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members, 2 = Ranks, 3 = Tournaments
     var pendingMembersCount by remember { mutableStateOf(0) }
     var listFilter by remember { mutableStateOf(ClubTableListFilter.ALL) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -184,8 +195,34 @@ fun ClubDetailScreen(
         }
     }
 
+    fun refreshClubTournaments() {
+        if (!remoteConfig.tournaments.enabled) return
+        scope.launch {
+            tournamentsLoading = true
+            api.listClubTournaments(session.serverUrl, session.accessToken, club.clubId)
+                .onSuccess { tournamentList = it }
+                .onFailure { err ->
+                    if (selectedClubTab == 3) {
+                        errorMessage = err.userFriendlyMessage("Failed to load tournaments")
+                    }
+                }
+            tournamentsLoading = false
+        }
+    }
+
     LaunchedEffect(club.clubId, session.accessToken, session.serverUrl) {
         refreshClubTables()
+        if (remoteConfig.tournaments.enabled) {
+            refreshClubTournaments()
+        }
+    }
+
+    LaunchedEffect(remoteConfig.tournaments.enabled, selectedClubTab) {
+        if (remoteConfig.tournaments.enabled && selectedClubTab == 3) {
+            refreshClubTournaments()
+        } else if (!remoteConfig.tournaments.enabled && selectedClubTab == 3) {
+            selectedClubTab = 0
+        }
     }
 
     LaunchedEffect(initialOpenMembers, club.clubId) {
@@ -383,6 +420,17 @@ fun ClubDetailScreen(
                     onClick = { selectedClubTab = 0 },
                     modifier = Modifier.weight(1f),
                 )
+                if (club.isActive && remoteConfig.tournaments.enabled) {
+                    val liveTournCount = tournamentList?.live?.size ?: 0
+                    ClubWorkspaceTab(
+                        title = "Tournaments",
+                        badge = liveTournCount.takeIf { it > 0 }?.toString(),
+                        badgeColor = PokerColors.Gold,
+                        selected = selectedClubTab == 3,
+                        onClick = { selectedClubTab = 3 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 if (club.isActive) {
                     ClubWorkspaceTab(
                         title = "Ranks",
@@ -432,7 +480,25 @@ fun ClubDetailScreen(
                 }
             }
 
-            if (selectedClubTab == 2 && club.isActive) {
+            if (selectedClubTab == 3 && club.isActive && remoteConfig.tournaments.enabled) {
+                ClubTournamentsTabContent(
+                    api = api,
+                    session = session,
+                    club = club,
+                    tournamentList = tournamentList,
+                    loading = tournamentsLoading,
+                    onRefresh = { refreshClubTournaments() },
+                    onHostTournament = { showCreateTournamentSheet = true },
+                    onOpenTournament = { tId ->
+                        onOpenTournament(club.clubId, clubName, tId, club.isAdminOrManager)
+                    },
+                    onActionError = { msg -> errorMessage = msg },
+                    onActionSuccess = { msg ->
+                        statusNotice = msg
+                        refreshClubTournaments()
+                    },
+                )
+            } else if (selectedClubTab == 2 && club.isActive) {
                 ClubLeaderboardContent(
                     api = api,
                     session = session,
@@ -1016,6 +1082,21 @@ fun ClubDetailScreen(
             onCreated = { tableId, tableName ->
                 showLaunchSheet = false
                 onOpenTable(tableId, tableName)
+            },
+        )
+    }
+
+    if (showCreateTournamentSheet && remoteConfig.tournaments.enabled && club.isAdminOrManager) {
+        CreateTournamentSheet(
+            api = api,
+            session = session,
+            club = club.copy(name = clubName),
+            remoteConfig = remoteConfig,
+            onDismiss = { showCreateTournamentSheet = false },
+            onCreated = { created ->
+                showCreateTournamentSheet = false
+                refreshClubTournaments()
+                onOpenTournament(club.clubId, clubName, created.id, club.isAdminOrManager)
             },
         )
     }
@@ -1848,5 +1929,314 @@ private fun LeaderboardPodiumSlot(
             overflow = TextOverflow.Ellipsis,
         )
         Text(metricText, color = metricColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClubTournamentsTabContent(
+    api: PokerApiClient,
+    session: UserSession,
+    club: ClubSummary,
+    tournamentList: TournamentListResponse?,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+    onHostTournament: () -> Unit,
+    onOpenTournament: (tournamentId: Long) -> Unit,
+    onActionError: (String) -> Unit,
+    onActionSuccess: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val timeFmt = remember { SimpleDateFormat("EEE, MMM d • h:mm a", Locale.US) }
+    var registeringId by remember { mutableStateOf<Long?>(null) }
+
+    val live = tournamentList?.live.orEmpty()
+    val upcoming = tournamentList?.upcoming.orEmpty()
+    val completed = tournamentList?.completed.orEmpty()
+    val isEmpty = live.isEmpty() && upcoming.isEmpty() && completed.isEmpty()
+
+    PullToRefreshBox(
+        isRefreshing = loading,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { Spacer(modifier = Modifier.height(4.dp)) }
+
+                if (club.isAdminOrManager && club.isActive) {
+                    item {
+                        Button(
+                            onClick = onHostTournament,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PokerColors.Gold,
+                                contentColor = Color(0xFF1A1304),
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Host Tournament", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                    }
+                }
+
+                if (loading && tournamentList == null) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { CircularProgressIndicator(color = PokerColors.Gold) }
+                    }
+                } else if (isEmpty) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (club.isAdminOrManager) {
+                                    "No club tournaments yet. Tap 'Host Tournament' to launch a Sit & Go, MTT, or PKO event."
+                                } else {
+                                    "No club tournaments scheduled yet. Pull to refresh for updates."
+                                },
+                                color = PokerColors.TextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                } else {
+                    if (live.isNotEmpty()) {
+                        item {
+                            Text(
+                                "LIVE (${live.size})",
+                                color = PokerColors.SignalGood,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.7.sp,
+                            )
+                        }
+                        items(live, key = { "live_${it.id}" }) { t ->
+                            ClubTournamentCard(
+                                summary = t,
+                                nf = nf,
+                                timeFmt = timeFmt,
+                                registering = registeringId == t.id,
+                                onOpen = { onOpenTournament(t.id) },
+                                onQuickAction = {
+                                    if (!t.lateRegClosed && registeringId == null) {
+                                        registeringId = t.id
+                                        scope.launch {
+                                            api.registerTournament(session.serverUrl, session.accessToken, club.clubId, t.id)
+                                                .onSuccess {
+                                                    registeringId = null
+                                                    onActionSuccess("Joined ${t.name}")
+                                                    onOpenTournament(t.id)
+                                                }
+                                                .onFailure {
+                                                    registeringId = null
+                                                    onOpenTournament(t.id)
+                                                }
+                                        }
+                                    } else {
+                                        onOpenTournament(t.id)
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    if (upcoming.isNotEmpty()) {
+                        item {
+                            Text(
+                                "UPCOMING (${upcoming.size})",
+                                color = PokerColors.Gold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.7.sp,
+                            )
+                        }
+                        items(upcoming, key = { "up_${it.id}" }) { t ->
+                            ClubTournamentCard(
+                                summary = t,
+                                nf = nf,
+                                timeFmt = timeFmt,
+                                registering = registeringId == t.id,
+                                onOpen = { onOpenTournament(t.id) },
+                                onQuickAction = {
+                                    if (registeringId == null) {
+                                        registeringId = t.id
+                                        scope.launch {
+                                            api.registerTournament(session.serverUrl, session.accessToken, club.clubId, t.id)
+                                                .onSuccess {
+                                                    registeringId = null
+                                                    onActionSuccess("Registered for ${t.name}")
+                                                    onOpenTournament(t.id)
+                                                }
+                                                .onFailure { err ->
+                                                    registeringId = null
+                                                    onActionError(err.userFriendlyMessage("Could not register"))
+                                                    onOpenTournament(t.id)
+                                                }
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    if (completed.isNotEmpty()) {
+                        item {
+                            Text(
+                                "COMPLETED (${completed.size})",
+                                color = PokerColors.TextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.7.sp,
+                            )
+                        }
+                        items(completed, key = { "done_${it.id}" }) { t ->
+                            ClubTournamentCard(
+                                summary = t,
+                                nf = nf,
+                                timeFmt = timeFmt,
+                                registering = false,
+                                onOpen = { onOpenTournament(t.id) },
+                                onQuickAction = { onOpenTournament(t.id) },
+                            )
+                        }
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClubTournamentCard(
+    summary: TournamentSummary,
+    nf: NumberFormat,
+    timeFmt: SimpleDateFormat,
+    registering: Boolean,
+    onOpen: () -> Unit,
+    onQuickAction: () -> Unit,
+) {
+    val badges = formatTournamentFormatBadges(
+        startMode = summary.startMode,
+        entryMode = summary.entryMode,
+        bountyMode = summary.bountyMode,
+        maxPlayers = summary.maxPlayers,
+        tableSize = summary.tableSize,
+    )
+    val actionLabel = when {
+        summary.status == TournamentStatus.REGISTERING -> "Register"
+        summary.status.isLive && !summary.lateRegClosed -> "Join"
+        else -> "View"
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(14.dp),
+        border = if (summary.status.isLive) BorderStroke(1.dp, PokerColors.GoldSoft) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = summary.name,
+                    color = PokerColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                TournamentStatusPill(summary.status)
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(PokerColors.Gold.copy(alpha = 0.16f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(formatTournamentVariantLabel(summary.variant), color = PokerColors.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                badges.forEach { badge ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PokerColors.SurfaceElevated)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(badge, color = PokerColors.SignalGood, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(
+                    text = "${summary.totalEntries}/${summary.maxPlayers}",
+                    color = PokerColors.TextPrimary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    val infoLine = when {
+                        summary.status.isLive -> "Lvl ${summary.currentLevel} • ${formatBlindsSummary(summary.smallBlind, summary.bigBlind, summary.ante, summary.bigBlindAnte)}"
+                        summary.scheduledStartMs != null && summary.scheduledStartMs > 0L -> timeFmt.format(Date(summary.scheduledStartMs))
+                        else -> "Buy-in ${nf.format(summary.buyinChips)} • Stack ${formatCompactNumber(summary.startingStack)}"
+                    }
+                    Text(infoLine, color = PokerColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val poolText = if (summary.prizePoolChips > 0L) {
+                        "Pool ${formatCompactNumber(summary.prizePoolChips)} chips" +
+                            if (summary.status.isLive) " • ${summary.playersRemaining} left" else ""
+                    } else {
+                        "Buy-in ${nf.format(summary.buyinChips)} play chips"
+                    }
+                    Text(poolText, color = PokerColors.SignalGood, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    enabled = !registering,
+                    onClick = onQuickAction,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (actionLabel == "View") PokerColors.SurfaceElevated else PokerColors.Gold,
+                        contentColor = if (actionLabel == "View") PokerColors.Gold else Color(0xFF1A1304),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(if (registering) "…" else actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

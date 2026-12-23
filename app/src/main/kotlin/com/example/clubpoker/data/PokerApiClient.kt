@@ -80,6 +80,7 @@ fun formatUserFriendlyError(
                 return "Too many attempts. Please wait a moment and try again."
             }
             "account_suspended" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Your account has been suspended."
+            "tournaments_disabled" -> return "Club tournaments are not currently enabled."
             "not_found" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped) && !stripped.equals("not found", ignoreCase = true)) stripped else "This item could not be found."
         }
     }
@@ -1873,6 +1874,9 @@ class PokerApiClient(
                 seatedPlayers = obj.optIntOrNull("seated_players") ?: 0,
                 canTerminate = obj.optBool("can_terminate", false),
                 isQuickSeat = obj.optBool("is_quick_seat", false),
+                tournamentId = obj.optLongOrNull("tournament_id"),
+                tournamentName = obj.optStringOrNull("tournament_name"),
+                isTournamentMode = obj.optBool("is_tournament_mode", false),
             )
         },
     )
@@ -2790,5 +2794,203 @@ class PokerApiClient(
             val obj = MiniJson.parseObject(body)
             (obj["report_id"] as? String).orEmpty()
         },
+    )
+
+    // -----------------------------------------------------------------------
+    // Club Tournaments (Multi-Table MTT + SNG + Director Console) REST API
+    // -----------------------------------------------------------------------
+
+    suspend fun createTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        request: CreateTournamentRequest,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf(
+                    "name" to request.name.trim(),
+                    "config" to request.config.toWireMap(),
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun listClubTournaments(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+    ): Result<TournamentListResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentListResponse(body) },
+    )
+
+    suspend fun getTournamentLobby(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun registerTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/register")
+                .header("Authorization", "Bearer $jwt")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun unregisterTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/register")
+                .header("Authorization", "Bearer $jwt")
+                .delete()
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun reenterTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/reenter")
+                .header("Authorization", "Bearer $jwt")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun rebuyTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/rebuy")
+                .header("Authorization", "Bearer $jwt")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun addonTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/addon")
+                .header("Authorization", "Bearer $jwt")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun executeTournamentDirectorAction(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+        request: DirectorActionRequest,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf<String, Any?>(
+                    "action" to request.action.wire,
+                    "target_user_id" to request.targetUserId,
+                    "break_duration_secs" to request.breakDurationSecs,
+                    "message" to request.message?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/director")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun getTournamentResults(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+    ): Result<TournamentResultsResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/results")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentResultsResponse(body) },
     )
 }

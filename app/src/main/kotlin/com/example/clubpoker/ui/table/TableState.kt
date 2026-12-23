@@ -1,7 +1,13 @@
 package com.example.clubpoker.ui.table
 
+import com.example.clubpoker.data.BountyMode
 import com.example.clubpoker.data.BuyinRequestItem
 import com.example.clubpoker.data.CreditCatalogResponse
+import com.example.clubpoker.data.TournamentEntryMode
+import com.example.clubpoker.data.TournamentLobbyResponse
+import com.example.clubpoker.data.TournamentStatus
+import com.example.clubpoker.data.TournamentWsEnvelope
+import com.example.clubpoker.data.TournamentWsEvent
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.WsDisconnectKind
 import com.example.clubpoker.proto.ActionKind
@@ -210,6 +216,43 @@ data class LowCreditsAlert(
     val dismissed: Boolean = false,
 )
 
+data class TournamentHudState(
+    val status: TournamentStatus = TournamentStatus.RUNNING,
+    val currentLevel: Int = 1,
+    val currentLevelIdx: Int = 0,
+    val isBreak: Boolean = false,
+    val smallBlind: Long = 0L,
+    val bigBlind: Long = 0L,
+    val ante: Long = 0L,
+    val bigBlindAnte: Boolean = true,
+    val nextSmallBlind: Long? = null,
+    val nextBigBlind: Long? = null,
+    val nextAnte: Long? = null,
+    val nextBigBlindAnte: Boolean? = null,
+    val levelRemainingMs: Long = 0L,
+    val playersRemaining: Int = 0,
+    val totalEntries: Int = 0,
+    val activeTables: Int = 1,
+    val avgStack: Long = 0L,
+    val prizePoolChips: Long = 0L,
+    val lateRegClosed: Boolean = false,
+    val handForHand: Boolean = false,
+    val paidPlaces: Int = 0,
+)
+
+data class TournamentBreakState(
+    val durationSecs: Long = 300L,
+    val remainingMs: Long = 300_000L,
+    val manual: Boolean = false,
+    val message: String = "Tournament break in progress",
+)
+
+data class TournamentAnnouncementState(
+    val id: Long = System.nanoTime(),
+    val message: String,
+    val actorUserId: Long = 0L,
+)
+
 data class TableUiState(
     val serverUrl: String = "",
     val tableIdOrCode: String = "",
@@ -311,7 +354,36 @@ data class TableUiState(
     val latestChatPreview: ChatFeedItem? = null,
     val seatReactions: Map<Int, String> = emptyMap(),
     val seatActionBadges: Map<Int, SeatActionBadge> = emptyMap(),
+    // Tournament mode state
+    val tournamentId: Long? = null,
+    val tournamentName: String? = null,
+    val isTournamentMode: Boolean = false,
+    val tournamentClubId: Long? = null,
+    val tournamentIsDirector: Boolean = false,
+    val tournamentStatus: TournamentStatus? = null,
+    val tournamentHud: TournamentHudState? = null,
+    val tournamentBreak: TournamentBreakState? = null,
+    val tournamentAnnouncement: TournamentAnnouncementState? = null,
+    val tournamentEliminatedEvent: TournamentWsEvent.Eliminated? = null,
+    val tournamentFinishedEvent: TournamentWsEvent.Finished? = null,
+    val tournamentPendingMove: TournamentWsEvent.TableMoved? = null,
+    val tournamentBountyMode: BountyMode = BountyMode.NONE,
+    val tournamentEntryMode: TournamentEntryMode = TournamentEntryMode.FREEZEOUT,
+    val tournamentSeatBounties: Map<Long, Long> = emptyMap(),
+    val tournamentCanReenter: Boolean = false,
+    val tournamentCanRebuy: Boolean = false,
+    val tournamentCanAddon: Boolean = false,
+    val tournamentRebuyCost: Long = 0L,
+    val tournamentAddonCost: Long = 0L,
+    val tournamentHeroFinishRank: Int? = null,
+    val tournamentHeroPayoutChips: Long = 0L,
+    val tournamentHeroBountiesWonChips: Long = 0L,
+    val tournamentHeroKnockouts: Int = 0,
+    val tournamentActionBusy: Boolean = false,
 ) {
+    val inTournamentMode: Boolean
+        get() = isTournamentMode || tournamentHud != null || tournamentId != null
+
     val statusBanner: String?
         get() = noticeBanner
 
@@ -1031,26 +1103,244 @@ object TableStateReducer {
         }
     }
 
+    fun reduceTournamentLobby(state: TableUiState, lobby: TournamentLobbyResponse): TableUiState {
+        val bountyMap = lobby.standings
+            .filter { it.currentBountyChips > 0L }
+            .associate { it.userId to it.currentBountyChips }
+        val me = lobby.myEntry
+        val prevHud = state.tournamentHud
+        val hud = TournamentHudState(
+            status = lobby.status,
+            currentLevel = lobby.currentBlinds.level,
+            currentLevelIdx = lobby.currentLevelIdx,
+            isBreak = lobby.currentBlinds.isBreak,
+            smallBlind = lobby.currentBlinds.smallBlind,
+            bigBlind = lobby.currentBlinds.bigBlind,
+            ante = lobby.currentBlinds.ante,
+            bigBlindAnte = lobby.currentBlinds.bigBlindAnte,
+            nextSmallBlind = lobby.nextBlinds?.smallBlind,
+            nextBigBlind = lobby.nextBlinds?.bigBlind,
+            nextAnte = lobby.nextBlinds?.ante,
+            nextBigBlindAnte = lobby.nextBlinds?.bigBlindAnte,
+            levelRemainingMs = lobby.levelRemainingMs,
+            playersRemaining = lobby.playersRemaining,
+            totalEntries = lobby.totalEntries,
+            activeTables = lobby.tables.count { it.status == com.example.clubpoker.data.TournamentTableStatus.ACTIVE },
+            avgStack = lobby.avgStack,
+            prizePoolChips = lobby.prizePoolChips,
+            lateRegClosed = lobby.lateRegClosed,
+            handForHand = lobby.status == TournamentStatus.HAND_FOR_HAND,
+            paidPlaces = lobby.payouts.size,
+        )
+        val breakState = if (lobby.status == TournamentStatus.ON_BREAK) {
+            state.tournamentBreak?.copy(remainingMs = lobby.levelRemainingMs)
+                ?: TournamentBreakState(
+                    durationSecs = (lobby.blindLevels.getOrNull(lobby.currentLevelIdx)?.durationSecs ?: 300L),
+                    remainingMs = lobby.levelRemainingMs,
+                    manual = false,
+                    message = "Tournament Break",
+                )
+        } else {
+            null
+        }
+        return state.copy(
+            tournamentId = lobby.id,
+            tournamentName = lobby.name,
+            isTournamentMode = true,
+            tournamentClubId = lobby.clubId,
+            tournamentIsDirector = lobby.isDirector,
+            tournamentStatus = lobby.status,
+            tournamentHud = hud,
+            tournamentBreak = breakState,
+            tournamentBountyMode = lobby.config.bountyMode,
+            tournamentEntryMode = lobby.config.entryMode,
+            tournamentSeatBounties = bountyMap,
+            tournamentCanReenter = me?.canReenter ?: (prevHud != null && state.tournamentCanReenter),
+            tournamentCanRebuy = lobby.canMyEntryRebuy,
+            tournamentCanAddon = lobby.canMyEntryAddon,
+            tournamentRebuyCost = lobby.config.buyinChips,
+            tournamentAddonCost = lobby.config.addonCostChips.takeIf { it > 0L } ?: lobby.config.buyinChips,
+            tournamentHeroFinishRank = me?.finishRank ?: state.tournamentHeroFinishRank,
+            tournamentHeroPayoutChips = me?.payoutChips ?: state.tournamentHeroPayoutChips,
+            tournamentHeroBountiesWonChips = me?.bountiesWonChips ?: state.tournamentHeroBountiesWonChips,
+            tournamentHeroKnockouts = me?.knockouts ?: state.tournamentHeroKnockouts,
+        )
+    }
+
+    fun reduceTournamentEvent(
+        state: TableUiState,
+        envelope: TournamentWsEnvelope,
+        heroUserId: Long,
+    ): TableUiState {
+        return when (val ev = envelope.event) {
+            is TournamentWsEvent.HudUpdate -> {
+                val hud = TournamentHudState(
+                    status = ev.status,
+                    currentLevel = ev.currentLevel,
+                    currentLevelIdx = ev.currentLevelIdx,
+                    isBreak = ev.isBreak,
+                    smallBlind = ev.smallBlind,
+                    bigBlind = ev.bigBlind,
+                    ante = ev.ante,
+                    bigBlindAnte = ev.bigBlindAnte,
+                    nextSmallBlind = ev.nextSmallBlind,
+                    nextBigBlind = ev.nextBigBlind,
+                    nextAnte = ev.nextAnte,
+                    nextBigBlindAnte = ev.nextBigBlindAnte,
+                    levelRemainingMs = ev.levelRemainingMs,
+                    playersRemaining = ev.playersRemaining,
+                    totalEntries = ev.totalEntries,
+                    activeTables = ev.activeTables,
+                    avgStack = ev.avgStack,
+                    prizePoolChips = ev.prizePoolChips,
+                    lateRegClosed = ev.lateRegClosed,
+                    handForHand = ev.handForHand,
+                    paidPlaces = ev.paidPlaces,
+                )
+                val nextBreak = when {
+                    ev.status == TournamentStatus.ON_BREAK || ev.isBreak -> {
+                        state.tournamentBreak?.copy(remainingMs = ev.levelRemainingMs)
+                            ?: TournamentBreakState(
+                                durationSecs = (ev.levelRemainingMs / 1000L).coerceAtLeast(1L),
+                                remainingMs = ev.levelRemainingMs,
+                                message = "Tournament Break",
+                            )
+                    }
+                    else -> null
+                }
+                state.copy(
+                    tournamentId = envelope.tournamentId,
+                    isTournamentMode = true,
+                    tournamentStatus = ev.status,
+                    tournamentHud = hud,
+                    tournamentBreak = nextBreak,
+                    smallBlind = if (ev.smallBlind > 0L) ev.smallBlind else state.smallBlind,
+                    bigBlind = if (ev.bigBlind > 0L) ev.bigBlind else state.bigBlind,
+                    ante = ev.ante,
+                )
+            }
+
+            is TournamentWsEvent.TableMoved -> {
+                if (heroUserId > 0L && ev.userId == heroUserId && ev.toTableId != (state.numericTableId ?: -1L)) {
+                    state.copy(
+                        tournamentId = envelope.tournamentId,
+                        isTournamentMode = true,
+                        tournamentPendingMove = ev,
+                    )
+                } else {
+                    state
+                }
+            }
+
+            is TournamentWsEvent.BreakStarted -> state.copy(
+                tournamentId = envelope.tournamentId,
+                isTournamentMode = true,
+                tournamentStatus = TournamentStatus.ON_BREAK,
+                tournamentBreak = TournamentBreakState(
+                    durationSecs = ev.durationSecs,
+                    remainingMs = ev.remainingMs,
+                    manual = ev.manual,
+                    message = ev.message.ifBlank { "Tournament Break" },
+                ),
+            )
+
+            is TournamentWsEvent.BreakEnded -> state.copy(
+                tournamentId = envelope.tournamentId,
+                isTournamentMode = true,
+                tournamentStatus = TournamentStatus.RUNNING,
+                tournamentBreak = null,
+                smallBlind = if (ev.smallBlind > 0L) ev.smallBlind else state.smallBlind,
+                bigBlind = if (ev.bigBlind > 0L) ev.bigBlind else state.bigBlind,
+                ante = ev.ante,
+            )
+
+            is TournamentWsEvent.Announcement -> {
+                if (ev.message.isBlank()) {
+                    state
+                } else {
+                    state.copy(
+                        tournamentId = envelope.tournamentId,
+                        isTournamentMode = true,
+                        tournamentAnnouncement = TournamentAnnouncementState(
+                            id = System.nanoTime(),
+                            message = ev.message,
+                            actorUserId = ev.actorUserId,
+                        ),
+                    )
+                }
+            }
+
+            is TournamentWsEvent.Eliminated -> {
+                val isHero = heroUserId > 0L && ev.userId == heroUserId
+                val updatedBounties = if (ev.bountyHeadAddedChips > 0L && ev.eliminatedBy.size == 1) {
+                    val killerId = ev.eliminatedBy.first()
+                    val existing = state.tournamentSeatBounties[killerId] ?: 0L
+                    state.tournamentSeatBounties + (killerId to (existing + ev.bountyHeadAddedChips)) - ev.userId
+                } else {
+                    state.tournamentSeatBounties - ev.userId
+                }
+                state.copy(
+                    tournamentId = envelope.tournamentId,
+                    isTournamentMode = true,
+                    tournamentSeatBounties = updatedBounties,
+                    tournamentHud = state.tournamentHud?.copy(playersRemaining = ev.playersRemaining),
+                    tournamentCanReenter = if (isHero) ev.canReenter else state.tournamentCanReenter,
+                    tournamentHeroFinishRank = if (isHero) ev.finishRank else state.tournamentHeroFinishRank,
+                    tournamentEliminatedEvent = if (isHero) ev else state.tournamentEliminatedEvent,
+                )
+            }
+
+            is TournamentWsEvent.Finished -> state.copy(
+                tournamentId = envelope.tournamentId,
+                isTournamentMode = true,
+                tournamentStatus = TournamentStatus.FINISHED,
+                tournamentBreak = null,
+                tournamentCanReenter = false,
+                tournamentCanRebuy = false,
+                tournamentCanAddon = false,
+                tournamentFinishedEvent = ev,
+            )
+        }
+    }
+
     fun advanceTimersTick(state: TableUiState, stepMs: Int = 250): TableUiState {
-        if (state.isPaused || stepMs <= 0) return state
-        val nextTurn = if (state.actingSeat != null && state.turnRemainingMs > 0) {
+        if (stepMs <= 0) return state
+        val tickTableTimers = !state.isPaused
+        val nextTurn = if (tickTableTimers && state.actingSeat != null && state.turnRemainingMs > 0) {
             (state.turnRemainingMs - stepMs).coerceAtLeast(0)
         } else {
             state.turnRemainingMs
         }
-        val nextRit = if (state.ritOffered && state.ritRemainingMs > 0) {
+        val nextRit = if (tickTableTimers && state.ritOffered && state.ritRemainingMs > 0) {
             (state.ritRemainingMs - stepMs).coerceAtLeast(0)
         } else {
             state.ritRemainingMs
         }
-        val nextPostHand = if (state.postHandRemainingMs > 0) {
+        val nextPostHand = if (tickTableTimers && state.postHandRemainingMs > 0) {
             (state.postHandRemainingMs - stepMs).coerceAtLeast(0)
         } else {
             state.postHandRemainingMs
         }
+        val tStatus = state.tournamentStatus
+        val tickTournamentClock = tStatus == TournamentStatus.ON_BREAK ||
+            (tStatus != TournamentStatus.PAUSED && tStatus != TournamentStatus.FINISHED && tStatus != TournamentStatus.CANCELLED && state.tournamentHud?.status != TournamentStatus.REGISTERING)
+        val curHud = state.tournamentHud
+        val nextHud = if (tickTournamentClock && curHud != null && curHud.levelRemainingMs > 0L) {
+            curHud.copy(levelRemainingMs = (curHud.levelRemainingMs - stepMs.toLong()).coerceAtLeast(0L))
+        } else {
+            curHud
+        }
+        val curBreak = state.tournamentBreak
+        val nextBreak = if (curBreak != null && curBreak.remainingMs > 0L) {
+            curBreak.copy(remainingMs = (curBreak.remainingMs - stepMs.toLong()).coerceAtLeast(0L))
+        } else {
+            curBreak
+        }
         return if (nextTurn == state.turnRemainingMs &&
             nextRit == state.ritRemainingMs &&
-            nextPostHand == state.postHandRemainingMs
+            nextPostHand == state.postHandRemainingMs &&
+            nextHud === curHud &&
+            nextBreak === curBreak
         ) {
             state
         } else {
@@ -1058,6 +1348,8 @@ object TableStateReducer {
                 turnRemainingMs = nextTurn,
                 ritRemainingMs = nextRit,
                 postHandRemainingMs = nextPostHand,
+                tournamentHud = nextHud,
+                tournamentBreak = nextBreak,
             )
         }
     }

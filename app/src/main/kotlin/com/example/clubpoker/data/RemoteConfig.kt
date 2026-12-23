@@ -119,6 +119,12 @@ data class RemoteTablesConfig(
     val presets: RemoteTablePresets = RemoteTablePresets(),
 )
 
+data class RemoteTournamentsConfig(
+    val enabled: Boolean = false,
+    val maxPlayers: Int = 90,
+    val maxTablesPerTournament: Int = 10,
+)
+
 data class GrievanceCategoryOption(
     val id: String,
     val label: String,
@@ -159,6 +165,7 @@ data class RemoteConfig(
     val billing: RemoteBillingConfig = RemoteBillingConfig(),
     val quickSeat: RemoteQuickSeatConfig = RemoteQuickSeatConfig(),
     val tables: RemoteTablesConfig = RemoteTablesConfig(),
+    val tournaments: RemoteTournamentsConfig = RemoteTournamentsConfig(),
     val limits: RemoteLimitsConfig = RemoteLimitsConfig(),
 ) {
     companion object {
@@ -424,6 +431,15 @@ fun parseRemoteConfig(rawJson: String): RemoteConfig? = runCatching {
         )
     } else d.limits
 
+    val tournObj = root.optObjOrNull("tournaments")
+    val tournaments = if (tournObj != null) {
+        RemoteTournamentsConfig(
+            enabled = tournObj.optBool("enabled", d.tournaments.enabled),
+            maxPlayers = (tournObj.optIntOrNull("max_players") ?: d.tournaments.maxPlayers).coerceIn(2, 500),
+            maxTablesPerTournament = (tournObj.optIntOrNull("max_tables_per_tournament") ?: d.tournaments.maxTablesPerTournament).coerceIn(1, 100),
+        )
+    } else d.tournaments
+
     RemoteConfig(
         schemaVersion = root.optIntOrNull("schema_version") ?: d.schemaVersion,
         configVersion = root.optLongOrNull("config_version") ?: d.configVersion,
@@ -435,6 +451,7 @@ fun parseRemoteConfig(rawJson: String): RemoteConfig? = runCatching {
         billing = billing,
         quickSeat = quickSeat,
         tables = tables,
+        tournaments = tournaments,
         limits = limits,
     )
 }.getOrNull()

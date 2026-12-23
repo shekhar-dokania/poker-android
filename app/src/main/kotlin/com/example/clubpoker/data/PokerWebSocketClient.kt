@@ -67,6 +67,9 @@ class PokerWebSocketClient(
     private val _envelopes = MutableSharedFlow<ServerEnvelope>(extraBufferCapacity = 64)
     val envelopes: SharedFlow<ServerEnvelope> = _envelopes.asSharedFlow()
 
+    private val _tournamentEvents = MutableSharedFlow<TournamentWsEnvelope>(extraBufferCapacity = 64)
+    val tournamentEvents: SharedFlow<TournamentWsEnvelope> = _tournamentEvents.asSharedFlow()
+
     private val socketLock = Any()
     @Volatile private var socket: WebSocket? = null
     private var heartbeatJob: Job? = null
@@ -261,6 +264,17 @@ class PokerWebSocketClient(
                 )
                 webSocket.send(ByteString.of(*frame))
                 startHeartbeat(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!isCurrentSocket(webSocket)) return
+                val envelope = parseTournamentWsEvent(text) ?: return
+                receivedFrameSinceOpen = true
+                lastDisconnectMayBeAuth = false
+                reconnectAttempts = 0
+                consecutiveAuthFailures = 0
+                lastInboundFrameMs = System.currentTimeMillis()
+                _tournamentEvents.tryEmit(envelope)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -685,5 +699,103 @@ class PokerWebSocketClient(
                 .replace("+", "%20")
             return "$wsBase/ws?table_id=$encodedTableId"
         }
+
+        fun toTournamentObserverUrl(baseUrl: String, tournamentId: Long, authJwt: String): String {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            val wsBase = when {
+                trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.substring(8)
+                trimmed.startsWith("http://", ignoreCase = true) -> "ws://" + trimmed.substring(7)
+                trimmed.startsWith("wss://", ignoreCase = true) -> "wss://" + trimmed.substring(6)
+                trimmed.startsWith("ws://", ignoreCase = true) -> "ws://" + trimmed.substring(5)
+                else -> "wss://$trimmed"
+            }
+            val encodedToken = URLEncoder.encode(authJwt.trim(), Charsets.UTF_8.name())
+                .replace("+", "%20")
+            return "$wsBase/ws?tournament_id=$tournamentId&token=$encodedToken"
+        }
+    }
+}
+
+/**
+ * Lightweight authenticated observer socket for `/ws?tournament_id=<id>&token=<jwt>`.
+ * Receives UTF-8 JSON `TournamentWsEnvelope` text frames without sending binary table frames.
+ */
+class TournamentLobbyWsClient(
+    private val scope: CoroutineScope,
+    private val okHttp: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build(),
+) {
+    private val _events = MutableSharedFlow<TournamentWsEnvelope>(extraBufferCapacity = 64)
+    val events: SharedFlow<TournamentWsEnvelope> = _events.asSharedFlow()
+
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var closed = false
+    private var reconnectJob: Job? = null
+    private var baseUrl = ""
+    private var tournamentId = 0L
+    private var authJwt = ""
+    private var attempts = 0
+
+    fun connect(serverUrl: String, targetTournamentId: Long, jwt: String) {
+        closed = false
+        baseUrl = serverUrl
+        tournamentId = targetTournamentId
+        authJwt = jwt
+        attempts = 0
+        open()
+    }
+
+    private fun open() {
+        reconnectJob?.cancel()
+        socket?.close(1000, "Reopening")
+        if (closed || baseUrl.isBlank() || tournamentId <= 0L || authJwt.isBlank()) return
+        val url = PokerWebSocketClient.toTournamentObserverUrl(baseUrl, tournamentId, authJwt)
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${authJwt.trim()}")
+            .header("X-Platform", "android")
+            .build()
+        socket = okHttp.newWebSocket(
+            req,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (webSocket === socket) attempts = 0
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (webSocket !== socket) return
+                    val env = parseTournamentWsEvent(text) ?: return
+                    _events.tryEmit(env)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (webSocket === socket && !closed) scheduleReconnect()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (webSocket === socket && !closed) scheduleReconnect()
+                }
+            },
+        )
+    }
+
+    private fun scheduleReconnect() {
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch(Dispatchers.IO) {
+            val backoffMs = (1000L shl attempts.coerceAtMost(3)).coerceAtMost(8_000L)
+            attempts++
+            delay(backoffMs)
+            if (!closed) open()
+        }
+    }
+
+    fun disconnect() {
+        closed = true
+        reconnectJob?.cancel()
+        socket?.close(1000, "Left tournament lobby")
+        socket = null
     }
 }

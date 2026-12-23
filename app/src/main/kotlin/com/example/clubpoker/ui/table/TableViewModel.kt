@@ -105,6 +105,7 @@ class TableViewModel(
     private var noticeJob: Job? = null
     private var pendingActionTimeoutJob: Job? = null
     private var chatPreviewJob: Job? = null
+    private var tournamentAnnouncementJob: Job? = null
     private val reactionJobs = mutableMapOf<Int, Job>()
     private val actionBadgeJobs = mutableMapOf<Int, Job>()
     private val refillIdempotencyTracker = TopUpIdempotencyTracker()
@@ -245,6 +246,37 @@ class TableViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            ws.tournamentEvents.collect { envelope ->
+                val prevAnnouncementId = _uiState.value.tournamentAnnouncement?.id
+                _uiState.update { st ->
+                    TableStateReducer.reduceTournamentEvent(st, envelope, currentSession().userId)
+                }
+                val afterAnnouncement = _uiState.value.tournamentAnnouncement
+                if (afterAnnouncement != null && afterAnnouncement.id != prevAnnouncementId) {
+                    tournamentAnnouncementJob?.cancel()
+                    tournamentAnnouncementJob = viewModelScope.launch {
+                        delay(6_000L)
+                        _uiState.update { st ->
+                            if (st.tournamentAnnouncement?.id == afterAnnouncement.id) {
+                                st.copy(tournamentAnnouncement = null)
+                            } else st
+                        }
+                    }
+                }
+                when (val ev = envelope.event) {
+                    is com.example.clubpoker.data.TournamentWsEvent.BreakEnded,
+                    is com.example.clubpoker.data.TournamentWsEvent.BreakStarted,
+                    is com.example.clubpoker.data.TournamentWsEvent.Finished -> refreshTournamentLobby()
+                    is com.example.clubpoker.data.TournamentWsEvent.Eliminated -> {
+                        if (ev.userId == currentSession().userId) {
+                            refreshTournamentLobby()
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
         startCountdownTicker()
         loadTableMetadata()
         val initialJwt = api.sessionManagerOrNull()?.currentAccessToken() ?: session.accessToken
@@ -271,11 +303,18 @@ class TableViewModel(
                             smallBlind = detail.smallBlind,
                             bigBlind = detail.bigBlind,
                             maxSeats = detail.maxSeats.coerceAtLeast(2),
+                            tournamentId = detail.tournamentId ?: st.tournamentId,
+                            tournamentName = detail.tournamentName ?: st.tournamentName,
+                            isTournamentMode = detail.isTournamentMode || st.isTournamentMode || detail.tournamentId != null,
+                            tournamentClubId = if (detail.isTournamentMode || detail.tournamentId != null) detail.clubId ?: st.tournamentClubId else st.tournamentClubId,
                             tableLoadError = null,
                         )
                     }
                     if (!detail.isQuickSeat) {
                         onResolvedTableInfo(detail.tableId, resolvedName, detail.roomCode ?: _uiState.value.roomCode)
+                    }
+                    if ((detail.isTournamentMode || detail.tournamentId != null) && detail.clubId != null && detail.tournamentId != null) {
+                        refreshTournamentLobby(detail.clubId, detail.tournamentId)
                     }
                 }
                 .onFailure { err ->
@@ -328,13 +367,128 @@ class TableViewModel(
             while (isActive) {
                 delay(250L)
                 _uiState.update { st ->
-                    if (st.connectionState != WsConnectionState.CONNECTED) {
+                    val canTickTournament = st.inTournamentMode && st.tournamentHud != null
+                    if (st.connectionState != WsConnectionState.CONNECTED && !canTickTournament) {
                         st
                     } else {
                         TableStateReducer.advanceTimersTick(st, 250)
                     }
                 }
             }
+        }
+    }
+
+    fun refreshTournamentLobby(
+        clubIdOverride: Long? = null,
+        tournamentIdOverride: Long? = null,
+    ) {
+        val st = _uiState.value
+        val cid = clubIdOverride ?: st.tournamentClubId ?: st.clubId ?: return
+        val tid = tournamentIdOverride ?: st.tournamentId ?: return
+        viewModelScope.launch {
+            api.getTournamentLobby(session.serverUrl, currentToken(), cid, tid)
+                .onSuccess { lobby ->
+                    _uiState.update { cur -> TableStateReducer.reduceTournamentLobby(cur, lobby) }
+                }
+        }
+    }
+
+    fun consumeTournamentMove() {
+        _uiState.update { it.copy(tournamentPendingMove = null) }
+    }
+
+    fun dismissTournamentAnnouncement() {
+        tournamentAnnouncementJob?.cancel()
+        _uiState.update { it.copy(tournamentAnnouncement = null) }
+    }
+
+    fun dismissTournamentEliminated() {
+        _uiState.update { it.copy(tournamentEliminatedEvent = null) }
+    }
+
+    fun dismissTournamentFinished() {
+        _uiState.update { it.copy(tournamentFinishedEvent = null) }
+    }
+
+    fun tournamentReenter() {
+        val st = _uiState.value
+        val cid = st.tournamentClubId ?: st.clubId ?: return
+        val tid = st.tournamentId ?: return
+        if (st.tournamentActionBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(tournamentActionBusy = true) }
+            api.reenterTournament(session.serverUrl, currentToken(), cid, tid)
+                .onSuccess { lobby ->
+                    _uiState.update { cur ->
+                        val updated = TableStateReducer.reduceTournamentLobby(cur, lobby)
+                            .copy(tournamentActionBusy = false, tournamentEliminatedEvent = null)
+                        val newTid = lobby.myEntry?.tableId
+                        if (newTid != null && newTid != cur.numericTableId) {
+                            updated.copy(
+                                tournamentPendingMove = com.example.clubpoker.data.TournamentWsEvent.TableMoved(
+                                    userId = currentSession().userId,
+                                    fromTableId = cur.numericTableId ?: 0L,
+                                    fromSeat = cur.heroSeat?.seat ?: 0,
+                                    toTableId = newTid,
+                                    toTableNumber = lobby.tables.firstOrNull { it.tableId == newTid }?.tableNumber ?: 1,
+                                    toSeat = lobby.myEntry.seatIdx ?: 0,
+                                    stackChips = lobby.myEntry.stackChips,
+                                    isFinalTable = lobby.tables.firstOrNull { it.tableId == newTid }?.isFinalTable == true,
+                                    reason = "reentry",
+                                ),
+                            )
+                        } else updated
+                    }
+                    showTransientNotice("Re-entered tournament!")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(tournamentActionBusy = false) }
+                    showTransientNotice(err.userFriendlyMessage("Could not re-enter tournament"))
+                }
+        }
+    }
+
+    fun tournamentRebuy() {
+        val st = _uiState.value
+        val cid = st.tournamentClubId ?: st.clubId ?: return
+        val tid = st.tournamentId ?: return
+        if (st.tournamentActionBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(tournamentActionBusy = true) }
+            api.rebuyTournament(session.serverUrl, currentToken(), cid, tid)
+                .onSuccess { lobby ->
+                    _uiState.update { cur ->
+                        TableStateReducer.reduceTournamentLobby(cur, lobby)
+                            .copy(tournamentActionBusy = false, tournamentEliminatedEvent = null)
+                    }
+                    showTransientNotice("Rebuy applied!")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(tournamentActionBusy = false) }
+                    showTransientNotice(err.userFriendlyMessage("Rebuy unavailable"))
+                }
+        }
+    }
+
+    fun tournamentAddon() {
+        val st = _uiState.value
+        val cid = st.tournamentClubId ?: st.clubId ?: return
+        val tid = st.tournamentId ?: return
+        if (st.tournamentActionBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(tournamentActionBusy = true) }
+            api.addonTournament(session.serverUrl, currentToken(), cid, tid)
+                .onSuccess { lobby ->
+                    _uiState.update { cur ->
+                        TableStateReducer.reduceTournamentLobby(cur, lobby)
+                            .copy(tournamentActionBusy = false)
+                    }
+                    showTransientNotice("Add-on applied!")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(tournamentActionBusy = false) }
+                    showTransientNotice(err.userFriendlyMessage("Add-on unavailable"))
+                }
         }
     }
 
@@ -1083,6 +1237,7 @@ class TableViewModel(
         noticeJob?.cancel()
         pendingActionTimeoutJob?.cancel()
         chatPreviewJob?.cancel()
+        tournamentAnnouncementJob?.cancel()
         reactionJobs.values.forEach { it.cancel() }
         reactionJobs.clear()
         actionBadgeJobs.values.forEach { it.cancel() }

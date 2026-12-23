@@ -174,6 +174,7 @@ data class PushTokenRequest(
 
 sealed interface NotificationDeepLinkTarget {
     data class OpenTable(val tableId: Long) : NotificationDeepLinkTarget
+    data class OpenTournament(val clubId: Long, val tournamentId: Long) : NotificationDeepLinkTarget
     data class OpenClubMembers(val clubId: Long) : NotificationDeepLinkTarget
     data class OpenClubDetail(val clubId: Long) : NotificationDeepLinkTarget
     data class OpenClubLedger(val clubId: Long) : NotificationDeepLinkTarget
@@ -186,7 +187,26 @@ fun resolveNotificationDeepLink(
     kind: String,
     clubId: Long?,
     tableId: Long?,
+    tournamentId: Long? = null,
 ): NotificationDeepLinkTarget = when (kind) {
+    "TOURNAMENT_STARTED",
+    "TOURNAMENT_FINAL_TABLE",
+    "TOURNAMENT_FINISHED", -> if (clubId != null && clubId > 0L && tournamentId != null && tournamentId > 0L) {
+        NotificationDeepLinkTarget.OpenTournament(clubId, tournamentId)
+    } else if (tableId != null && tableId > 0L) {
+        NotificationDeepLinkTarget.OpenTable(tableId)
+    } else if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenClubs
+    }
+    "TOURNAMENT_TABLE_MOVED" -> if (tableId != null && tableId > 0L) {
+        NotificationDeepLinkTarget.OpenTable(tableId)
+    } else if (clubId != null && clubId > 0L && tournamentId != null && tournamentId > 0L) {
+        NotificationDeepLinkTarget.OpenTournament(clubId, tournamentId)
+    } else {
+        NotificationDeepLinkTarget.OpenLobby
+    }
     "CLUB_TABLE_STARTED",
     "TABLE_RESUMED",
     "TABLE_RECOVERED",
@@ -623,6 +643,9 @@ data class TableDetailView(
     val seatedPlayers: Int,
     val canTerminate: Boolean = false,
     val isQuickSeat: Boolean = false,
+    val tournamentId: Long? = null,
+    val tournamentName: String? = null,
+    val isTournamentMode: Boolean = false,
 )
 
 data class LaunchQuickSeatResult(
@@ -1550,3 +1573,1130 @@ internal fun Map<String, Any?>.optNullableIntListOrNull(key: String): List<Int>?
 
 internal fun Map<String, Any?>.optStringList(key: String): List<String> =
     (this[key] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+
+// ---------------------------------------------------------------------------
+// Club Tournaments (Multi-Table MTT + SNG + Director Console) Wire Models
+// ---------------------------------------------------------------------------
+
+enum class TournamentStatus(val wire: String, val label: String) {
+    REGISTERING("registering", "Registering"),
+    RUNNING("running", "Running"),
+    ON_BREAK("on_break", "On Break"),
+    HAND_FOR_HAND("hand_for_hand", "Hand-for-Hand"),
+    PAUSED("paused", "Paused"),
+    FINISHED("finished", "Finished"),
+    CANCELLED("cancelled", "Cancelled");
+
+    val isLive: Boolean
+        get() = this == RUNNING || this == ON_BREAK || this == HAND_FOR_HAND || this == PAUSED
+
+    val isTerminal: Boolean
+        get() = this == FINISHED || this == CANCELLED
+
+    companion object {
+        fun fromWire(raw: String?): TournamentStatus =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: REGISTERING
+    }
+}
+
+enum class TournamentEntryStatus(val wire: String, val label: String) {
+    PENDING("pending", "Pending"),
+    REGISTERED("registered", "Registered"),
+    SEATED("seated", "Seated"),
+    ELIMINATED("eliminated", "Out"),
+    REMOVED("removed", "Removed"),
+    FINISHED("finished", "Finished");
+
+    companion object {
+        fun fromWire(raw: String?): TournamentEntryStatus =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: REGISTERED
+    }
+}
+
+enum class TournamentTableStatus(val wire: String, val label: String) {
+    ACTIVE("active", "Active"),
+    BROKEN("broken", "Broken"),
+    FINISHED("finished", "Finished");
+
+    companion object {
+        fun fromWire(raw: String?): TournamentTableStatus =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: ACTIVE
+    }
+}
+
+enum class TournamentStartMode(val wire: String, val label: String) {
+    SNG("Sng", "Sit & Go"),
+    SCHEDULED("Scheduled", "Scheduled");
+
+    companion object {
+        fun fromWire(raw: String?): TournamentStartMode =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: SNG
+    }
+}
+
+enum class TournamentEntryMode(val wire: String, val label: String) {
+    FREEZEOUT("Freezeout", "Freezeout"),
+    REENTRY("Reentry", "Re-entry"),
+    REBUY_ADDON("RebuyAddon", "Rebuy + Add-on");
+
+    companion object {
+        fun fromWire(raw: String?): TournamentEntryMode =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: FREEZEOUT
+    }
+}
+
+enum class BountyMode(val wire: String, val label: String) {
+    NONE("None", "None"),
+    FIXED("Fixed", "Fixed KO"),
+    PROGRESSIVE("Progressive", "PKO");
+
+    companion object {
+        fun fromWire(raw: String?): BountyMode =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class BlindSpeed(val wire: String, val label: String, val defaultDurationSecs: Long) {
+    DEEPSTACK("Deepstack", "Deepstack", 900L),
+    REGULAR("Regular", "Regular", 600L),
+    TURBO("Turbo", "Turbo", 300L),
+    HYPER("Hyper", "Hyper", 180L),
+    CUSTOM("Custom", "Custom", 480L);
+
+    companion object {
+        fun fromWire(raw: String?): BlindSpeed =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: REGULAR
+    }
+}
+
+enum class TournamentDirectorAction(val wire: String, val label: String) {
+    START_NOW("start_now", "Start Now"),
+    PAUSE("pause", "Pause"),
+    RESUME("resume", "Resume"),
+    TRIGGER_BREAK("trigger_break", "Call Break"),
+    CLOSE_LATE_REG("close_late_reg", "Close Late Reg"),
+    CANCEL("cancel", "Cancel Tournament"),
+    APPROVE_ENTRY("approve_entry", "Approve"),
+    REJECT_ENTRY("reject_entry", "Reject"),
+    REMOVE_ENTRY("remove_entry", "Remove"),
+    ANNOUNCE("announce", "Announce");
+}
+
+sealed interface PayoutScheme {
+    val label: String
+
+    data object WinnerTakeAll : PayoutScheme {
+        override val label: String = "Winner Take All"
+    }
+    data object Top2 : PayoutScheme {
+        override val label: String = "Top 2 (65/35)"
+    }
+    data object Top3 : PayoutScheme {
+        override val label: String = "Top 3 (50/30/20)"
+    }
+    data object Top15Pct : PayoutScheme {
+        override val label: String = "Top 15%"
+    }
+    data object Top20Pct : PayoutScheme {
+        override val label: String = "Top 20%"
+    }
+    data class Custom(val weightsBps: List<Int>) : PayoutScheme {
+        override val label: String = "Custom (${weightsBps.size} places)"
+    }
+
+    fun toWireValue(): Any = when (this) {
+        WinnerTakeAll -> "WinnerTakeAll"
+        Top2 -> "Top2"
+        Top3 -> "Top3"
+        Top15Pct -> "Top15Pct"
+        Top20Pct -> "Top20Pct"
+        is Custom -> mapOf("Custom" to weightsBps)
+    }
+
+    companion object {
+        val presets: List<PayoutScheme> = listOf(WinnerTakeAll, Top2, Top3, Top15Pct, Top20Pct)
+
+        fun fromWire(raw: Any?): PayoutScheme = when (raw) {
+            is String -> when (raw.trim()) {
+                "WinnerTakeAll" -> WinnerTakeAll
+                "Top2" -> Top2
+                "Top3" -> Top3
+                "Top15Pct" -> Top15Pct
+                "Top20Pct" -> Top20Pct
+                else -> Top3
+            }
+            is Map<*, *> -> {
+                val weights = (raw["Custom"] as? List<*>)
+                    ?.mapNotNull { (it as? Number)?.toInt() }
+                    ?.filter { it > 0 }
+                    .orEmpty()
+                if (weights.isNotEmpty()) Custom(weights) else Top3
+            }
+            else -> Top3
+        }
+    }
+}
+
+data class BlindLevel(
+    val level: Int,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val ante: Long = 0L,
+    val bigBlindAnte: Boolean = true,
+    val durationSecs: Long = 600L,
+    val isBreak: Boolean = false,
+) {
+    fun toWireMap(): Map<String, Any?> = linkedMapOf(
+        "level" to level,
+        "small_blind" to smallBlind,
+        "big_blind" to bigBlind,
+        "ante" to ante,
+        "big_blind_ante" to bigBlindAnte,
+        "duration_secs" to durationSecs,
+        "is_break" to isBreak,
+    )
+}
+
+data class TournamentCurrentBlinds(
+    val level: Int,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val ante: Long,
+    val bigBlindAnte: Boolean,
+    val isBreak: Boolean,
+)
+
+data class TournamentNextBlinds(
+    val level: Int,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val ante: Long,
+    val bigBlindAnte: Boolean,
+)
+
+data class TournamentTableBlinds(
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val ante: Long,
+    val bigBlindAnte: Boolean,
+)
+
+data class TournamentConfig(
+    val variant: String = "Nlh",
+    val tableSize: Int = 9,
+    val minPlayers: Int = 2,
+    val maxPlayers: Int = 27,
+    val startingStack: Long = 10_000L,
+    val buyinChips: Long = 1_000L,
+    val startMode: TournamentStartMode = TournamentStartMode.SNG,
+    val scheduledStartMs: Long? = null,
+    val entryMode: TournamentEntryMode = TournamentEntryMode.FREEZEOUT,
+    val maxReentries: Int = 0,
+    val lateRegLevels: Int = 0,
+    val rebuyLevels: Int = 0,
+    val rebuyChips: Long = 0L,
+    val addonChips: Long = 0L,
+    val addonCostChips: Long = 0L,
+    val bountyMode: BountyMode = BountyMode.NONE,
+    val bountyChips: Long = 0L,
+    val blindSpeed: BlindSpeed = BlindSpeed.REGULAR,
+    val blindLevels: List<BlindLevel> = emptyList(),
+    val payoutScheme: PayoutScheme = PayoutScheme.Top3,
+    val actionClockMs: Long = 20_000L,
+    val timebankInitialMs: Long = 15_000L,
+    val timebankMaxChips: Int = 3,
+    val requireApproval: Boolean = false,
+    val clubPoolEntryBps: Int? = null,
+) {
+    fun toWireMap(): Map<String, Any?> {
+        val m = linkedMapOf<String, Any?>(
+            "variant" to variant,
+            "table_size" to tableSize,
+            "min_players" to minPlayers,
+            "max_players" to maxPlayers,
+            "starting_stack" to startingStack,
+            "buyin_chips" to buyinChips,
+            "start_mode" to startMode.wire,
+            "scheduled_start_ms" to if (startMode == TournamentStartMode.SCHEDULED) scheduledStartMs else null,
+            "entry_mode" to entryMode.wire,
+            "max_reentries" to maxReentries,
+            "late_reg_levels" to lateRegLevels,
+            "rebuy_levels" to rebuyLevels,
+            "rebuy_chips" to rebuyChips,
+            "addon_chips" to addonChips,
+            "addon_cost_chips" to addonCostChips,
+            "bounty_mode" to bountyMode.wire,
+            "bounty_chips" to if (bountyMode == BountyMode.NONE) 0L else bountyChips,
+            "blind_speed" to blindSpeed.wire,
+            "blind_levels" to blindLevels.map { it.toWireMap() },
+            "payout_scheme" to payoutScheme.toWireValue(),
+            "action_clock_ms" to actionClockMs,
+            "timebank_initial_ms" to timebankInitialMs,
+            "timebank_max_chips" to timebankMaxChips,
+            "require_approval" to requireApproval,
+        )
+        if (clubPoolEntryBps != null) {
+            m["club_pool_entry_bps"] = clubPoolEntryBps
+        }
+        return m
+    }
+}
+
+data class CreateTournamentRequest(
+    val name: String,
+    val config: TournamentConfig,
+)
+
+data class DirectorActionRequest(
+    val action: TournamentDirectorAction,
+    val targetUserId: Long? = null,
+    val breakDurationSecs: Long? = null,
+    val message: String? = null,
+)
+
+data class TournamentSummary(
+    val id: Long,
+    val clubId: Long,
+    val creatorUserId: Long,
+    val name: String,
+    val status: TournamentStatus,
+    val variant: String,
+    val tableSize: Int,
+    val minPlayers: Int,
+    val maxPlayers: Int,
+    val buyinChips: Long,
+    val startingStack: Long,
+    val startMode: TournamentStartMode,
+    val scheduledStartMs: Long?,
+    val entryMode: TournamentEntryMode,
+    val bountyMode: BountyMode,
+    val bountyChips: Long,
+    val blindSpeed: BlindSpeed,
+    val currentLevel: Int,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val ante: Long,
+    val bigBlindAnte: Boolean,
+    val levelRemainingMs: Long,
+    val lateRegClosed: Boolean,
+    val prizePoolChips: Long,
+    val bountyPoolChips: Long,
+    val playersRemaining: Int,
+    val totalEntries: Int,
+    val activeTables: Int,
+    val createdAtMs: Long,
+    val startedAtMs: Long?,
+    val endedAtMs: Long?,
+    val clubPoolChips: Long? = null,
+    val clubPoolEntryBps: Int? = null,
+)
+
+data class TournamentListResponse(
+    val tournaments: List<TournamentSummary>,
+    val upcoming: List<TournamentSummary>,
+    val live: List<TournamentSummary>,
+    val completed: List<TournamentSummary>,
+)
+
+data class TournamentStanding(
+    val userId: Long,
+    val displayName: String,
+    val status: TournamentEntryStatus,
+    val entryCount: Int,
+    val rebuyCount: Int,
+    val addonTaken: Boolean,
+    val tableId: Long?,
+    val seatIdx: Int?,
+    val stackChips: Long,
+    val currentBountyChips: Long,
+    val bountiesWonChips: Long,
+    val knockouts: Int,
+    val finishRank: Int?,
+    val payoutChips: Long,
+    val eliminatedBy: List<Long>,
+    val eliminatedAtMs: Long?,
+    val canReenter: Boolean,
+)
+
+data class TournamentActiveTable(
+    val tableId: Long,
+    val tableNumber: Int,
+    val isFinalTable: Boolean,
+    val status: TournamentTableStatus,
+    val seatedCount: Int,
+    val handNumber: Long,
+    val minStack: Long,
+    val maxStack: Long,
+    val avgStack: Long,
+    val blinds: TournamentTableBlinds,
+)
+
+data class TournamentEventItem(
+    val id: Long,
+    val kind: String,
+    val message: String,
+    val actorUserId: Long?,
+    val createdAtMs: Long,
+)
+
+data class TournamentMyEntry(
+    val userId: Long,
+    val displayName: String,
+    val status: TournamentEntryStatus,
+    val entryCount: Int,
+    val rebuyCount: Int,
+    val addonTaken: Boolean,
+    val tableId: Long?,
+    val seatIdx: Int?,
+    val stackChips: Long,
+    val currentBountyChips: Long,
+    val bountiesWonChips: Long,
+    val knockouts: Int,
+    val finishRank: Int?,
+    val payoutChips: Long,
+    val canReenter: Boolean,
+)
+
+data class TournamentLobbyResponse(
+    val id: Long,
+    val clubId: Long,
+    val creatorUserId: Long,
+    val name: String,
+    val status: TournamentStatus,
+    val config: TournamentConfig,
+    val blindLevels: List<BlindLevel>,
+    val currentLevelIdx: Int,
+    val levelRemainingMs: Long,
+    val currentBlinds: TournamentCurrentBlinds,
+    val nextBlinds: TournamentNextBlinds?,
+    val lateRegClosed: Boolean,
+    val prizePoolChips: Long,
+    val bountyPoolChips: Long,
+    val totalEntries: Int,
+    val totalRebuys: Int,
+    val totalAddons: Int,
+    val playersRemaining: Int,
+    val avgStack: Long,
+    val payouts: List<Long>,
+    val standings: List<TournamentStanding>,
+    val tables: List<TournamentActiveTable>,
+    val events: List<TournamentEventItem>,
+    val myEntry: TournamentMyEntry?,
+    val isDirector: Boolean,
+    val createdAtMs: Long,
+    val startedAtMs: Long?,
+    val endedAtMs: Long?,
+    val updatedAtMs: Long,
+    val clubPoolChips: Long? = null,
+    val totalBuyinCollected: Long? = null,
+) {
+    val playingLevelsStarted: Int
+        get() = blindLevels.take(currentLevelIdx + 1).count { !it.isBreak }
+
+    val canMyEntryRebuy: Boolean
+        get() {
+            val me = myEntry ?: return false
+            if (config.entryMode != TournamentEntryMode.REBUY_ADDON) return false
+            if (!status.isLive || status == TournamentStatus.PAUSED) return false
+            if (playingLevelsStarted > config.rebuyLevels) return false
+            return (me.status == TournamentEntryStatus.SEATED && me.stackChips <= config.startingStack) ||
+                me.status == TournamentEntryStatus.ELIMINATED
+        }
+
+    val canMyEntryAddon: Boolean
+        get() {
+            val me = myEntry ?: return false
+            if (config.entryMode != TournamentEntryMode.REBUY_ADDON || config.addonChips <= 0L) return false
+            if (status != TournamentStatus.ON_BREAK && status != TournamentStatus.RUNNING && status != TournamentStatus.PAUSED) return false
+            if (me.addonTaken || me.status != TournamentEntryStatus.SEATED) return false
+            return status == TournamentStatus.ON_BREAK || playingLevelsStarted >= config.rebuyLevels
+        }
+}
+
+data class TournamentRankingRow(
+    val userId: Long,
+    val displayName: String,
+    val status: TournamentEntryStatus,
+    val finishRank: Int?,
+    val payoutChips: Long,
+    val bountiesWonChips: Long,
+    val currentBountyChips: Long,
+    val knockouts: Int,
+    val entryCount: Int,
+    val rebuyCount: Int,
+    val addonTaken: Boolean,
+    val eliminatedBy: List<Long>,
+    val eliminatedAtMs: Long?,
+)
+
+data class TournamentResultsResponse(
+    val tournamentId: Long,
+    val clubId: Long,
+    val name: String,
+    val status: TournamentStatus,
+    val prizePoolChips: Long,
+    val bountyPoolChips: Long,
+    val totalPayoutsChips: Long,
+    val totalBountiesWonChips: Long,
+    val totalEntries: Int,
+    val totalRebuys: Int,
+    val totalAddons: Int,
+    val payouts: List<Long>,
+    val rankings: List<TournamentRankingRow>,
+    val startedAtMs: Long?,
+    val endedAtMs: Long?,
+    val isDirector: Boolean,
+    val clubPoolChips: Long? = null,
+    val clubPoolEntryBps: Int? = null,
+    val totalBuyinCollected: Long? = null,
+)
+
+// WebSocket tournament event envelope + 7 exact variants
+sealed interface TournamentWsEvent {
+    data class HudUpdate(
+        val status: TournamentStatus,
+        val currentLevel: Int,
+        val currentLevelIdx: Int,
+        val isBreak: Boolean,
+        val smallBlind: Long,
+        val bigBlind: Long,
+        val ante: Long,
+        val bigBlindAnte: Boolean,
+        val nextSmallBlind: Long?,
+        val nextBigBlind: Long?,
+        val nextAnte: Long?,
+        val nextBigBlindAnte: Boolean?,
+        val levelRemainingMs: Long,
+        val playersRemaining: Int,
+        val totalEntries: Int,
+        val activeTables: Int,
+        val avgStack: Long,
+        val prizePoolChips: Long,
+        val lateRegClosed: Boolean,
+        val handForHand: Boolean,
+        val paidPlaces: Int,
+    ) : TournamentWsEvent
+
+    data class TableMoved(
+        val userId: Long,
+        val fromTableId: Long,
+        val fromSeat: Int,
+        val toTableId: Long,
+        val toTableNumber: Int,
+        val toSeat: Int,
+        val stackChips: Long,
+        val isFinalTable: Boolean,
+        val reason: String,
+    ) : TournamentWsEvent
+
+    data class BreakStarted(
+        val durationSecs: Long,
+        val remainingMs: Long,
+        val manual: Boolean,
+        val message: String,
+    ) : TournamentWsEvent
+
+    data class BreakEnded(
+        val currentLevel: Int,
+        val smallBlind: Long,
+        val bigBlind: Long,
+        val ante: Long,
+        val bigBlindAnte: Boolean,
+    ) : TournamentWsEvent
+
+    data class Announcement(
+        val message: String,
+        val actorUserId: Long,
+    ) : TournamentWsEvent
+
+    data class Eliminated(
+        val userId: Long,
+        val displayName: String,
+        val tableId: Long,
+        val seat: Int,
+        val finishRank: Int?,
+        val eliminatedBy: List<Long>,
+        val bountyLockedChips: Long,
+        val bountyHeadAddedChips: Long,
+        val playersRemaining: Int,
+        val canReenter: Boolean,
+    ) : TournamentWsEvent
+
+    data class Finished(
+        val winnerUserId: Long,
+        val winnerDisplayName: String,
+        val winnerPayoutChips: Long,
+        val winnerBountiesWonChips: Long,
+        val prizePoolChips: Long,
+        val totalEntries: Int,
+    ) : TournamentWsEvent
+}
+
+data class TournamentWsEnvelope(
+    val serverSeq: Long,
+    val serverTimeMs: Long,
+    val tournamentId: Long,
+    val event: TournamentWsEvent,
+)
+
+// Pure-Kotlin JSON Parsers
+
+internal fun parseBlindLevel(obj: Map<String, Any?>): BlindLevel = BlindLevel(
+    level = obj.optIntOrNull("level") ?: 1,
+    smallBlind = obj.optLongOrNull("small_blind") ?: 0L,
+    bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
+    ante = obj.optLongOrNull("ante") ?: 0L,
+    bigBlindAnte = obj.optBool("big_blind_ante", true),
+    durationSecs = obj.optLongOrNull("duration_secs") ?: 600L,
+    isBreak = obj.optBool("is_break", false),
+)
+
+internal fun parseTournamentConfig(obj: Map<String, Any?>): TournamentConfig = TournamentConfig(
+    variant = obj.optString("variant", "Nlh"),
+    tableSize = obj.optIntOrNull("table_size") ?: 9,
+    minPlayers = obj.optIntOrNull("min_players") ?: 2,
+    maxPlayers = obj.optIntOrNull("max_players") ?: 27,
+    startingStack = obj.optLongOrNull("starting_stack") ?: 10_000L,
+    buyinChips = obj.optLongOrNull("buyin_chips") ?: 1_000L,
+    startMode = TournamentStartMode.fromWire(obj.optStringOrNull("start_mode")),
+    scheduledStartMs = obj.optLongOrNull("scheduled_start_ms"),
+    entryMode = TournamentEntryMode.fromWire(obj.optStringOrNull("entry_mode")),
+    maxReentries = obj.optIntOrNull("max_reentries") ?: 0,
+    lateRegLevels = obj.optIntOrNull("late_reg_levels") ?: 0,
+    rebuyLevels = obj.optIntOrNull("rebuy_levels") ?: 0,
+    rebuyChips = obj.optLongOrNull("rebuy_chips") ?: 0L,
+    addonChips = obj.optLongOrNull("addon_chips") ?: 0L,
+    addonCostChips = obj.optLongOrNull("addon_cost_chips") ?: 0L,
+    bountyMode = BountyMode.fromWire(obj.optStringOrNull("bounty_mode")),
+    bountyChips = obj.optLongOrNull("bounty_chips") ?: 0L,
+    blindSpeed = BlindSpeed.fromWire(obj.optStringOrNull("blind_speed")),
+    blindLevels = obj.optObjList("blind_levels").map(::parseBlindLevel),
+    payoutScheme = PayoutScheme.fromWire(obj["payout_scheme"]),
+    actionClockMs = obj.optLongOrNull("action_clock_ms") ?: 20_000L,
+    timebankInitialMs = obj.optLongOrNull("timebank_initial_ms") ?: 15_000L,
+    timebankMaxChips = obj.optIntOrNull("timebank_max_chips") ?: 3,
+    requireApproval = obj.optBool("require_approval", false),
+    clubPoolEntryBps = if (obj.containsKey("club_pool_entry_bps")) obj.optIntOrNull("club_pool_entry_bps") else null,
+)
+
+internal fun parseTournamentSummary(obj: Map<String, Any?>): TournamentSummary = TournamentSummary(
+    id = obj.reqLong("id"),
+    clubId = obj.optLongOrNull("club_id") ?: 0L,
+    creatorUserId = obj.optLongOrNull("creator_user_id") ?: 0L,
+    name = obj.optString("name", "Tournament"),
+    status = TournamentStatus.fromWire(obj.optStringOrNull("status")),
+    variant = obj.optString("variant", "Nlh"),
+    tableSize = obj.optIntOrNull("table_size") ?: 9,
+    minPlayers = obj.optIntOrNull("min_players") ?: 2,
+    maxPlayers = obj.optIntOrNull("max_players") ?: 9,
+    buyinChips = obj.optLongOrNull("buyin_chips") ?: 0L,
+    startingStack = obj.optLongOrNull("starting_stack") ?: 0L,
+    startMode = TournamentStartMode.fromWire(obj.optStringOrNull("start_mode")),
+    scheduledStartMs = obj.optLongOrNull("scheduled_start_ms"),
+    entryMode = TournamentEntryMode.fromWire(obj.optStringOrNull("entry_mode")),
+    bountyMode = BountyMode.fromWire(obj.optStringOrNull("bounty_mode")),
+    bountyChips = obj.optLongOrNull("bounty_chips") ?: 0L,
+    blindSpeed = BlindSpeed.fromWire(obj.optStringOrNull("blind_speed")),
+    currentLevel = obj.optIntOrNull("current_level") ?: 1,
+    smallBlind = obj.optLongOrNull("small_blind") ?: 0L,
+    bigBlind = obj.optLongOrNull("big_blind") ?: 0L,
+    ante = obj.optLongOrNull("ante") ?: 0L,
+    bigBlindAnte = obj.optBool("big_blind_ante", true),
+    levelRemainingMs = obj.optLongOrNull("level_remaining_ms") ?: 0L,
+    lateRegClosed = obj.optBool("late_reg_closed", false),
+    prizePoolChips = obj.optLongOrNull("prize_pool_chips") ?: 0L,
+    bountyPoolChips = obj.optLongOrNull("bounty_pool_chips") ?: 0L,
+    playersRemaining = obj.optIntOrNull("players_remaining") ?: 0,
+    totalEntries = obj.optIntOrNull("total_entries") ?: 0,
+    activeTables = obj.optIntOrNull("active_tables") ?: 0,
+    createdAtMs = obj.optLongOrNull("created_at_ms") ?: 0L,
+    startedAtMs = obj.optLongOrNull("started_at_ms"),
+    endedAtMs = obj.optLongOrNull("ended_at_ms"),
+    clubPoolChips = if (obj.containsKey("club_pool_chips")) obj.optLongOrNull("club_pool_chips") else null,
+    clubPoolEntryBps = if (obj.containsKey("club_pool_entry_bps")) obj.optIntOrNull("club_pool_entry_bps") else null,
+)
+
+fun parseTournamentListResponse(rawJson: String): TournamentListResponse {
+    val obj = MiniJson.parseObject(rawJson)
+    return TournamentListResponse(
+        tournaments = obj.optObjList("tournaments").map(::parseTournamentSummary),
+        upcoming = obj.optObjList("upcoming").map(::parseTournamentSummary),
+        live = obj.optObjList("live").map(::parseTournamentSummary),
+        completed = obj.optObjList("completed").map(::parseTournamentSummary),
+    )
+}
+
+fun parseTournamentLobbyResponse(rawJson: String): TournamentLobbyResponse {
+    val obj = MiniJson.parseObject(rawJson)
+    val curObj = obj.optObjOrNull("current_blinds")
+    val nextObj = obj.optObjOrNull("next_blinds")
+    val myObj = obj.optObjOrNull("my_entry")
+    return TournamentLobbyResponse(
+        id = obj.reqLong("id"),
+        clubId = obj.optLongOrNull("club_id") ?: 0L,
+        creatorUserId = obj.optLongOrNull("creator_user_id") ?: 0L,
+        name = obj.optString("name", "Tournament"),
+        status = TournamentStatus.fromWire(obj.optStringOrNull("status")),
+        config = obj.optObjOrNull("config")?.let(::parseTournamentConfig) ?: TournamentConfig(),
+        blindLevels = obj.optObjList("blind_levels").map(::parseBlindLevel),
+        currentLevelIdx = obj.optIntOrNull("current_level_idx") ?: 0,
+        levelRemainingMs = obj.optLongOrNull("level_remaining_ms") ?: 0L,
+        currentBlinds = TournamentCurrentBlinds(
+            level = curObj?.optIntOrNull("level") ?: 1,
+            smallBlind = curObj?.optLongOrNull("small_blind") ?: 0L,
+            bigBlind = curObj?.optLongOrNull("big_blind") ?: 0L,
+            ante = curObj?.optLongOrNull("ante") ?: 0L,
+            bigBlindAnte = curObj?.optBool("big_blind_ante", true) ?: true,
+            isBreak = curObj?.optBool("is_break", false) ?: false,
+        ),
+        nextBlinds = nextObj?.let {
+            TournamentNextBlinds(
+                level = it.optIntOrNull("level") ?: 1,
+                smallBlind = it.optLongOrNull("small_blind") ?: 0L,
+                bigBlind = it.optLongOrNull("big_blind") ?: 0L,
+                ante = it.optLongOrNull("ante") ?: 0L,
+                bigBlindAnte = it.optBool("big_blind_ante", true),
+            )
+        },
+        lateRegClosed = obj.optBool("late_reg_closed", false),
+        prizePoolChips = obj.optLongOrNull("prize_pool_chips") ?: 0L,
+        bountyPoolChips = obj.optLongOrNull("bounty_pool_chips") ?: 0L,
+        totalEntries = obj.optIntOrNull("total_entries") ?: 0,
+        totalRebuys = obj.optIntOrNull("total_rebuys") ?: 0,
+        totalAddons = obj.optIntOrNull("total_addons") ?: 0,
+        playersRemaining = obj.optIntOrNull("players_remaining") ?: 0,
+        avgStack = obj.optLongOrNull("avg_stack") ?: 0L,
+        payouts = obj.optLongList("payouts"),
+        standings = obj.optObjList("standings").map { s ->
+            TournamentStanding(
+                userId = s.optLongOrNull("user_id") ?: 0L,
+                displayName = formatPlayerDisplayName(s.optString("display_name", "Player")),
+                status = TournamentEntryStatus.fromWire(s.optStringOrNull("status")),
+                entryCount = s.optIntOrNull("entry_count") ?: 1,
+                rebuyCount = s.optIntOrNull("rebuy_count") ?: 0,
+                addonTaken = s.optBool("addon_taken", false),
+                tableId = s.optLongOrNull("table_id"),
+                seatIdx = s.optIntOrNull("seat_idx"),
+                stackChips = s.optLongOrNull("stack_chips") ?: 0L,
+                currentBountyChips = s.optLongOrNull("current_bounty_chips") ?: 0L,
+                bountiesWonChips = s.optLongOrNull("bounties_won_chips") ?: 0L,
+                knockouts = s.optIntOrNull("knockouts") ?: 0,
+                finishRank = s.optIntOrNull("finish_rank"),
+                payoutChips = s.optLongOrNull("payout_chips") ?: 0L,
+                eliminatedBy = s.optLongList("eliminated_by"),
+                eliminatedAtMs = s.optLongOrNull("eliminated_at_ms"),
+                canReenter = s.optBool("can_reenter", false),
+            )
+        },
+        tables = obj.optObjList("tables").map { t ->
+            val bObj = t.optObjOrNull("blinds")
+            TournamentActiveTable(
+                tableId = t.optLongOrNull("table_id") ?: 0L,
+                tableNumber = t.optIntOrNull("table_number") ?: 1,
+                isFinalTable = t.optBool("is_final_table", false),
+                status = TournamentTableStatus.fromWire(t.optStringOrNull("status")),
+                seatedCount = t.optIntOrNull("seated_count") ?: 0,
+                handNumber = t.optLongOrNull("hand_number") ?: 0L,
+                minStack = t.optLongOrNull("min_stack") ?: 0L,
+                maxStack = t.optLongOrNull("max_stack") ?: 0L,
+                avgStack = t.optLongOrNull("avg_stack") ?: 0L,
+                blinds = TournamentTableBlinds(
+                    smallBlind = bObj?.optLongOrNull("small_blind") ?: 0L,
+                    bigBlind = bObj?.optLongOrNull("big_blind") ?: 0L,
+                    ante = bObj?.optLongOrNull("ante") ?: 0L,
+                    bigBlindAnte = bObj?.optBool("big_blind_ante", true) ?: true,
+                ),
+            )
+        },
+        events = obj.optObjList("events").map { e ->
+            TournamentEventItem(
+                id = e.optLongOrNull("id") ?: 0L,
+                kind = e.optString("kind", ""),
+                message = e.optString("message", ""),
+                actorUserId = e.optLongOrNull("actor_user_id"),
+                createdAtMs = e.optLongOrNull("created_at_ms") ?: 0L,
+            )
+        },
+        myEntry = myObj?.let { m ->
+            TournamentMyEntry(
+                userId = m.optLongOrNull("user_id") ?: 0L,
+                displayName = formatPlayerDisplayName(m.optString("display_name", "Player")),
+                status = TournamentEntryStatus.fromWire(m.optStringOrNull("status")),
+                entryCount = m.optIntOrNull("entry_count") ?: 1,
+                rebuyCount = m.optIntOrNull("rebuy_count") ?: 0,
+                addonTaken = m.optBool("addon_taken", false),
+                tableId = m.optLongOrNull("table_id"),
+                seatIdx = m.optIntOrNull("seat_idx"),
+                stackChips = m.optLongOrNull("stack_chips") ?: 0L,
+                currentBountyChips = m.optLongOrNull("current_bounty_chips") ?: 0L,
+                bountiesWonChips = m.optLongOrNull("bounties_won_chips") ?: 0L,
+                knockouts = m.optIntOrNull("knockouts") ?: 0,
+                finishRank = m.optIntOrNull("finish_rank"),
+                payoutChips = m.optLongOrNull("payout_chips") ?: 0L,
+                canReenter = m.optBool("can_reenter", false),
+            )
+        },
+        isDirector = obj.optBool("is_director", false),
+        createdAtMs = obj.optLongOrNull("created_at_ms") ?: 0L,
+        startedAtMs = obj.optLongOrNull("started_at_ms"),
+        endedAtMs = obj.optLongOrNull("ended_at_ms"),
+        updatedAtMs = obj.optLongOrNull("updated_at_ms") ?: 0L,
+        clubPoolChips = if (obj.containsKey("club_pool_chips")) obj.optLongOrNull("club_pool_chips") else null,
+        totalBuyinCollected = if (obj.containsKey("total_buyin_collected")) obj.optLongOrNull("total_buyin_collected") else null,
+    )
+}
+
+fun parseTournamentResultsResponse(rawJson: String): TournamentResultsResponse {
+    val obj = MiniJson.parseObject(rawJson)
+    return TournamentResultsResponse(
+        tournamentId = obj.reqLong("tournament_id"),
+        clubId = obj.optLongOrNull("club_id") ?: 0L,
+        name = obj.optString("name", "Tournament"),
+        status = TournamentStatus.fromWire(obj.optStringOrNull("status")),
+        prizePoolChips = obj.optLongOrNull("prize_pool_chips") ?: 0L,
+        bountyPoolChips = obj.optLongOrNull("bounty_pool_chips") ?: 0L,
+        totalPayoutsChips = obj.optLongOrNull("total_payouts_chips") ?: 0L,
+        totalBountiesWonChips = obj.optLongOrNull("total_bounties_won_chips") ?: 0L,
+        totalEntries = obj.optIntOrNull("total_entries") ?: 0,
+        totalRebuys = obj.optIntOrNull("total_rebuys") ?: 0,
+        totalAddons = obj.optIntOrNull("total_addons") ?: 0,
+        payouts = obj.optLongList("payouts"),
+        rankings = obj.optObjList("rankings").map { r ->
+            TournamentRankingRow(
+                userId = r.optLongOrNull("user_id") ?: 0L,
+                displayName = formatPlayerDisplayName(r.optString("display_name", "Player")),
+                status = TournamentEntryStatus.fromWire(r.optStringOrNull("status")),
+                finishRank = r.optIntOrNull("finish_rank"),
+                payoutChips = r.optLongOrNull("payout_chips") ?: 0L,
+                bountiesWonChips = r.optLongOrNull("bounties_won_chips") ?: 0L,
+                currentBountyChips = r.optLongOrNull("current_bounty_chips") ?: 0L,
+                knockouts = r.optIntOrNull("knockouts") ?: 0,
+                entryCount = r.optIntOrNull("entry_count") ?: 1,
+                rebuyCount = r.optIntOrNull("rebuy_count") ?: 0,
+                addonTaken = r.optBool("addon_taken", false),
+                eliminatedBy = r.optLongList("eliminated_by"),
+                eliminatedAtMs = r.optLongOrNull("eliminated_at_ms"),
+            )
+        },
+        startedAtMs = obj.optLongOrNull("started_at_ms"),
+        endedAtMs = obj.optLongOrNull("ended_at_ms"),
+        isDirector = obj.optBool("is_director", false),
+        clubPoolChips = if (obj.containsKey("club_pool_chips")) obj.optLongOrNull("club_pool_chips") else null,
+        clubPoolEntryBps = if (obj.containsKey("club_pool_entry_bps")) obj.optIntOrNull("club_pool_entry_bps") else null,
+        totalBuyinCollected = if (obj.containsKey("total_buyin_collected")) obj.optLongOrNull("total_buyin_collected") else null,
+    )
+}
+
+fun parseTournamentWsEvent(rawText: String): TournamentWsEnvelope? = runCatching {
+    val obj = MiniJson.parseObject(rawText)
+    val type = obj.optStringOrNull("type") ?: return@runCatching null
+    val tournamentId = obj.optLongOrNull("tournament_id") ?: return@runCatching null
+    val p = obj.optObjOrNull("payload") ?: return@runCatching null
+    val serverSeq = obj.optLongOrNull("server_seq") ?: 0L
+    val serverTimeMs = obj.optLongOrNull("server_time_ms") ?: 0L
+    val event: TournamentWsEvent = when (type) {
+        "TournamentHudUpdate" -> TournamentWsEvent.HudUpdate(
+            status = TournamentStatus.fromWire(p.optStringOrNull("status")),
+            currentLevel = p.optIntOrNull("current_level") ?: 1,
+            currentLevelIdx = p.optIntOrNull("current_level_idx") ?: 0,
+            isBreak = p.optBool("is_break", false),
+            smallBlind = p.optLongOrNull("small_blind") ?: 0L,
+            bigBlind = p.optLongOrNull("big_blind") ?: 0L,
+            ante = p.optLongOrNull("ante") ?: 0L,
+            bigBlindAnte = p.optBool("big_blind_ante", true),
+            nextSmallBlind = p.optLongOrNull("next_small_blind"),
+            nextBigBlind = p.optLongOrNull("next_big_blind"),
+            nextAnte = p.optLongOrNull("next_ante"),
+            nextBigBlindAnte = if (p.containsKey("next_big_blind_ante") && p["next_big_blind_ante"] != null) {
+                p.optBool("next_big_blind_ante", true)
+            } else null,
+            levelRemainingMs = p.optLongOrNull("level_remaining_ms") ?: 0L,
+            playersRemaining = p.optIntOrNull("players_remaining") ?: 0,
+            totalEntries = p.optIntOrNull("total_entries") ?: 0,
+            activeTables = p.optIntOrNull("active_tables") ?: 0,
+            avgStack = p.optLongOrNull("avg_stack") ?: 0L,
+            prizePoolChips = p.optLongOrNull("prize_pool_chips") ?: 0L,
+            lateRegClosed = p.optBool("late_reg_closed", false),
+            handForHand = p.optBool("hand_for_hand", false),
+            paidPlaces = p.optIntOrNull("paid_places") ?: 0,
+        )
+        "TournamentTableMoved" -> TournamentWsEvent.TableMoved(
+            userId = p.optLongOrNull("user_id") ?: 0L,
+            fromTableId = p.optLongOrNull("from_table_id") ?: 0L,
+            fromSeat = p.optIntOrNull("from_seat") ?: 0,
+            toTableId = p.optLongOrNull("to_table_id") ?: 0L,
+            toTableNumber = p.optIntOrNull("to_table_number") ?: 1,
+            toSeat = p.optIntOrNull("to_seat") ?: 0,
+            stackChips = p.optLongOrNull("stack_chips") ?: 0L,
+            isFinalTable = p.optBool("is_final_table", false),
+            reason = p.optString("reason", "balance"),
+        )
+        "TournamentBreakStarted" -> TournamentWsEvent.BreakStarted(
+            durationSecs = p.optLongOrNull("duration_secs") ?: 300L,
+            remainingMs = p.optLongOrNull("remaining_ms") ?: 300_000L,
+            manual = p.optBool("manual", false),
+            message = p.optString("message", "Tournament break in progress"),
+        )
+        "TournamentBreakEnded" -> TournamentWsEvent.BreakEnded(
+            currentLevel = p.optIntOrNull("current_level") ?: 1,
+            smallBlind = p.optLongOrNull("small_blind") ?: 0L,
+            bigBlind = p.optLongOrNull("big_blind") ?: 0L,
+            ante = p.optLongOrNull("ante") ?: 0L,
+            bigBlindAnte = p.optBool("big_blind_ante", true),
+        )
+        "TournamentAnnouncement" -> TournamentWsEvent.Announcement(
+            message = p.optString("message", ""),
+            actorUserId = p.optLongOrNull("actor_user_id") ?: 0L,
+        )
+        "TournamentEliminated" -> TournamentWsEvent.Eliminated(
+            userId = p.optLongOrNull("user_id") ?: 0L,
+            displayName = formatPlayerDisplayName(p.optString("display_name", "Player")),
+            tableId = p.optLongOrNull("table_id") ?: 0L,
+            seat = p.optIntOrNull("seat") ?: 0,
+            finishRank = p.optIntOrNull("finish_rank"),
+            eliminatedBy = p.optLongList("eliminated_by"),
+            bountyLockedChips = p.optLongOrNull("bounty_locked_chips") ?: 0L,
+            bountyHeadAddedChips = p.optLongOrNull("bounty_head_added_chips") ?: 0L,
+            playersRemaining = p.optIntOrNull("players_remaining") ?: 0,
+            canReenter = p.optBool("can_reenter", false),
+        )
+        "TournamentFinished" -> TournamentWsEvent.Finished(
+            winnerUserId = p.optLongOrNull("winner_user_id") ?: 0L,
+            winnerDisplayName = formatPlayerDisplayName(p.optString("winner_display_name", "Winner")),
+            winnerPayoutChips = p.optLongOrNull("winner_payout_chips") ?: 0L,
+            winnerBountiesWonChips = p.optLongOrNull("winner_bounties_won_chips") ?: 0L,
+            prizePoolChips = p.optLongOrNull("prize_pool_chips") ?: 0L,
+            totalEntries = p.optIntOrNull("total_entries") ?: 0,
+        )
+        else -> return@runCatching null
+    }
+    TournamentWsEnvelope(
+        serverSeq = serverSeq,
+        serverTimeMs = serverTimeMs,
+        tournamentId = tournamentId,
+        event = event,
+    )
+}.getOrNull()
+
+// Formatting & Preview Helpers (Compliance-Clean: Play Chips / Virtual Prize Pool / Club Pool)
+
+fun formatTournamentClock(remainingMs: Long): String {
+    val totalSecs = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L)
+    val hours = totalSecs / 3600L
+    val mins = (totalSecs % 3600L) / 60L
+    val secs = totalSecs % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+    } else {
+        String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+}
+
+fun formatBlindsSummary(
+    smallBlind: Long,
+    bigBlind: Long,
+    ante: Long = 0L,
+    bigBlindAnte: Boolean = true,
+): String {
+    val base = "${formatCompactNumber(smallBlind)}/${formatCompactNumber(bigBlind)}"
+    return when {
+        ante <= 0L -> base
+        bigBlindAnte -> "$base (BBA ${formatCompactNumber(ante)})"
+        else -> "$base (ante ${formatCompactNumber(ante)})"
+    }
+}
+
+fun formatCompactNumber(value: Long): String {
+    val abs = kotlin.math.abs(value)
+    return when {
+        abs >= 1_000_000L -> {
+            val s = String.format(Locale.US, "%.2f", value / 1_000_000.0).trimEnd('0').trimEnd('.')
+            "${s}M"
+        }
+        abs >= 100_000L -> "${value / 1_000L}K"
+        abs >= 10_000L && value % 1_000L == 0L -> "${value / 1_000L}K"
+        else -> String.format(Locale.US, "%,d", value)
+    }
+}
+
+fun formatStackInBigBlinds(stack: Long, bigBlind: Long): String {
+    if (bigBlind <= 0L) return "—"
+    val bbs = stack.toDouble() / bigBlind.toDouble()
+    return if (bbs >= 10.0) {
+        String.format(Locale.US, "%.0f BB", bbs)
+    } else {
+        String.format(Locale.US, "%.1f BB", bbs)
+    }
+}
+
+fun formatTournamentVariantLabel(variant: String): String = when (variant.trim().uppercase(Locale.US)) {
+    "PLO4" -> "PLO4"
+    "ROE" -> "ROE"
+    else -> "NLH"
+}
+
+fun formatTournamentFormatBadges(
+    startMode: TournamentStartMode,
+    entryMode: TournamentEntryMode,
+    bountyMode: BountyMode,
+    maxPlayers: Int,
+    tableSize: Int,
+): List<String> = buildList {
+    add(if (startMode == TournamentStartMode.SNG && maxPlayers <= tableSize) "SNG" else "MTT")
+    when (entryMode) {
+        TournamentEntryMode.REENTRY -> add("Re-entry")
+        TournamentEntryMode.REBUY_ADDON -> add("Rebuy")
+        TournamentEntryMode.FREEZEOUT -> Unit
+    }
+    when (bountyMode) {
+        BountyMode.FIXED -> add("KO")
+        BountyMode.PROGRESSIVE -> add("PKO")
+        BountyMode.NONE -> Unit
+    }
+}
+
+fun formatTournamentResultsShareText(results: TournamentResultsResponse): String = buildString {
+    val fmt = { n: Long -> String.format(Locale.US, "%,d", n) }
+    appendLine("🏆 ${results.name} — Final Results")
+    val meta = buildList {
+        add("${results.totalEntries} ${if (results.totalEntries == 1) "entry" else "entries"}")
+        if (results.totalRebuys > 0) add("${results.totalRebuys} rebuy${if (results.totalRebuys == 1) "" else "s"}")
+        if (results.totalAddons > 0) add("${results.totalAddons} add-on${if (results.totalAddons == 1) "" else "s"}")
+        add("Virtual Prize Pool ${fmt(results.prizePoolChips)}")
+        if (results.bountyPoolChips > 0L) add("Bounty Pool ${fmt(results.bountyPoolChips)}")
+        if (results.isDirector) {
+            val pool = results.clubPoolChips ?: 0L
+            if (pool > 0L) add("Club Pool ${fmt(pool)}")
+        }
+    }
+    appendLine(meta.joinToString(" • "))
+    appendLine()
+    val sorted = results.rankings.sortedWith(
+        compareBy<TournamentRankingRow> { it.finishRank ?: Int.MAX_VALUE }
+            .thenByDescending { it.payoutChips + it.bountiesWonChips },
+    )
+    sorted.forEach { row ->
+        val rank = row.finishRank?.let { "#$it" } ?: "—"
+        val medal = when (row.finishRank) {
+            1 -> "🥇"
+            2 -> "🥈"
+            3 -> "🥉"
+            else -> "•"
+        }
+        val prizeParts = buildList {
+            if (row.payoutChips > 0L) add("${fmt(row.payoutChips)} chips")
+            if (row.bountiesWonChips > 0L) add("${fmt(row.bountiesWonChips)} bounty (${row.knockouts} KO)")
+        }
+        val suffix = if (prizeParts.isNotEmpty()) " — ${prizeParts.joinToString(" + ")}" else ""
+        appendLine("$medal $rank ${row.displayName}$suffix")
+    }
+    appendLine()
+    append("Virtual Play Chips • No Cash Value • Shared from Ace Kicker")
+}
+
+fun formatTournamentResultsCsv(results: TournamentResultsResponse): String = buildString {
+    fun esc(s: String): String =
+        if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"${s.replace("\"", "\"\"")}\"" else s
+    appendLine("Rank,Player,Status,Chip Prize,Bounties Won,Knockouts,Entries,Rebuys,Add-on")
+    results.rankings
+        .sortedWith(compareBy<TournamentRankingRow> { it.finishRank ?: Int.MAX_VALUE }.thenBy { it.displayName.lowercase(Locale.US) })
+        .forEach { r ->
+            appendLine(
+                "${r.finishRank ?: ""},${esc(r.displayName)},${r.status.label},${r.payoutChips},${r.bountiesWonChips},${r.knockouts},${r.entryCount},${r.rebuyCount},${if (r.addonTaken) "Yes" else "No"}",
+            )
+        }
+    if (results.isDirector) {
+        val poolChips = results.clubPoolChips ?: 0L
+        if (poolChips > 0L) {
+            appendLine(",Club Pool,Summary,$poolChips,0,0,0,0,No")
+        }
+    }
+}
+
+fun generatePreviewBlindLevels(
+    speed: BlindSpeed,
+    startingStack: Long,
+    bigBlindAnte: Boolean = true,
+): List<BlindLevel> {
+    val dur = speed.defaultDurationSecs
+    val baseBb = (startingStack / 200L).coerceAtLeast(20L)
+    val multipliers = listOf(1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50)
+    fun roundNice(raw: Long): Long = when {
+        raw >= 10_000L -> ((raw + 2500L) / 5000L) * 5000L
+        raw >= 1_000L -> ((raw + 250L) / 500L) * 500L
+        raw >= 200L -> ((raw + 50L) / 100L) * 100L
+        raw >= 50L -> ((raw + 10L) / 25L) * 25L
+        else -> ((raw + 5L) / 10L) * 10L
+    }.coerceAtLeast(10L)
+
+    val out = mutableListOf<BlindLevel>()
+    var levelNum = 1
+    multipliers.forEachIndexed { idx, mult ->
+        val bb = roundNice(baseBb * mult)
+        val sb = (bb / 2L).coerceAtLeast(5L)
+        val ante = if (idx >= 2) {
+            if (bigBlindAnte) bb else roundNice(bb / 8L)
+        } else 0L
+        out += BlindLevel(
+            level = levelNum++,
+            smallBlind = sb,
+            bigBlind = bb,
+            ante = ante,
+            bigBlindAnte = bigBlindAnte,
+            durationSecs = dur,
+            isBreak = false,
+        )
+        if ((idx + 1) % 4 == 0 && idx < multipliers.lastIndex) {
+            out += BlindLevel(
+                level = 0,
+                smallBlind = 0L,
+                bigBlind = 0L,
+                ante = 0L,
+                bigBlindAnte = false,
+                durationSecs = 300L,
+                isBreak = true,
+            )
+        }
+    }
+    return out
+}
+
+fun computePayoutPreviewChips(
+    prizePool: Long,
+    expectedPlayers: Int,
+    scheme: PayoutScheme,
+): List<Pair<Int, Long>> {
+    if (prizePool <= 0L || expectedPlayers <= 0) return emptyList()
+    val weights: List<Int> = when (scheme) {
+        PayoutScheme.WinnerTakeAll -> listOf(10000)
+        PayoutScheme.Top2 -> if (expectedPlayers <= 1) listOf(10000) else listOf(6500, 3500)
+        PayoutScheme.Top3 -> when {
+            expectedPlayers <= 1 -> listOf(10000)
+            expectedPlayers == 2 -> listOf(6500, 3500)
+            else -> listOf(5000, 3000, 2000)
+        }
+        PayoutScheme.Top15Pct -> defaultPctWeights(((expectedPlayers * 15 + 99) / 100).coerceIn(1, expectedPlayers))
+        PayoutScheme.Top20Pct -> defaultPctWeights(((expectedPlayers * 20 + 99) / 100).coerceIn(1, expectedPlayers))
+        is PayoutScheme.Custom -> scheme.weightsBps.take(expectedPlayers).filter { it > 0 }.ifEmpty { listOf(10000) }
+    }
+    val totalWeight = weights.sum().toLong().coerceAtLeast(1L)
+    val amounts = weights.map { (prizePool * it.toLong()) / totalWeight }.toMutableList()
+    val remainder = prizePool - amounts.sum()
+    if (amounts.isNotEmpty()) amounts[0] += remainder
+    return amounts.mapIndexed { idx, chips -> (idx + 1) to chips }
+}
+
+private fun defaultPctWeights(places: Int): List<Int> = when (places) {
+    1 -> listOf(10000)
+    2 -> listOf(6500, 3500)
+    3 -> listOf(5000, 3000, 2000)
+    4 -> listOf(4500, 2700, 1700, 1100)
+    5 -> listOf(4000, 2500, 1500, 1100, 900)
+    else -> {
+        val raw = (0 until places).map { i -> kotlin.math.max(100, 10000 / (i + 2)) }
+        val sum = raw.sum().coerceAtLeast(1)
+        val scaled = raw.map { (it * 10000) / sum }.toMutableList()
+        scaled[0] += 10000 - scaled.sum()
+        scaled
+    }
+}

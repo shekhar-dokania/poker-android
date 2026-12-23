@@ -122,6 +122,7 @@ import com.example.clubpoker.ui.billing.BillingRunwayScreen
 import com.example.clubpoker.ui.clubs.ClubDetailScreen
 import com.example.clubpoker.ui.clubs.ClubLedgerScreen
 import com.example.clubpoker.ui.clubs.ClubsScreen
+import com.example.clubpoker.ui.clubs.TournamentLobbyScreen
 import com.example.clubpoker.ui.compliance.GrievanceScreen
 import com.example.clubpoker.ui.history.HandHistoryScreen
 import com.example.clubpoker.ui.history.HandReplayScreen
@@ -150,6 +151,12 @@ internal sealed interface AppRoute {
         val clubId: Long,
         val clubName: String,
         val tableIds: List<Long>,
+    ) : AppRoute
+    data class TournamentLobby(
+        val clubId: Long,
+        val clubName: String,
+        val tournamentId: Long,
+        val isAdminOrManager: Boolean = false,
     ) : AppRoute
     data class Table(
         val tableIdOrCode: String,
@@ -186,6 +193,13 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     "clubId" to r.clubId,
                     "clubName" to r.clubName,
                     "tableIds" to r.tableIds.joinToString(","),
+                )
+                is AppRoute.TournamentLobby -> MiniJson.objOf(
+                    "type" to "TournamentLobby",
+                    "clubId" to r.clubId,
+                    "clubName" to r.clubName,
+                    "tournamentId" to r.tournamentId,
+                    "isAdminOrManager" to r.isAdminOrManager,
                 )
                 is AppRoute.Table -> linkedMapOf<String, Any?>(
                     "type" to "Table",
@@ -244,6 +258,12 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                             ?.split(',')
                             ?.mapNotNull { it.trim().toLongOrNull() }
                             .orEmpty(),
+                    )
+                    "TournamentLobby" -> AppRoute.TournamentLobby(
+                        clubId = obj.optLongOrNull("clubId") ?: return@mapNotNull null,
+                        clubName = obj.optStringOrNull("clubName") ?: "Club",
+                        tournamentId = obj.optLongOrNull("tournamentId") ?: return@mapNotNull null,
+                        isAdminOrManager = obj.optBool("isAdminOrManager", false),
                     )
                     "Table" -> AppRoute.Table(
                         tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
@@ -401,6 +421,7 @@ private fun ClubPokerRoot(
     var unreadNotificationsCount by remember { mutableStateOf(0) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var lobbyNotice by remember { mutableStateOf<String?>(null) }
+    var tableMoveToast by remember { mutableStateOf<String?>(null) }
     var notifClubs by remember { mutableStateOf<List<ClubSummary>>(emptyList()) }
     var notifPermissionRequested by remember { mutableStateOf(false) }
     val hasLaunchDeepLink = pendingNotifLink != null ||
@@ -745,6 +766,18 @@ private fun ClubPokerRoot(
                 tableName = null,
                 numericTableId = target.tableId,
             )
+            is NotificationDeepLinkTarget.OpenTournament -> {
+                val cached = notifClubs.firstOrNull { it.clubId == target.clubId }
+                    ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == target.clubId }
+                pushRoute(
+                    AppRoute.TournamentLobby(
+                        clubId = target.clubId,
+                        clubName = cached?.name ?: "Club",
+                        tournamentId = target.tournamentId,
+                        isAdminOrManager = cached?.isAdminOrManager == true,
+                    ),
+                )
+            }
             is NotificationDeepLinkTarget.OpenClubMembers,
             is NotificationDeepLinkTarget.OpenClubDetail -> {
                 val cid = when (target) {
@@ -891,12 +924,20 @@ private fun ClubPokerRoot(
                     retainedTableRoutes.remove(key)
                 }
             }
-            if (currentRoute is AppRoute.Table || currentRoute == AppRoute.Auth) {
+            val currentTableRoute = currentRoute as? AppRoute.Table
+            val currentTableVm = currentTableRoute?.let { tableViewModels[it.instanceId]?.uiState?.value }
+            val spectatingOtherTable = currentTableRoute != null && currentTableVm?.heroSeat == null
+            if (currentRoute == AppRoute.Auth || (currentTableRoute != null && !spectatingOtherTable)) {
                 activeSeatedBanner = null
                 return@collect
             }
-            val seated = pairs.filter { (_, st) -> !st.tableTerminated && !st.isQuickSeat && st.heroSeat != null }
-            val chosen = seated.firstOrNull { it.second.isHeroTurn } ?: seated.firstOrNull()
+            val seated = pairs.filter { (key, st) ->
+                !st.tableTerminated && !st.isQuickSeat && st.heroSeat != null &&
+                    (currentTableRoute == null || key != currentTableRoute.instanceId)
+            }
+            val chosen = seated.firstOrNull { it.second.isHeroTurn }
+                ?: seated.firstOrNull { it.second.inTournamentMode }
+                ?: seated.firstOrNull()
             if (chosen != null) {
                 val (instId, st) = chosen
                 val route = retainedTableRoutes[instId]
@@ -909,6 +950,7 @@ private fun ClubPokerRoot(
                     numericTableId = st.numericTableId ?: route?.numericTableId,
                     isHeroTurn = st.isHeroTurn,
                     turnRemainingSecs = if (st.isHeroTurn && st.turnRemainingMs > 0) (st.turnRemainingMs + 999) / 1000 else null,
+                    isTournamentSpectate = spectatingOtherTable && st.inTournamentMode,
                 )
             } else {
                 val fb = serverSeatedFallback
@@ -1088,6 +1130,16 @@ private fun ClubPokerRoot(
             onOpenCombinedLedger = { clubId, clubName, tableIds ->
                 pushRoute(AppRoute.CombinedLedger(clubId = clubId, clubName = clubName, tableIds = tableIds))
             },
+            onOpenTournament = { clubId, clubName, tournamentId, isAdminOrManager ->
+                pushRoute(
+                    AppRoute.TournamentLobby(
+                        clubId = clubId,
+                        clubName = clubName,
+                        tournamentId = tournamentId,
+                        isAdminOrManager = isAdminOrManager,
+                    ),
+                )
+            },
             onClubDeleted = {
                 popRoute()
             },
@@ -1102,6 +1154,22 @@ private fun ClubPokerRoot(
             tableIds = r.tableIds,
             onOpenTableLedger = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableLedger(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onOpenHandHistory = { idOrCode, tableName ->
+                pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
+            },
+            onBack = { popRoute() },
+        )
+
+        is AppRoute.TournamentLobby -> TournamentLobbyScreen(
+            api = api,
+            session = session,
+            clubId = r.clubId,
+            clubName = r.clubName,
+            tournamentId = r.tournamentId,
+            isAdminOrManager = r.isAdminOrManager,
+            onOpenTable = { tableId, tableName ->
+                openTable(tableId.toString(), null, tableName, tableId)
             },
             onOpenHandHistory = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
@@ -1193,6 +1261,34 @@ private fun ClubPokerRoot(
                     onOpenGrievance = {
                         pushRoute(AppRoute.Grievance("Gameplay"))
                     },
+                    onOpenTournamentLobby = { clubId, tournamentId, isDirector ->
+                        val cached = notifClubs.firstOrNull { it.clubId == clubId }
+                            ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == clubId }
+                        pushRoute(
+                            AppRoute.TournamentLobby(
+                                clubId = clubId,
+                                clubName = cached?.name ?: "Club",
+                                tournamentId = tournamentId,
+                                isAdminOrManager = isDirector || cached?.isAdminOrManager == true,
+                            ),
+                        )
+                    },
+                    onTournamentTableMoved = { toTableId, toTableNumber, toSeat, isFinalTable, _ ->
+                        val destLabel = if (isFinalTable) "Final Table" else "Table $toTableNumber"
+                        tableMoveToast = "Moved to $destLabel • Seat ${toSeat + 1}"
+                        val oldKey = r.instanceId
+                        val withoutOld = backStack.filterNot { it is AppRoute.Table && it.instanceId == oldKey }
+                        val nextRoute = AppRoute.Table(
+                            tableIdOrCode = toTableId.toString(),
+                            roomCode = null,
+                            tableName = destLabel,
+                            numericTableId = toTableId,
+                        )
+                        tableStores.remove(oldKey)?.clear()
+                        tableViewModels.remove(oldKey)
+                        retainedTableRoutes.remove(oldKey)
+                        setBackStack(withoutOld + nextRoute)
+                    },
                     onTableEndedNotice = { msg -> lobbyNotice = msg },
                     onLeaveTable = { popRoute() },
                 )
@@ -1271,15 +1367,39 @@ private fun ClubPokerRoot(
         },
     )
 
+    LaunchedEffect(tableMoveToast) {
+        if (tableMoveToast != null) {
+            delay(4_500L)
+            tableMoveToast = null
+        }
+    }
+
+    AnimatedVisibility(
+        visible = tableMoveToast != null,
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut(),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 56.dp, start = 16.dp, end = 16.dp),
+    ) {
+        com.example.clubpoker.ui.common.TopMessageBanner(
+            message = tableMoveToast,
+            tone = com.example.clubpoker.ui.common.TopBannerTone.NOTICE,
+            opaqueBackground = true,
+            maxWidth = 460.dp,
+            onDismiss = { tableMoveToast = null },
+        )
+    }
+
     LaunchedEffect(activeSeatedBanner, currentRoute) {
         val banner = activeSeatedBanner
-        if (currentRoute is AppRoute.Table || banner == null || !banner.isHeroTurn) {
+        if (banner == null || (!banner.isHeroTurn && !banner.isTournamentSpectate)) {
             dismissedSeatedBannerKey = null
         }
     }
 
     val visibleSeatedBanner = activeSeatedBanner?.takeIf { banner ->
-        banner.isHeroTurn && banner.tableIdOrCode != dismissedSeatedBannerKey
+        (banner.isHeroTurn || banner.isTournamentSpectate) && banner.tableIdOrCode != dismissedSeatedBannerKey
     }
 
     AnimatedVisibility(
@@ -1509,6 +1629,7 @@ private data class SeatedTableBannerState(
     val numericTableId: Long?,
     val isHeroTurn: Boolean,
     val turnRemainingSecs: Int?,
+    val isTournamentSpectate: Boolean = false,
 )
 
 @Composable

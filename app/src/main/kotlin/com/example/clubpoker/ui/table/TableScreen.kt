@@ -211,6 +211,8 @@ fun TableScreen(
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenGrievance: () -> Unit = {},
+    onOpenTournamentLobby: (clubId: Long, tournamentId: Long, isDirector: Boolean) -> Unit = { _, _, _ -> },
+    onTournamentTableMoved: (toTableId: Long, toTableNumber: Int, toSeat: Int, isFinalTable: Boolean, reason: String) -> Unit = { _, _, _, _, _ -> },
     onTableEndedNotice: (String) -> Unit = {},
     remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onLeaveTable: () -> Unit,
@@ -218,6 +220,11 @@ fun TableScreen(
     val state by viewModel.uiState.collectAsState()
     androidx.compose.runtime.LaunchedEffect(remoteConfig) {
         viewModel.applyRemoteConfig(remoteConfig)
+    }
+    androidx.compose.runtime.LaunchedEffect(state.tournamentPendingMove) {
+        val mv = state.tournamentPendingMove ?: return@LaunchedEffect
+        viewModel.consumeTournamentMove()
+        onTournamentTableMoved(mv.toTableId, mv.toTableNumber, mv.toSeat, mv.isFinalTable, mv.reason)
     }
     var didAutoLeaveMissingTable by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(state.tableNotFound) {
@@ -488,6 +495,34 @@ fun TableScreen(
                     onOpenBuyinRequests = { buyinRequestsOpen = true },
                 )
 
+                // Compact Tournament HUD Strip (tappable to open Tournament Lobby)
+                val hud = state.tournamentHud
+                if (state.inTournamentMode && hud != null) {
+                    val tClubId = state.tournamentClubId ?: state.clubId
+                    val tId = state.tournamentId
+                    TournamentTableHudStrip(
+                        hud = hud,
+                        tournamentName = state.tournamentName,
+                        onClick = {
+                            if (tClubId != null && tId != null) {
+                                onOpenTournamentLobby(tClubId, tId, state.tournamentIsDirector)
+                            }
+                        },
+                    )
+                }
+
+                // Director Announcement Top Banner
+                val ann = state.tournamentAnnouncement
+                if (ann != null) {
+                    com.example.clubpoker.ui.common.TopMessageBanner(
+                        message = "Director: ${ann.message}",
+                        tone = com.example.clubpoker.ui.common.TopBannerTone.NOTICE,
+                        opaqueBackground = true,
+                        onDismiss = { viewModel.dismissTournamentAnnouncement() },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+
                 val notice = state.noticeBanner
                 val showTransientNotice = notice != null &&
                     !(notice.startsWith("Low hosting credits:") && (state.showLowCreditsAlertPill || !state.isFundingOwner))
@@ -525,9 +560,58 @@ fun TableScreen(
                             )
                         }
 
+                        // Floating Break Countdown Overlay during synchronized tournament breaks
+                        val activeBreak = state.tournamentBreak
+                        if (state.inTournamentMode && activeBreak != null && !state.tableTerminated) {
+                            TournamentBreakOverlayCard(
+                                breakState = activeBreak,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .zIndex(35f),
+                            )
+                        }
+
+                        // Rebuy / Add-on floating pills when eligible in RebuyAddon tournaments
+                        if (state.inTournamentMode && (state.tournamentCanRebuy || state.tournamentCanAddon) && !state.tableTerminated) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp)
+                                    .zIndex(25f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (state.tournamentCanRebuy) {
+                                    Button(
+                                        enabled = !state.tournamentActionBusy,
+                                        onClick = { viewModel.tournamentRebuy() },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PokerColors.Gold,
+                                            contentColor = Color(0xFF1A1304),
+                                        ),
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text("Rebuy (${state.tournamentRebuyCost})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                    }
+                                }
+                                if (state.tournamentCanAddon) {
+                                    Button(
+                                        enabled = !state.tournamentActionBusy,
+                                        onClick = { viewModel.tournamentAddon() },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PokerColors.EmeraldAction,
+                                            contentColor = Color.White,
+                                        ),
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text("Add-on (${state.tournamentAddonCost})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                    }
+                                }
+                            }
+                        }
+
                         // Floating top notice overlay (zero layout shift; never pushes the felt down)
                         val heroSeatObj = heroSeatIdx?.let { idx -> state.seats.firstOrNull { it.seat == idx } }
-                        if (state.isQuickSeat && heroSeatObj != null && heroSeatObj.stack == 0L && heroSeatObj.status != SeatStatus.ACTIVE && heroSeatObj.status != SeatStatus.ALL_IN) {
+                        if (!state.inTournamentMode && state.isQuickSeat && heroSeatObj != null && heroSeatObj.stack == 0L && heroSeatObj.status != SeatStatus.ACTIVE && heroSeatObj.status != SeatStatus.ALL_IN) {
                             Button(
                                 onClick = { viewModel.reloadQuickSeatChips(remoteConfig.quickSeat.reloadAmount) },
                                 colors = ButtonDefaults.buttonColors(
@@ -901,7 +985,8 @@ fun TableScreen(
             seat = heroForSeatActions,
             displayName = heroForSeatActions.displayName.ifBlank { heroDisplayName.ifBlank { "You" } },
             avatarId = currentAvatarId ?: heroForSeatActions.avatarId,
-            straddleEnabled = state.straddleEnabled,
+            isTournamentMode = state.inTournamentMode,
+            straddleEnabled = !state.inTournamentMode && state.straddleEnabled,
             straddleSubtitle = when {
                 state.allowUtgStraddle && state.allowMississippiStraddle -> "Auto-post 2×BB on UTG or Button (3+ players)"
                 state.allowMississippiStraddle -> "Auto-post 2×BB on the Button (3+ players)"
@@ -931,9 +1016,76 @@ fun TableScreen(
         )
     }
 
-    // Top-Up / Rebuy Modal Sheet
+    // Elimination / Winner Podium Dialogs
+    val elimEvent = state.tournamentEliminatedEvent
+    val finishedEvent = state.tournamentFinishedEvent
+    if (finishedEvent != null) {
+        val isHeroWinner = finishedEvent.winnerUserId == state.heroUserId
+        TournamentFinishedPodiumDialog(
+            event = finishedEvent,
+            isHeroWinner = isHeroWinner,
+            tournamentName = state.tournamentName ?: "Tournament",
+            onViewResults = {
+                viewModel.dismissTournamentFinished()
+                val cid = state.tournamentClubId ?: state.clubId
+                val tid = state.tournamentId
+                if (cid != null && tid != null) onOpenTournamentLobby(cid, tid, state.tournamentIsDirector)
+            },
+            onShare = {
+                val txt = buildString {
+                    appendLine("🏆 ${state.tournamentName ?: "Tournament"} — Champion!")
+                    appendLine("${finishedEvent.winnerDisplayName} won ${finishedEvent.winnerPayoutChips} virtual chips" +
+                        if (finishedEvent.winnerBountiesWonChips > 0L) " + ${finishedEvent.winnerBountiesWonChips} bounty chips!" else "!")
+                    append("Virtual Play Chips • No Cash Value • Ace Kicker")
+                }
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, txt)
+                            },
+                            "Share Tournament Winner",
+                        ),
+                    )
+                }
+            },
+            onDismiss = { viewModel.dismissTournamentFinished() },
+        )
+    } else if (elimEvent != null) {
+        TournamentEliminatedDialog(
+            event = elimEvent,
+            tournamentName = state.tournamentName ?: "Tournament",
+            busy = state.tournamentActionBusy,
+            onReenter = { viewModel.tournamentReenter() },
+            onSpectate = { viewModel.dismissTournamentEliminated() },
+            onViewResults = {
+                viewModel.dismissTournamentEliminated()
+                val cid = state.tournamentClubId ?: state.clubId
+                val tid = state.tournamentId
+                if (cid != null && tid != null) onOpenTournamentLobby(cid, tid, state.tournamentIsDirector)
+            },
+            onShare = {
+                val rankTxt = elimEvent.finishRank?.let { "#$it" } ?: "Out"
+                val txt = "Finished $rankTxt in ${state.tournamentName ?: "Tournament"} on Ace Kicker (Play Chips • No Cash Value)"
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, txt)
+                            },
+                            "Share Result",
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    // Top-Up / Rebuy Modal Sheet (hidden in tournament mode)
     val heroForTopUp = state.heroSeat
-    if (topUpOpen && heroForTopUp != null) {
+    if (!state.inTournamentMode && topUpOpen && heroForTopUp != null) {
         val safeMax = state.maxBuyin.coerceAtLeast(state.minBuyin.coerceAtLeast(1L))
         val isMidHand = state.street !in listOf(Street.WAITING, Street.SHOWDOWN) &&
             heroForTopUp.status in listOf(SeatStatus.ACTIVE, SeatStatus.ALL_IN, SeatStatus.DISCONNECTED)
@@ -3036,6 +3188,9 @@ private fun PortraitPokerFelt(
                         winningCards = if (seat.seat in state.winningSeatIndices) state.winningCardsAll else emptySet(),
                         bigBlind = state.bigBlind.coerceAtLeast(1L),
                         displayPrefs = displayPrefs,
+                        bountyChips = if (state.tournamentBountyMode != com.example.clubpoker.data.BountyMode.NONE && seat.userId > 0L) {
+                            state.tournamentSeatBounties[seat.userId] ?: 0L
+                        } else 0L,
                         reactionText = state.seatReactions[seat.seat],
                         actionBadge = state.seatActionBadges[seat.seat],
                         ritChoice = if (state.ritOffered) state.ritChoices[seat.seat] else null,
@@ -3130,6 +3285,7 @@ private fun SeatNode(
     winningCards: Set<Int> = emptySet(),
     bigBlind: Long,
     displayPrefs: GameplayDisplayPrefs,
+    bountyChips: Long = 0L,
     reactionText: String?,
     actionBadge: SeatActionBadge?,
     ritChoice: com.example.clubpoker.proto.RitChoiceKind? = null,
@@ -3436,6 +3592,17 @@ private fun SeatNode(
                     style = tightStyle,
                     maxLines = 1,
                 )
+                if (bountyChips > 0L) {
+                    Text(
+                        text = "🎯 ${com.example.clubpoker.data.formatCompactNumber(bountyChips)}",
+                        color = Color(0xFFFFD166),
+                        fontSize = if (compact) 8.5.sp else 9.5.sp,
+                        lineHeight = if (compact) 10.sp else 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = tightStyle,
+                        maxLines = 1,
+                    )
+                }
             }
 
             val hasStatusTag = seat.status in listOf(
@@ -4122,7 +4289,8 @@ private fun HeroZone(
             )
         }
 
-        if (hero.stack == 0L &&
+        if (!state.inTournamentMode &&
+            hero.stack == 0L &&
             !state.isHeroTurn &&
             !state.isPaused &&
             !state.tableTerminated &&
@@ -5511,6 +5679,7 @@ private fun HeroSeatActionSheet(
     seat: SeatView,
     displayName: String,
     avatarId: String?,
+    isTournamentMode: Boolean = false,
     straddleEnabled: Boolean = false,
     straddleSubtitle: String = "Auto-post 2×BB when eligible",
     heroStraddleOptIn: Boolean = false,
@@ -5580,12 +5749,14 @@ private fun HeroSeatActionSheet(
 
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            TableMenuActionRow(
-                title = if (seat.stack == 0L) "Rebuy Chips" else "Add Chips / Top Up",
-                icon = Icons.Default.AddCircleOutline,
-                tint = PokerColors.Gold,
-                onClick = onTopUp,
-            )
+            if (!isTournamentMode) {
+                TableMenuActionRow(
+                    title = if (seat.stack == 0L) "Rebuy Chips" else "Add Chips / Top Up",
+                    icon = Icons.Default.AddCircleOutline,
+                    tint = PokerColors.Gold,
+                    onClick = onTopUp,
+                )
+            }
             TableMenuActionRow(
                 title = if (isSittingOut) "I'm Back" else "Sit Out Next Hand",
                 icon = Icons.Default.PauseCircleOutline,
@@ -5600,11 +5771,13 @@ private fun HeroSeatActionSheet(
                     onCheckedChange = onToggleStraddle,
                 )
             }
-            TableMenuActionRow(
-                title = "Stand Up",
-                icon = Icons.Default.DirectionsWalk,
-                onClick = onStandUp,
-            )
+            if (!isTournamentMode) {
+                TableMenuActionRow(
+                    title = "Stand Up",
+                    icon = Icons.Default.DirectionsWalk,
+                    onClick = onStandUp,
+                )
+            }
 
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -6245,4 +6418,250 @@ private fun TableGameSettingsBottomSheet(
             }
         }
     }
+}
+
+@Composable
+private fun TournamentTableHudStrip(
+    hud: TournamentHudState,
+    tournamentName: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0A1D17))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            val blindsText = if (hud.isBreak) {
+                "BREAK"
+            } else {
+                "Lvl ${hud.currentLevel} • ${
+                    com.example.clubpoker.data.formatBlindsSummary(
+                        hud.smallBlind,
+                        hud.bigBlind,
+                        hud.ante,
+                        hud.bigBlindAnte,
+                    )
+                }"
+            }
+            Text(
+                text = blindsText,
+                color = if (hud.isBreak) PokerColors.SignalFair else PokerColors.TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hud.handForHand) {
+                Text(
+                    text = "H4H",
+                    color = Color(0xFFFFD0CB),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(PokerColors.CrimsonFold.copy(alpha = 0.35f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = com.example.clubpoker.data.formatTournamentClock(hud.levelRemainingMs),
+                color = PokerColors.Gold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                text = "Rank ${hud.playersRemaining}/${hud.totalEntries}",
+                color = PokerColors.SignalGood,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = tournamentName ?: "Tournament Lobby",
+                tint = PokerColors.Gold,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+    HorizontalDivider(color = PokerColors.GoldSoft.copy(alpha = 0.4f))
+}
+
+@Composable
+private fun TournamentBreakOverlayCard(
+    breakState: TournamentBreakState,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xF00E211B)),
+        border = BorderStroke(1.5.dp, PokerColors.Gold),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.padding(horizontal = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "TOURNAMENT BREAK",
+                color = PokerColors.Gold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.sp,
+            )
+            Text(
+                text = com.example.clubpoker.data.formatTournamentClock(breakState.remainingMs),
+                color = PokerColors.TextPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                text = breakState.message,
+                color = PokerColors.TextMuted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TournamentEliminatedDialog(
+    event: com.example.clubpoker.data.TournamentWsEvent.Eliminated,
+    tournamentName: String,
+    busy: Boolean,
+    onReenter: () -> Unit,
+    onSpectate: () -> Unit,
+    onViewResults: () -> Unit,
+    onShare: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onSpectate,
+        containerColor = PokerColors.SurfaceDark,
+        title = {
+            Text(
+                text = "Out • ${event.finishRank?.let { "Finished #$it" } ?: "Eliminated"}",
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "You were eliminated from $tournamentName. ${event.playersRemaining} player${if (event.playersRemaining == 1) "" else "s"} remaining.",
+                    color = PokerColors.TextPrimary,
+                    fontSize = 13.5.sp,
+                )
+                if (event.bountyLockedChips > 0L) {
+                    Text(
+                        text = "Bounty claimed on knockout: ${event.bountyLockedChips} play chips.",
+                        color = PokerColors.TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Text(
+                    text = "Virtual play chips only • No cash value.",
+                    color = PokerColors.TextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+        },
+        confirmButton = {
+            if (event.canReenter) {
+                Button(
+                    enabled = !busy,
+                    onClick = onReenter,
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                ) { Text("Re-enter", fontWeight = FontWeight.Bold) }
+            } else {
+                Button(
+                    onClick = onViewResults,
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                ) { Text("View Results", fontWeight = FontWeight.Bold) }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onShare) { Text("Share", color = PokerColors.Gold) }
+                TextButton(onClick = onSpectate) { Text("Spectate", color = PokerColors.TextMuted) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun TournamentFinishedPodiumDialog(
+    event: com.example.clubpoker.data.TournamentWsEvent.Finished,
+    isHeroWinner: Boolean,
+    tournamentName: String,
+    onViewResults: () -> Unit,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PokerColors.SurfaceDark,
+        title = {
+            Text(
+                text = if (isHeroWinner) "🏆 Champion!" else "🏆 Tournament Complete",
+                color = PokerColors.Gold,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = tournamentName,
+                    color = PokerColors.TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "${event.winnerDisplayName} wins ${event.winnerPayoutChips} chip prize" +
+                        if (event.winnerBountiesWonChips > 0L) " + ${event.winnerBountiesWonChips} bounties!" else "!",
+                    color = PokerColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Virtual Prize Pool: ${event.prizePoolChips} • ${event.totalEntries} entries",
+                    color = PokerColors.SignalGood,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = "Virtual play chips only • No cash value.",
+                    color = PokerColors.TextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onViewResults,
+                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+            ) { Text("View Results", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onShare) { Text("Share", color = PokerColors.Gold) }
+                TextButton(onClick = onDismiss) { Text("Close", color = PokerColors.TextMuted) }
+            }
+        },
+    )
 }
