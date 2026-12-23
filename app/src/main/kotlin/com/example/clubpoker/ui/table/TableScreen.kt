@@ -175,6 +175,7 @@ import com.example.clubpoker.data.TableControlMode
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.WsDisconnectKind
+import com.example.clubpoker.domain.PokerHandEvaluator
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.SeatStatus
@@ -1224,6 +1225,10 @@ fun TableScreen(
             onToggleBigBlinds = { next ->
                 effectivePrefs.setDisplayInBigBlinds(next)
                 displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
+            },
+            onToggleHandStrength = { next ->
+                effectivePrefs.setShowHandStrength(next)
+                displayPrefs = displayPrefs.copy(showHandStrength = next)
             },
             statsEnabled = remoteConfig.stats.enabled,
             onToggleTableHud = { next ->
@@ -4541,6 +4546,30 @@ private fun HeroZone(
                 heroStatus = hero.status,
                 pendingAction = state.pendingActionMsgId != null,
             )
+            var cardPeekProgress by remember(state.handId) { mutableFloatStateOf(0f) }
+            val handStrengthLabel = remember(
+                displayPrefs.showHandStrength,
+                hero.holeCards,
+                hero.status,
+                heroMucked,
+                state.boardA,
+                state.boardB,
+                state.variant,
+            ) {
+                if (displayPrefs.showHandStrength && hero.holeCards.isNotEmpty() && hero.status != SeatStatus.FOLDED && !heroMucked) {
+                    PokerHandEvaluator.evaluateLabel(
+                        holeCards = hero.holeCards,
+                        boardA = state.boardA,
+                        boardB = state.boardB,
+                        variant = state.variant,
+                    )
+                } else {
+                    null
+                }
+            }
+            if (handStrengthLabel != null && (!hideCards || cardPeekProgress > 0.35f)) {
+                HandStrengthPill(label = handStrengthLabel)
+            }
             val isPlo = hero.holeCards.size > 2
             PeekableHoleCardTray(
                 cards = hero.holeCards,
@@ -4564,6 +4593,9 @@ private fun HeroZone(
                 cardWidth = if (isPlo) 44.dp else 60.dp,
                 cardHeight = if (isPlo) 62.dp else 86.dp,
                 cardSpacing = if (isPlo) 3.dp else (-10).dp,
+                onCardInteractionChanged = { progress, _ ->
+                    cardPeekProgress = progress
+                },
             )
         }
     }
@@ -5374,6 +5406,7 @@ private fun TableSettingsBottomSheet(
     onToggleHideHoleCards: (Boolean) -> Unit,
     onToggleFourColor: (Boolean) -> Unit,
     onToggleBigBlinds: (Boolean) -> Unit,
+    onToggleHandStrength: (Boolean) -> Unit = {},
     statsEnabled: Boolean = false,
     onToggleTableHud: (Boolean) -> Unit = {},
     onToggleSound: (Boolean) -> Unit,
@@ -5557,6 +5590,12 @@ private fun TableSettingsBottomSheet(
                 subtitle = "Display chip counts in Big Blinds",
                 checked = displayPrefs.displayInBigBlinds,
                 onCheckedChange = onToggleBigBlinds,
+            )
+            TableSettingSwitchRow(
+                title = "Show Hand Strength",
+                subtitle = "Display live hand rank above your cards",
+                checked = displayPrefs.showHandStrength,
+                onCheckedChange = onToggleHandStrength,
             )
             if (statsEnabled) {
                 TableSettingSwitchRow(

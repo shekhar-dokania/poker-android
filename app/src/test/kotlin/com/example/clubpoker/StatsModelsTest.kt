@@ -427,4 +427,33 @@ class StatsModelsTest {
         assertNull(com.example.clubpoker.ui.stats.resolveSelectedStatsClubId(2L, filtered))
         assertNull(com.example.clubpoker.ui.stats.resolveSelectedStatsClubId(null, filtered))
     }
+
+    @Test
+    fun buildProSubscriptionOptionsGatedOnNonBlankSkus() {
+        val empty = com.example.clubpoker.ui.stats.buildProSubscriptionOptions(
+            com.example.clubpoker.data.RemoteStatsConfig(proMonthlySku = "", proAnnualSku = "   "),
+        )
+        assertTrue(empty.isEmpty())
+
+        val monthlyOnly = com.example.clubpoker.ui.stats.buildProSubscriptionOptions(
+            com.example.clubpoker.data.RemoteStatsConfig(proMonthlySku = "  pro_monthly_sub  ", proAnnualSku = ""),
+        )
+        assertEquals(listOf("pro_monthly_sub"), monthlyOnly.map { it.sku })
+        assertEquals("stats_sub_monthly_btn", monthlyOnly.single().testTag)
+        assertComplianceClean("${monthlyOnly.single().title} ${monthlyOnly.single().subtitle}")
+
+        val both = com.example.clubpoker.ui.stats.buildProSubscriptionOptions(
+            com.example.clubpoker.data.RemoteStatsConfig(
+                proMonthlySku = "pro_monthly_sub",
+                proAnnualSku = "pro_annual_sub",
+            ),
+        )
+        assertEquals(listOf("pro_monthly_sub", "pro_annual_sub"), both.map { it.sku })
+        assertEquals("stats_sub_annual_btn", both[1].testTag)
+        assertTrue(both[1].isHighlighted)
+        assertEquals("BEST VALUE", both[1].badge)
+        both.forEach { opt ->
+            assertComplianceClean("${opt.title} ${opt.subtitle} ${opt.badge.orEmpty()}")
+        }
+    }
 }

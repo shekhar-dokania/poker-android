@@ -70,6 +70,44 @@ import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+internal data class ProSubscriptionOption(
+    val sku: String,
+    val title: String,
+    val subtitle: String,
+    val testTag: String,
+    val badge: String? = null,
+    val isHighlighted: Boolean = false,
+)
+
+internal fun buildProSubscriptionOptions(remoteStatsConfig: RemoteStatsConfig): List<ProSubscriptionOption> {
+    val monthlySku = remoteStatsConfig.proMonthlySku.trim()
+    val annualSku = remoteStatsConfig.proAnnualSku.trim()
+    return buildList {
+        if (monthlySku.isNotEmpty()) {
+            add(
+                ProSubscriptionOption(
+                    sku = monthlySku,
+                    title = "Pro Monthly",
+                    subtitle = "Auto-renewing Google Play subscription",
+                    testTag = "stats_sub_monthly_btn",
+                ),
+            )
+        }
+        if (annualSku.isNotEmpty()) {
+            add(
+                ProSubscriptionOption(
+                    sku = annualSku,
+                    title = "Pro Annual",
+                    subtitle = "Auto-renewing Google Play subscription",
+                    testTag = "stats_sub_annual_btn",
+                    badge = "BEST VALUE",
+                    isHighlighted = true,
+                ),
+            )
+        }
+    }
+}
+
 internal fun nextPassRedemptionKey(
     currentPassKind: String?,
     currentKey: String?,
@@ -93,6 +131,7 @@ fun StatsProPaywallSheet(
     onStartTrial: suspend () -> Result<TrialActivationResponse>,
     onRedeemPass: suspend (passKind: String, idempotencyKey: String) -> Result<RedeemStatsPassResponse>,
     onOpenBilling: (() -> Unit)? = null,
+    onSubscribeSku: ((String) -> Unit)? = null,
     onEntitlementUpdated: (StatsEntitlement) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -406,6 +445,43 @@ fun StatsProPaywallSheet(
                 }
             }
 
+            val subOptions = remember(remoteStatsConfig.proMonthlySku, remoteStatsConfig.proAnnualSku) {
+                buildProSubscriptionOptions(remoteStatsConfig)
+            }
+            if (subOptions.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stats_pro_subscriptions_section"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Google Play Subscription",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PokerColors.TextPrimary,
+                    )
+                    subOptions.forEach { option ->
+                        ProSubscriptionCard(
+                            option = option,
+                            enabled = busyAction == null && onSubscribeSku != null,
+                            onSubscribe = { onSubscribeSku?.invoke(option.sku) },
+                        )
+                    }
+                    Text(
+                        text = "Manage or cancel anytime in Google Play Subscriptions.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted.copy(alpha = 0.85f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HorizontalDivider(
+                        color = PokerColors.SurfaceElevated,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -564,6 +640,91 @@ fun StatsProPaywallSheet(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun ProSubscriptionCard(
+    option: ProSubscriptionOption,
+    enabled: Boolean,
+    onSubscribe: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (option.isHighlighted) PokerColors.Gold.copy(alpha = 0.10f) else PokerColors.DeepBg,
+        ),
+        border = BorderStroke(
+            width = if (option.isHighlighted) 1.5.dp else 1.dp,
+            color = if (option.isHighlighted) PokerColors.Gold else PokerColors.SurfaceElevated,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = option.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PokerColors.TextPrimary,
+                    )
+                    if (!option.badge.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.Gold.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = option.badge,
+                                color = PokerColors.Gold,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = option.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+            Button(
+                onClick = onSubscribe,
+                enabled = enabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (option.isHighlighted) PokerColors.Gold else PokerColors.SurfaceElevated,
+                    contentColor = if (option.isHighlighted) Color(0xFF1A1405) else PokerColors.TextPrimary,
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag(option.testTag),
+            ) {
+                Text(
+                    text = if (enabled) "Subscribe" else "Soon",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

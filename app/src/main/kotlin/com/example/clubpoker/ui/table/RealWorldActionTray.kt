@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.clubpoker.data.GameplayDisplayPrefs
+import com.example.clubpoker.domain.PokerHandEvaluator
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.SeatStatus
@@ -1598,6 +1599,36 @@ fun RealWorldSplitTableLayout(
                                 pendingAction = state.pendingActionMsgId != null,
                             )
                             val isTwoCard = hero.holeCards.size == 2
+                            val handStrengthLabel = remember(
+                                displayPrefs.showHandStrength,
+                                hero.holeCards,
+                                hero.status,
+                                heroMucked,
+                                state.boardA,
+                                state.boardB,
+                                state.variant,
+                            ) {
+                                if (displayPrefs.showHandStrength && hero.holeCards.isNotEmpty() && hero.status != SeatStatus.FOLDED && !heroMucked) {
+                                    PokerHandEvaluator.evaluateLabel(
+                                        holeCards = hero.holeCards,
+                                        boardA = state.boardA,
+                                        boardB = state.boardB,
+                                        variant = state.variant,
+                                    )
+                                } else {
+                                    null
+                                }
+                            }
+                            val visibleHandStrengthLabel = if (!hideCards || cardPeekProgress > 0.35f) {
+                                handStrengthLabel
+                            } else {
+                                null
+                            }
+                            val pillFitScale = if (visibleHandStrengthLabel != null && animatedCardH.value > 0f && middlePlayHeightDp > 60f) {
+                                ((middlePlayHeightDp - 28f) / animatedCardH.value).coerceIn(0.65f, 1f)
+                            } else {
+                                1f
+                            }
 
                             Box(
                                 modifier = Modifier
@@ -1605,53 +1636,61 @@ fun RealWorldSplitTableLayout(
                                     .zIndex(5f),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                PeekableHoleCardTray(
-                                    cards = hero.holeCards,
-                                    handId = state.handId,
-                                    hideByDefault = hideCards,
-                                    dimmed = heroMucked,
-                                    fourColorDeck = displayPrefs.fourColorDeck,
-                                    hapticsEnabled = displayPrefs.hapticsEnabled,
-                                    soundEnabled = displayPrefs.soundEffectsEnabled,
-                                    feedback = feedback,
-                                    canDragToFold = canDragToFold || preActionActive,
-                                    selectableForShow = showMuckPending,
-                                    selectedShowMask = selectedShowMask,
-                                    alreadyShownMask = alreadyShownMask,
-                                    onToggleShowCardIndex = { idx ->
-                                        selectedShowMask = selectedShowMask xor (1 shl idx)
-                                    },
-                                    onFoldByMuck = {
-                                        if (state.isHeroTurn) {
-                                            onAction(ActionKind.FOLD, 0L)
-                                        } else if (preActionActive) {
-                                            val targetKind = if (toCall == 0L) {
-                                                PreActionKind.PRE_ACTION_CHECK_OR_FOLD
-                                            } else {
-                                                PreActionKind.PRE_ACTION_FOLD
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (visibleHandStrengthLabel != null) {
+                                        HandStrengthPill(label = visibleHandStrengthLabel)
+                                    }
+                                    PeekableHoleCardTray(
+                                        cards = hero.holeCards,
+                                        handId = state.handId,
+                                        hideByDefault = hideCards,
+                                        dimmed = heroMucked,
+                                        fourColorDeck = displayPrefs.fourColorDeck,
+                                        hapticsEnabled = displayPrefs.hapticsEnabled,
+                                        soundEnabled = displayPrefs.soundEffectsEnabled,
+                                        feedback = feedback,
+                                        canDragToFold = canDragToFold || preActionActive,
+                                        selectableForShow = showMuckPending,
+                                        selectedShowMask = selectedShowMask,
+                                        alreadyShownMask = alreadyShownMask,
+                                        onToggleShowCardIndex = { idx ->
+                                            selectedShowMask = selectedShowMask xor (1 shl idx)
+                                        },
+                                        onFoldByMuck = {
+                                            if (state.isHeroTurn) {
+                                                onAction(ActionKind.FOLD, 0L)
+                                            } else if (preActionActive) {
+                                                val targetKind = if (toCall == 0L) {
+                                                    PreActionKind.PRE_ACTION_CHECK_OR_FOLD
+                                                } else {
+                                                    PreActionKind.PRE_ACTION_FOLD
+                                                }
+                                                val nextKind = if (state.viewerPreAction == targetKind) {
+                                                    PreActionKind.PRE_ACTION_NONE
+                                                } else {
+                                                    targetKind
+                                                }
+                                                onSetPreAction(nextKind, 0L)
                                             }
-                                            val nextKind = if (state.viewerPreAction == targetKind) {
-                                                PreActionKind.PRE_ACTION_NONE
-                                            } else {
-                                                targetKind
-                                            }
-                                            onSetPreAction(nextKind, 0L)
-                                        }
-                                    },
-                                    canDoubleTapCheck = canDoubleTapCheck,
-                                    onDoubleTapCheck = { triggerDoubleTapCheck(null) },
-                                    highlightedCards = heroWinningCards,
-                                    forcedRevealedIndices = forcedRevealed,
-                                    cardWidth = animatedCardW,
-                                    cardHeight = animatedCardH,
-                                    cardSpacing = animatedCardSpacing,
-                                    fanAngleDeg = if (isTwoCard) 4f else 0f,
-                                    showPeekHint = false,
-                                    onCardInteractionChanged = { progress, isFolding ->
-                                        cardPeekProgress = progress
-                                        cardFoldDragging = isFolding
-                                    },
-                                )
+                                        },
+                                        canDoubleTapCheck = canDoubleTapCheck,
+                                        onDoubleTapCheck = { triggerDoubleTapCheck(null) },
+                                        highlightedCards = heroWinningCards,
+                                        forcedRevealedIndices = forcedRevealed,
+                                        cardWidth = animatedCardW * pillFitScale,
+                                        cardHeight = animatedCardH * pillFitScale,
+                                        cardSpacing = animatedCardSpacing * pillFitScale,
+                                        fanAngleDeg = if (isTwoCard) 4f else 0f,
+                                        showPeekHint = false,
+                                        onCardInteractionChanged = { progress, isFolding ->
+                                            cardPeekProgress = progress
+                                            cardFoldDragging = isFolding
+                                        },
+                                    )
+                                }
                             }
                         } else if (showRebuyCta) {
                             Button(

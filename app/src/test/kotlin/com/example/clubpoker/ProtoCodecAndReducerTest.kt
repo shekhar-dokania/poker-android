@@ -1215,7 +1215,13 @@ class ProtoCodecAndReducerTest {
 
         val store = UserPreferencesStore(fakePrefs)
         assertFalse(store.loadDisplayPrefs().hasSeenRealFeltGuide)
+        assertTrue(store.loadDisplayPrefs().showHandStrength)
         assertEquals(30_000L, store.loadTableCreationDefaults().timebankInitialMs)
+
+        store.setShowHandStrength(false)
+        assertFalse(store.loadDisplayPrefs().showHandStrength)
+        store.setShowHandStrength(true)
+        assertTrue(store.loadDisplayPrefs().showHandStrength)
 
         store.markRealFeltGuideSeen()
         assertTrue(store.loadDisplayPrefs().hasSeenRealFeltGuide)

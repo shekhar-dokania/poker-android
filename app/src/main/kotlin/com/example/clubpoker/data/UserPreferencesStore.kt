@@ -76,6 +76,7 @@ data class GameplayDisplayPrefs(
     val chatMuted: Boolean = false,
     val hasSeenRealFeltGuide: Boolean = false,
     val showTableHud: Boolean = true,
+    val showHandStrength: Boolean = true,
 )
 
 class UserPreferencesStore(private val prefs: SharedPreferences) {
@@ -97,6 +98,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         chatMuted = prefs.getBoolean(KEY_CHAT_MUTED, false),
         hasSeenRealFeltGuide = prefs.getBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, false),
         showTableHud = prefs.getBoolean(KEY_SHOW_TABLE_HUD, true),
+        showHandStrength = prefs.getBoolean(KEY_SHOW_HAND_STRENGTH, true),
     )
 
     fun setFourColorDeck(enabled: Boolean) {
@@ -157,6 +159,10 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
 
     fun setShowTableHud(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SHOW_TABLE_HUD, enabled).apply()
+    }
+
+    fun setShowHandStrength(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_HAND_STRENGTH, enabled).apply()
     }
 
     fun markRealFeltGuideSeen() {
@@ -244,6 +250,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_RECENT_CHAT_EMOJIS = "recent_chat_emojis"
         private const val KEY_HAS_SEEN_REAL_FELT_GUIDE = "has_seen_real_felt_guide"
         private const val KEY_SHOW_TABLE_HUD = "show_table_hud"
+        private const val KEY_SHOW_HAND_STRENGTH = "show_hand_strength"
         private const val KEY_BUYIN_PREF = "buyin_pref"
 
         private const val KEY_TBL_VARIANT = "tbl_variant"
