@@ -22,6 +22,8 @@ object ClubPokerPushManager {
     const val EXTRA_NOTIF_KIND = "notif_kind"
     const val EXTRA_NOTIF_CLUB_ID = "notif_club_id"
     const val EXTRA_NOTIF_TABLE_ID = "notif_table_id"
+    const val EXTRA_NOTIF_TOURNAMENT_ID = "notif_tournament_id"
+    const val EXTRA_NOTIF_NOTIFICATION_ID = "notif_notification_id"
 
     private const val PREFS_NAME = "club_poker_push_state"
     private const val KEY_LAST_FCM_TOKEN = "last_fcm_token"
@@ -50,7 +52,7 @@ object ClubPokerPushManager {
                 "Club & Table Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Manager role updates, ledger settlements, and hosting credit warnings"
+                description = "Manager role updates, ledger summaries, and hosting credit warnings"
             },
         )
         channels.forEach { mgr.createNotificationChannel(it) }
@@ -105,8 +107,26 @@ object ClubPokerPushManager {
     }
 
     fun channelIdForKind(kind: String?): String = when (kind) {
-        "CLUB_TABLE_STARTED", "TABLE_RESUMED", "TABLE_RECOVERED" -> CHANNEL_CLUB_GAMES
-        "CLUB_JOIN_REQUEST", "CLUB_JOIN_DECISION", "TABLE_BUYIN_REQUEST", "TABLE_BUYIN_DECISION" -> CHANNEL_CLUB_REQUESTS
+        "CLUB_TABLE_STARTED",
+        "TABLE_RESUMED",
+        "TABLE_RECOVERED",
+        "TOURNAMENT_CREATED",
+        "TOURNAMENT_STARTED",
+        "TOURNAMENT_STARTING_SOON",
+        "TOURNAMENT_RESUMED",
+        "TOURNAMENT_FINAL_TABLE",
+        "TOURNAMENT_TABLE_MOVED",
+        "TOURNAMENT_FINISHED",
+        "TOURNAMENT_CANCELLED",
+        "TOURNAMENT_ANNOUNCEMENT",
+        "TOURNAMENT_ENTRY_REMOVED", -> CHANNEL_CLUB_GAMES
+        "CLUB_JOIN_REQUEST",
+        "CLUB_JOIN_DECISION",
+        "TABLE_BUYIN_REQUEST",
+        "TABLE_BUYIN_DECISION",
+        "TOURNAMENT_ENTRY_REQUEST",
+        "TOURNAMENT_ENTRY_APPROVED",
+        "TOURNAMENT_ENTRY_REJECTED", -> CHANNEL_CLUB_REQUESTS
         else -> CHANNEL_CLUB_UPDATES
     }
 }

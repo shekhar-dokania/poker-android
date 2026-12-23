@@ -271,10 +271,25 @@ class TournamentModelsTest {
         assertEquals(1400L, directorResults.clubPoolChips)
         assertEquals(28000L, directorResults.totalBuyinCollected)
         val dirShare = formatTournamentResultsShareText(directorResults)
+        val dirShareWithUrl = formatTournamentResultsShareText(
+            directorResults,
+            shareUrl = "https://acekicker.app/t/SUNDAY28",
+        )
+        val dirShareWithPool = formatTournamentResultsShareText(
+            directorResults,
+            shareUrl = "https://acekicker.app/t/SUNDAY28",
+            includeClubPool = true,
+        )
         val dirCsv = formatTournamentResultsCsv(directorResults)
-        assertTrue(dirShare.contains("Club Pool 1,400"))
+        assertFalse(dirShare.contains("Club Pool"))
+        assertFalse(dirShareWithUrl.contains("Club Pool"))
+        assertTrue(dirShareWithUrl.contains("https://acekicker.app/t/SUNDAY28"))
+        assertTrue(dirShareWithPool.contains("Club Pool 1,400"))
+        assertTrue(dirShareWithPool.contains("https://acekicker.app/t/SUNDAY28"))
         assertTrue(dirCsv.contains(",Club Pool,Summary,1400,"))
         assertComplianceClean(dirShare)
+        assertComplianceClean(dirShareWithUrl)
+        assertComplianceClean(dirShareWithPool)
         assertComplianceClean(dirCsv)
     }
 

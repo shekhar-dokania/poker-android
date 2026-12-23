@@ -1,6 +1,7 @@
 package com.example.clubpoker.data
 
 import com.example.clubpoker.proto.GameVariant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -81,6 +82,8 @@ fun formatUserFriendlyError(
             }
             "account_suspended" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Your account has been suspended."
             "tournaments_disabled" -> return "Club tournaments are not currently enabled."
+            "stats_disabled" -> return "Table Intel & Smart HUD is currently disabled."
+            "pro_required" -> return "Upgrade to Table Intel Pro to unlock this feature."
             "not_found" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped) && !stripped.equals("not found", ignoreCase = true)) stripped else "This item could not be found."
         }
     }
@@ -168,6 +171,18 @@ fun Throwable.userFriendlyMessage(
 
 val Throwable.userFriendlyMessage: String
     get() = userFriendlyMessage()
+
+/**
+ * Cancellation-safe variant of [runCatching] for suspending code paths.
+ * Always rethrows [CancellationException] so structured concurrency is preserved.
+ */
+inline fun <T> runSuspendCatching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (ce: CancellationException) {
+    throw ce
+} catch (t: Throwable) {
+    Result.failure(t)
+}
 
 data class CreatedTable(
     val tableId: Long,
@@ -335,7 +350,7 @@ class PokerApiClient(
         crossinline buildRequest: (root: String, bearerJwt: String) -> Request,
         crossinline parseResponse: (code: Int, body: String) -> T,
     ): Result<T> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(baseUrl)
             val mgr = sessionManager
             val mgrToken = mgr?.currentAccessToken()
@@ -354,7 +369,7 @@ class PokerApiClient(
             }
             if (!needsRefresh || mgr == null) {
                 @Suppress("UNCHECKED_CAST")
-                return@runCatching firstValue as T
+                return@runSuspendCatching firstValue as T
             }
             val refreshed = mgr.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
             val retryReq = buildRequest(root, refreshed.accessToken.trim())
@@ -371,7 +386,7 @@ class PokerApiClient(
         passedJwt: String,
         crossinline buildRequest: (root: String, bearerJwt: String) -> Request,
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(baseUrl)
             val mgr = sessionManager
             val mgrToken = mgr?.currentAccessToken()
@@ -396,7 +411,7 @@ class PokerApiClient(
                 }
             }
             if (!needsRefresh || mgr == null) {
-                return@runCatching firstValue ?: ByteArray(0)
+                return@runSuspendCatching firstValue ?: ByteArray(0)
             }
             val refreshed = mgr.refreshIfNeeded(failedAccessToken = initialJwt).getOrThrow()
             val retryReq = buildRequest(root, refreshed.accessToken.trim())
@@ -417,7 +432,7 @@ class PokerApiClient(
 
     suspend fun getAuthProviders(baseUrl: String): Result<AuthProvidersResponse> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val root = resolveBaseUrl(baseUrl)
                 val req = Request.Builder()
                     .url("$root/v1/auth/providers")
@@ -476,7 +491,7 @@ class PokerApiClient(
         clientId: String? = null,
         nonce: String? = null,
     ): Result<AuthResponse> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(baseUrl)
             val payloadMap = linkedMapOf<String, Any?>()
             if (!idToken.isNullOrBlank()) payloadMap["id_token"] = idToken.trim()
@@ -509,7 +524,7 @@ class PokerApiClient(
         fullName: String? = null,
         displayName: String? = null,
     ): Result<AuthResponse> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(baseUrl)
             val payloadMap = linkedMapOf<String, Any?>()
             if (!idToken.isNullOrBlank()) payloadMap["id_token"] = idToken.trim()
@@ -542,7 +557,7 @@ class PokerApiClient(
         nonce: String? = null,
         displayName: String? = null,
     ): Result<AuthResponse> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(baseUrl)
             val payloadMap = linkedMapOf<String, Any?>()
             if (!idToken.isNullOrBlank()) payloadMap["id_token"] = idToken.trim()
@@ -566,7 +581,7 @@ class PokerApiClient(
 
     suspend fun refreshSession(baseUrl: String, refreshToken: String): Result<AuthResponse> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val root = resolveBaseUrl(baseUrl)
                 val payload = MiniJson.stringify(
                     MiniJson.objOf("refresh_token" to refreshToken.trim()),
@@ -589,7 +604,7 @@ class PokerApiClient(
         refreshToken: String? = null,
         allSessions: Boolean = false,
     ): Result<LogoutResponse> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(baseUrl)
             val payloadMap = linkedMapOf<String, Any?>("all_sessions" to allSessions)
             if (!refreshToken.isNullOrBlank()) {
@@ -615,7 +630,7 @@ class PokerApiClient(
 
     suspend fun devSignIn(baseUrl: String, displayName: String): Result<AuthResponse> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val root = resolveBaseUrl(baseUrl)
                 val payload = MiniJson.stringify(
                     MiniJson.objOf("display_name" to displayName.trim()),
@@ -854,7 +869,7 @@ class PokerApiClient(
         if (cleanEtag.isNotEmpty()) {
             reqBuilder.header("If-None-Match", cleanEtag)
         }
-        runCatching {
+        runSuspendCatching {
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 304) {
                     return@withContext RemoteConfigFetchResult.NotModified
@@ -1272,6 +1287,7 @@ class PokerApiClient(
                 "allow_run_it_twice" to settings.allowRunItTwice,
                 "allow_rabbit_hunt" to settings.allowRabbitHunt,
                 "allow_bomb_pots" to settings.allowBombPots,
+                "allow_opponent_hud" to settings.allowOpponentHud,
                 "default_club_pool_bps" to settings.defaultClubPoolBps,
                 "default_club_pool_cap_chips" to settings.defaultClubPoolCapChips,
                 "default_club_pool_no_flop_no_drop" to settings.defaultClubPoolNoFlopNoDrop,
@@ -1481,6 +1497,54 @@ class PokerApiClient(
         },
     )
 
+    suspend fun markFyiNotificationsRead(
+        serverUrl: String,
+        token: String,
+    ): Result<Int> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                linkedMapOf<String, Any?>(
+                    "fyi_only" to true,
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/notifications/read")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            MiniJson.parseObject(body).optIntOrNull("unread_count") ?: 0
+        },
+    )
+
+    suspend fun markNotificationContextRead(
+        serverUrl: String,
+        token: String,
+        clubId: Long? = null,
+        tableId: Long? = null,
+        tournamentId: Long? = null,
+    ): Result<Int> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val fields = linkedMapOf<String, Any?>()
+            if (clubId != null && clubId > 0L) fields["club_id"] = clubId
+            if (tableId != null && tableId > 0L) fields["table_id"] = tableId
+            if (tournamentId != null && tournamentId > 0L) fields["tournament_id"] = tournamentId
+            Request.Builder()
+                .url("$root/v1/notifications/read-context")
+                .header("Authorization", "Bearer $jwt")
+                .post(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            MiniJson.parseObject(body).optIntOrNull("unread_count") ?: 0
+        },
+    )
+
     suspend fun getNotificationPreferences(
         serverUrl: String,
         token: String,
@@ -1570,19 +1634,36 @@ class PokerApiClient(
         internal fun parseNotificationsResponse(raw: String): NotificationsResponse {
             val obj = MiniJson.parseObject(raw)
             val unread = obj.optIntOrNull("unread_count") ?: 0
+            val actionRequiredCount = obj.optIntOrNull("action_required_count") ?: 0
             val list = obj.optObjList("notifications").map { n ->
+                val payloadObj = n.optObjOrNull("payload_json")
+                    ?: n.optStringOrNull("payload_json")?.let { str ->
+                        runCatching { MiniJson.parseObject(str) }.getOrNull()
+                    }
+                val applicantId = payloadObj?.optLongOrNull("applicant_user_id")?.takeIf { it > 0L }
+                    ?: payloadObj?.optLongOrNull("requester_user_id")?.takeIf { it > 0L }
+                    ?: payloadObj?.optLongOrNull("user_id")?.takeIf { it > 0L }
                 NotificationItem(
                     notificationId = n.reqLong("notification_id"),
                     kind = n.optStringOrNull("kind") ?: "GENERAL",
                     clubId = n.optLongOrNull("club_id"),
                     tableId = n.optLongOrNull("table_id"),
+                    tournamentId = payloadObj?.optLongOrNull("tournament_id")?.takeIf { it > 0L },
                     title = n.optStringOrNull("title") ?: "Notification",
                     body = n.optStringOrNull("body") ?: "",
                     isRead = n.optBool("is_read", false),
                     createdAtSecs = n.optLongOrNull("created_at_secs") ?: 0L,
+                    actionRequired = n.optBool("action_required", false),
+                    resolvedAtSecs = n.optLongOrNull("resolved_at_secs"),
+                    resolutionLabel = n.optStringOrNull("resolution_label")?.takeIf { it.isNotBlank() },
+                    applicantUserId = applicantId,
                 )
             }
-            return NotificationsResponse(unreadCount = unread, notifications = list)
+            return NotificationsResponse(
+                unreadCount = unread,
+                actionRequiredCount = actionRequiredCount,
+                notifications = list,
+            )
         }
 
         internal fun parseNotificationPreferences(obj: Map<String, Any?>): NotificationPreferences =
@@ -1618,6 +1699,7 @@ class PokerApiClient(
         allowRunItTwice = obj.optBool("allow_run_it_twice", true),
         allowRabbitHunt = obj.optBool("allow_rabbit_hunt", true),
         allowBombPots = obj.optBool("allow_bomb_pots", true),
+        allowOpponentHud = obj.optBool("allow_opponent_hud", true),
         defaultClubPoolBps = obj.optIntOrNull("default_club_pool_bps") ?: 0,
         defaultClubPoolCapChips = obj.optLongOrNull("default_club_pool_cap_chips") ?: 0L,
         defaultClubPoolNoFlopNoDrop = obj.optBool("default_club_pool_no_flop_no_drop", true),
@@ -2403,7 +2485,7 @@ class PokerApiClient(
         serverUrl: String,
         slug: String,
     ): Result<HandReplayView> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val root = resolveBaseUrl(serverUrl)
             val cleanSlug = slug.trim()
             require(cleanSlug.isNotEmpty()) { "Share slug cannot be empty" }
@@ -2846,12 +2928,16 @@ class PokerApiClient(
         token: String,
         clubId: Long,
         tournamentId: Long,
+        inviteCode: String? = null,
     ): Result<TournamentLobbyResponse> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
         buildRequest = { root, jwt ->
+            val q = inviteCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                "?invite_code=${URLEncoder.encode(it, "UTF-8")}"
+            }.orEmpty()
             Request.Builder()
-                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId")
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId$q")
                 .header("Authorization", "Bearer $jwt")
                 .get()
                 .build()
@@ -2859,17 +2945,79 @@ class PokerApiClient(
         parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
     )
 
+    suspend fun resolveTournamentInvite(
+        serverUrl: String,
+        token: String,
+        inviteCode: String,
+    ): Result<TournamentLobbyResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val encoded = URLEncoder.encode(inviteCode.trim().uppercase(), "UTF-8")
+            Request.Builder()
+                .url("$root/v1/tournaments/invite/$encoded")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseTournamentLobbyResponse(body) },
+    )
+
+    suspend fun getMyTournaments(
+        serverUrl: String,
+        token: String,
+    ): Result<List<MyTournamentItem>> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/tournaments/mine")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseMyTournamentsResponse(body) },
+    )
+
+    suspend fun joinClubFromTournament(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        tournamentId: Long,
+        nickname: String? = null,
+    ): Result<ClubSummary> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = if (!nickname.isNullOrBlank()) {
+                MiniJson.stringify(mapOf("nickname" to nickname.trim()))
+            } else {
+                "{}"
+            }
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/join-club")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseClubSummary(MiniJson.parseObject(body)) },
+    )
+
     suspend fun registerTournament(
         serverUrl: String,
         token: String,
         clubId: Long,
         tournamentId: Long,
+        inviteCode: String? = null,
     ): Result<TournamentLobbyResponse> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
         buildRequest = { root, jwt ->
+            val q = inviteCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                "?invite_code=${URLEncoder.encode(it, "UTF-8")}"
+            }.orEmpty()
             Request.Builder()
-                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/register")
+                .url("$root/v1/clubs/$clubId/tournaments/$tournamentId/register$q")
                 .header("Authorization", "Bearer $jwt")
                 .post(ByteArray(0).toRequestBody(null))
                 .build()
@@ -2992,5 +3140,149 @@ class PokerApiClient(
                 .build()
         },
         parseResponse = { _, body -> parseTournamentResultsResponse(body) },
+    )
+
+    // ---------------------------------------------------------------------------
+    // Stage 2A: Table Intel & Smart HUD APIs
+    // ---------------------------------------------------------------------------
+
+    suspend fun getStatsEntitlement(
+        serverUrl: String,
+        token: String,
+    ): Result<StatsEntitlement> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/stats/entitlement")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseStatsEntitlement(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun startStatsTrial(
+        serverUrl: String,
+        token: String,
+    ): Result<TrialActivationResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/stats/trial")
+                .header("Authorization", "Bearer $jwt")
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseTrialActivationResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun redeemStatsPass(
+        serverUrl: String,
+        token: String,
+        passKind: String,
+        idempotencyKey: String? = null,
+    ): Result<RedeemStatsPassResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val fields = linkedMapOf<String, Any?>("pass_kind" to passKind.trim().lowercase(Locale.US))
+            idempotencyKey?.trim()?.takeIf { it.isNotEmpty() }?.let { fields["idempotency_key"] = it }
+            Request.Builder()
+                .url("$root/v1/stats/redeem-pass")
+                .header("Authorization", "Bearer $jwt")
+                .post(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseRedeemStatsPassResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun getMyStats(
+        serverUrl: String,
+        token: String,
+        clubId: Long? = null,
+        variant: String? = null,
+        format: String? = null,
+    ): Result<MyStatsResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val urlBuilder = "$root/v1/stats/me".toHttpUrl().newBuilder()
+            if (clubId != null && clubId > 0L) urlBuilder.addQueryParameter("club_id", clubId.toString())
+            if (!variant.isNullOrBlank()) urlBuilder.addQueryParameter("variant", variant.trim())
+            if (!format.isNullOrBlank()) urlBuilder.addQueryParameter("format", format.trim())
+            Request.Builder()
+                .url(urlBuilder.build())
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseMyStatsResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun getTableHud(
+        serverUrl: String,
+        token: String,
+        tableIdOrCode: String,
+    ): Result<TableHudResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val seg = encodeSegment(tableIdOrCode)
+            Request.Builder()
+                .url("$root/v1/stats/table/$seg/hud")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseTableHudResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun getPlayerIntel(
+        serverUrl: String,
+        token: String,
+        targetUserId: Long,
+        clubId: Long? = null,
+        variant: String? = null,
+    ): Result<OpponentIntelResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val urlBuilder = "$root/v1/stats/players/$targetUserId".toHttpUrl().newBuilder()
+            if (clubId != null && clubId > 0L) urlBuilder.addQueryParameter("club_id", clubId.toString())
+            if (!variant.isNullOrBlank()) urlBuilder.addQueryParameter("variant", variant.trim())
+            Request.Builder()
+                .url(urlBuilder.build())
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseOpponentIntelResponse(MiniJson.parseObject(body)) },
+    )
+
+    suspend fun savePlayerNote(
+        serverUrl: String,
+        token: String,
+        targetUserId: Long,
+        colorTag: String,
+        noteText: String? = null,
+    ): Result<UpsertNoteResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val fields = linkedMapOf<String, Any?>(
+                "color_tag" to colorTag.trim().lowercase(Locale.US).ifEmpty { "none" },
+            )
+            if (noteText != null) {
+                fields["note_text"] = noteText
+            }
+            Request.Builder()
+                .url("$root/v1/stats/notes/$targetUserId")
+                .header("Authorization", "Bearer $jwt")
+                .put(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseUpsertNoteResponse(MiniJson.parseObject(body)) },
     )
 }

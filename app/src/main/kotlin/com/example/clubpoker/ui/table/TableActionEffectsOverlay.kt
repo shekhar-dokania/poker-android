@@ -93,9 +93,9 @@ private fun SingleFeltEffect(
     }
 
     if (seatPos == null) return
-    val p = progress.value
 
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val p = progress.value
         val seatX = seatPos.centerX.dp.toPx()
         val seatY = seatPos.centerY.dp.toPx()
         val cx = geom.cx.dp.toPx()

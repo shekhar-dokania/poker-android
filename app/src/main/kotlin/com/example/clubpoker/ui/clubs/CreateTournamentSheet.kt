@@ -152,7 +152,8 @@ fun CreateTournamentSheet(
 
     var startMode by remember { mutableStateOf(TournamentStartMode.SNG) }
     var activePreset by remember { mutableStateOf<TournamentPreset?>(null) }
-    var name by remember { mutableStateOf("${club.name.take(20).trim()} 6-Max SNG") }
+    var nameSeed by remember { mutableIntStateOf(0) }
+    var name by remember { mutableStateOf(pickTournamentPromoName(TournamentStartMode.SNG, null, 6, 0)) }
     var nameEditedByUser by remember { mutableStateOf(false) }
     var variant by remember { mutableStateOf("Nlh") }
     var scheduledStartMs by remember { mutableLongStateOf(System.currentTimeMillis() + 60L * 60_000L) }
@@ -192,6 +193,7 @@ fun CreateTournamentSheet(
     var timebankSecs by remember { mutableIntStateOf(15) }
     var timebankMaxChips by remember { mutableIntStateOf(3) }
     var requireApproval by remember { mutableStateOf(false) }
+    var allowGuestLink by remember { mutableStateOf(true) }
 
     var clubPoolEnabled by remember { mutableStateOf(false) }
     var clubPoolBps by remember { mutableIntStateOf(0) }
@@ -235,8 +237,9 @@ fun CreateTournamentSheet(
         activePreset = null
         errorMessage = null
         blindScheduleEdited = false
-        val clubShort = club.name.take(18).trim()
-        if (!nameEditedByUser) name = "$clubShort 6-Max SNG"
+        if (!nameEditedByUser) {
+            name = pickTournamentPromoName(TournamentStartMode.SNG, null, 6, nameSeed)
+        }
         tableSize = 6
         multiTableSng = false
         minPlayersText = "2"
@@ -258,10 +261,9 @@ fun CreateTournamentSheet(
         startMode = TournamentStartMode.SCHEDULED
         errorMessage = null
         blindScheduleEdited = false
-        val clubShort = club.name.take(18).trim()
         when (preset) {
             TournamentPreset.CLUB_MTT -> {
-                if (!nameEditedByUser) name = "$clubShort Club MTT"
+                if (!nameEditedByUser) name = pickTournamentPromoName(TournamentStartMode.SCHEDULED, preset, 9, nameSeed)
                 scheduledStartMs = System.currentTimeMillis() + 60L * 60_000L
                 tableSize = 9
                 minPlayersText = "4"
@@ -278,7 +280,7 @@ fun CreateTournamentSheet(
                 blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 10_000L, bigBlindAnte)
             }
             TournamentPreset.TURBO_REENTRY -> {
-                if (!nameEditedByUser) name = "$clubShort Turbo Re-entry"
+                if (!nameEditedByUser) name = pickTournamentPromoName(TournamentStartMode.SCHEDULED, preset, 9, nameSeed)
                 scheduledStartMs = System.currentTimeMillis() + 30L * 60_000L
                 tableSize = 9
                 minPlayersText = "4"
@@ -295,7 +297,7 @@ fun CreateTournamentSheet(
                 blindLevels = generatePreviewBlindLevels(BlindSpeed.TURBO, 10_000L, bigBlindAnte)
             }
             TournamentPreset.BOUNTY_PKO -> {
-                if (!nameEditedByUser) name = "$clubShort PKO Brawl"
+                if (!nameEditedByUser) name = pickTournamentPromoName(TournamentStartMode.SCHEDULED, preset, 9, nameSeed)
                 scheduledStartMs = System.currentTimeMillis() + 60L * 60_000L
                 tableSize = 9
                 minPlayersText = "4"
@@ -354,7 +356,7 @@ fun CreateTournamentSheet(
             if (weights.isEmpty()) {
                 Result.failure(IllegalArgumentException("Enter positive custom weights (e.g. 5000,3000,2000)."))
             } else if (weights.sum() != 10000) {
-                Result.failure(IllegalArgumentException("Custom payout weights must sum to 10,000 (currently ${weights.sum()})."))
+                Result.failure(IllegalArgumentException("Custom prize weights must sum to 10,000 (currently ${weights.sum()})."))
             } else {
                 Result.success(PayoutScheme.Custom(weights))
             }
@@ -465,7 +467,7 @@ fun CreateTournamentSheet(
             return
         }
         val payoutScheme = resolvePayoutScheme().getOrElse {
-            errorMessage = it.message ?: "Invalid payout scheme."
+            errorMessage = it.message ?: "Invalid prize distribution."
             return
         }
 
@@ -500,6 +502,7 @@ fun CreateTournamentSheet(
                 timebankMaxChips = if (actionClockSecs > 0) timebankMaxChips.coerceIn(0, 10) else 0,
                 requireApproval = requireApproval,
                 clubPoolEntryBps = if (canUseClubPool) poolBpsToSend else null,
+                allowGuestLink = allowGuestLink,
             ),
         )
 
@@ -628,17 +631,34 @@ fun CreateTournamentSheet(
                 }
 
                 // 2. Basics (Name, Variant, optional Scheduled Start Time)
-                TournamentTextField(
-                    value = name,
-                    onValueChange = {
-                        if (it.length <= 64) {
-                            name = it
-                            nameEditedByUser = true
-                        }
-                    },
-                    label = "Tournament Name",
-                    supporting = "${name.trim().length}/64",
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TournamentTextField(
+                        value = name,
+                        onValueChange = {
+                            if (it.length <= 64) {
+                                name = it
+                                nameEditedByUser = true
+                            }
+                        },
+                        label = "Tournament Name",
+                        supporting = "${name.trim().length}/64",
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            nameSeed += 1
+                            nameEditedByUser = false
+                            name = pickTournamentPromoName(startMode, activePreset, tableSize, nameSeed)
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) {
+                        Text("Shuffle", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
 
                 SheetSectionLabel("GAME")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1351,6 +1371,26 @@ fun CreateTournamentSheet(
                                 ),
                             )
                         }
+
+                        // Guest Invite Link Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Allow non-members via invite link", color = PokerColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("Guests can register via link and are invited to join your club", color = PokerColors.TextMuted, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = allowGuestLink,
+                                onCheckedChange = { allowGuestLink = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF1A1304),
+                                    checkedTrackColor = PokerColors.Gold,
+                                ),
+                            )
+                        }
                     }
                 }
 
@@ -1508,6 +1548,50 @@ private fun ChoiceChipPill(
             )
         }
     }
+}
+
+private fun pickTournamentPromoName(
+    startMode: TournamentStartMode,
+    preset: TournamentPreset?,
+    tableSize: Int,
+    seed: Int,
+): String {
+    val pool = when {
+        startMode == TournamentStartMode.SNG && tableSize == 2 -> listOf(
+            "Heads-Up Duel",
+            "Ace vs Ace Showdown",
+            "One-on-One Clash",
+            "Pocket Rockets Duel",
+        )
+        startMode == TournamentStartMode.SNG -> listOf(
+            "Evening Felt Sprint",
+            "Velvet Table Clash",
+            "Ace High Sit & Go",
+            "Golden Chip Showdown",
+            "Midnight Felt Express",
+            "Crown Table SNG",
+        )
+        preset == TournamentPreset.TURBO_REENTRY -> listOf(
+            "Turbo Reload Blitz",
+            "Lightning Re-Entry",
+            "After Hours Turbo",
+            "Velocity Felt Frenzy",
+        )
+        preset == TournamentPreset.BOUNTY_PKO -> listOf(
+            "Bounty Hunter Brawl",
+            "Knockout Royale",
+            "Headhunter Showdown",
+            "PKO Takedown",
+        )
+        else -> listOf(
+            "Grand Felt Championship",
+            "Club Main Event",
+            "Emerald Crown Classic",
+            "Spotlight Showdown",
+            "Royal Flush Invitational",
+        )
+    }
+    return pool[Math.floorMod(seed, pool.size)]
 }
 
 @Composable

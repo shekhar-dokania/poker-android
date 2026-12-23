@@ -2,6 +2,7 @@ package com.example.clubpoker.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.clubpoker.BuildConfig
@@ -144,7 +145,7 @@ class SessionStore(private val prefs: SharedPreferences) {
     }
 
     fun saveServerUrl(url: String): Unit = synchronized(lock) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEBUG && !BuildConfig.ALLOW_ENV_SWITCH) return
         val clean = url.trim().trimEnd('/')
         if (clean.isBlank()) return
         cachedSession = load().copy(serverUrl = clean)
@@ -453,25 +454,106 @@ class SessionStore(private val prefs: SharedPreferences) {
             KEY_PROVIDER,
         )
 
+        private fun openEncryptedPrefs(context: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        }
+
         private fun createAndMigrateEncryptedPrefs(context: Context): SharedPreferences {
             val legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
             val secure = runCatching {
-                val masterKey = MasterKey.Builder(context)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-                EncryptedSharedPreferences.create(
-                    context,
-                    SECURE_PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-                )
-            }.getOrElse {
-                // Fallback only if Keystore is unavailable on a broken/headless environment
-                return legacy
+                openEncryptedPrefs(context)
+            }.recoverCatching { firstErr ->
+                runCatching { Log.w("SessionStore", "Encrypted prefs open failed (${firstErr.javaClass.simpleName}); resetting store") }
+                runCatching { context.deleteSharedPreferences(SECURE_PREFS_NAME) }
+                openEncryptedPrefs(context)
+            }.getOrElse { secondErr ->
+                // Fail closed: never read/write access or refresh tokens from plaintext SharedPreferences.
+                runCatching { Log.e("SessionStore", "Encrypted prefs unavailable (${secondErr.javaClass.simpleName}); using ephemeral in-memory session") }
+                return EphemeralSharedPreferences()
             }
             migrateLegacyPrefs(legacy, secure)
             return secure
+        }
+
+        private class EphemeralSharedPreferences : SharedPreferences {
+            private val lock = Any()
+            private val data = mutableMapOf<String, Any?>()
+            private val listeners = mutableSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
+
+            override fun getAll(): MutableMap<String, *> = synchronized(lock) { HashMap(data) }
+            override fun getString(key: String?, defValue: String?): String? = synchronized(lock) { (data[key] as? String) ?: defValue }
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = synchronized(lock) {
+                @Suppress("UNCHECKED_CAST")
+                (data[key] as? Set<String>)?.toMutableSet() ?: defValues
+            }
+            override fun getInt(key: String?, defValue: Int): Int = synchronized(lock) { (data[key] as? Int) ?: defValue }
+            override fun getLong(key: String?, defValue: Long): Long = synchronized(lock) { (data[key] as? Long) ?: defValue }
+            override fun getFloat(key: String?, defValue: Float): Float = synchronized(lock) { (data[key] as? Float) ?: defValue }
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = synchronized(lock) { (data[key] as? Boolean) ?: defValue }
+            override fun contains(key: String?): Boolean = synchronized(lock) { data.containsKey(key) }
+            override fun edit(): SharedPreferences.Editor = EditorImpl()
+            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+                if (listener != null) synchronized(lock) { listeners.add(listener) }
+            }
+            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+                if (listener != null) synchronized(lock) { listeners.remove(listener) }
+            }
+
+            private inner class EditorImpl : SharedPreferences.Editor {
+                private val pending = mutableMapOf<String, Any?>()
+                private val removals = mutableSetOf<String>()
+                private var clearAll = false
+
+                override fun putString(key: String, value: String?): SharedPreferences.Editor = apply {
+                    if (value == null) removals.add(key) else pending[key] = value
+                }
+                override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+                    if (values == null) removals.add(key) else pending[key] = HashSet(values)
+                }
+                override fun putInt(key: String, value: Int): SharedPreferences.Editor = apply { pending[key] = value }
+                override fun putLong(key: String, value: Long): SharedPreferences.Editor = apply { pending[key] = value }
+                override fun putFloat(key: String, value: Float): SharedPreferences.Editor = apply { pending[key] = value }
+                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = apply { pending[key] = value }
+                override fun remove(key: String): SharedPreferences.Editor = apply { removals.add(key); pending.remove(key) }
+                override fun clear(): SharedPreferences.Editor = apply { clearAll = true; pending.clear(); removals.clear() }
+                override fun commit(): Boolean {
+                    apply()
+                    return true
+                }
+                override fun apply() {
+                    val changedKeys: List<String>
+                    val snapshotListeners: List<SharedPreferences.OnSharedPreferenceChangeListener>
+                    synchronized(lock) {
+                        changedKeys = mutableListOf()
+                        if (clearAll) {
+                            changedKeys.addAll(data.keys)
+                            data.clear()
+                        }
+                        for (k in removals) {
+                            if (data.remove(k) != null || clearAll) changedKeys.add(k)
+                        }
+                        for ((k, v) in pending) {
+                            data[k] = v
+                            changedKeys.add(k)
+                        }
+                        snapshotListeners = listeners.toList()
+                    }
+                    for (listener in snapshotListeners) {
+                        for (k in changedKeys) {
+                            listener.onSharedPreferenceChanged(this@EphemeralSharedPreferences, k)
+                        }
+                    }
+                }
+            }
         }
 
         internal fun migrateLegacyPrefs(

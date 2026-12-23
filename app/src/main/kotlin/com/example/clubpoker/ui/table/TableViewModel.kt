@@ -29,6 +29,7 @@ import com.example.clubpoker.ui.billing.formatCredits
 import com.example.clubpoker.ui.billing.normalizePromoCodeInput
 import com.example.clubpoker.ui.billing.resolvePurchaseMode
 import com.example.clubpoker.ui.billing.validatePromoCodeInput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -74,7 +75,7 @@ class TableViewModel(
                 mgr.currentAccessToken()
             }
         } else {
-            session.accessToken
+            currentToken()
         }
     }
 
@@ -110,10 +111,94 @@ class TableViewModel(
     private val actionBadgeJobs = mutableMapOf<Int, Job>()
     private val refillIdempotencyTracker = TopUpIdempotencyTracker()
     private val seedCeremonyResponder = SeedCeremonyResponder()
+    private var statsEnabled: Boolean = false
+    private var lastHudHandId: Long = -1L
+    private var hudRefreshJob: Job? = null
 
     fun applyRemoteConfig(config: com.example.clubpoker.data.RemoteConfig) {
         ws.applyRemoteConfig(config)
+        val wasEnabled = statsEnabled
+        statsEnabled = config.stats.enabled
+        if (!wasEnabled && statsEnabled) {
+            refreshTableHud()
+        } else if (!statsEnabled && _uiState.value.tableHud != null) {
+            _uiState.update { it.copy(tableHud = null) }
+        }
     }
+
+    fun refreshTableHud() {
+        if (!statsEnabled) return
+        val st = _uiState.value
+        val target = st.numericTableId?.toString() ?: st.tableIdOrCode.takeIf { it.isNotBlank() } ?: return
+        hudRefreshJob?.cancel()
+        hudRefreshJob = viewModelScope.launch {
+            api.getTableHud(session.serverUrl, currentToken(), target)
+                .onSuccess { hud ->
+                    _uiState.update { cur -> cur.copy(tableHud = hud) }
+                }
+        }
+    }
+
+    fun updatePlayerNoteInHud(targetUserId: Long, note: com.example.clubpoker.data.PlayerNote) {
+        _uiState.update { st ->
+            val hud = st.tableHud ?: return@update st
+            val updatedPlayers = hud.players.map { p ->
+                if (p.userId == targetUserId) p.copy(note = note) else p
+            }
+            st.copy(tableHud = hud.copy(players = updatedPlayers))
+        }
+    }
+
+    suspend fun getStatsEntitlement(): Result<com.example.clubpoker.data.StatsEntitlement> =
+        api.getStatsEntitlement(session.serverUrl, currentToken())
+
+    suspend fun getWalletCentiCredits(): Result<Long> =
+        api.getWalletCentiCredits(session.serverUrl, currentToken()).also { res ->
+            res.onSuccess { balance ->
+                _uiState.update { st -> st.copy(refillWalletCenti = balance) }
+            }
+        }
+
+    suspend fun startStatsTrial(): Result<com.example.clubpoker.data.TrialActivationResponse> =
+        api.startStatsTrial(session.serverUrl, currentToken()).also { res ->
+            if (res.isSuccess) refreshTableHud()
+        }
+
+    suspend fun redeemStatsPass(
+        passKind: String,
+        idempotencyKey: String,
+    ): Result<com.example.clubpoker.data.RedeemStatsPassResponse> =
+        api.redeemStatsPass(session.serverUrl, currentToken(), passKind, idempotencyKey).also { res ->
+            res.onSuccess { redeemed ->
+                _uiState.update { st -> st.copy(refillWalletCenti = redeemed.balanceAfterCenti) }
+                refreshTableHud()
+            }
+        }
+
+    suspend fun getOpponentIntel(
+        targetUserId: Long,
+        clubId: Long?,
+        variant: String?,
+    ): Result<com.example.clubpoker.data.OpponentIntelResponse> =
+        api.getPlayerIntel(session.serverUrl, currentToken(), targetUserId, clubId, variant)
+
+    suspend fun saveOpponentNote(
+        targetUserId: Long,
+        colorTag: String,
+        noteText: String?,
+    ): Result<com.example.clubpoker.data.UpsertNoteResponse> =
+        api.savePlayerNote(session.serverUrl, currentToken(), targetUserId, colorTag, noteText).also { res ->
+            res.onSuccess { saved ->
+                updatePlayerNoteInHud(
+                    targetUserId,
+                    com.example.clubpoker.data.PlayerNote(
+                        colorTag = saved.colorTag,
+                        noteText = saved.noteText,
+                        updatedAtMs = saved.updatedAtMs,
+                    ),
+                )
+            }
+        }
 
     init {
         viewModelScope.launch {
@@ -170,12 +255,18 @@ class TableViewModel(
                 }
                 val prevBanner = _uiState.value.noticeBanner
                 val prevNumericId = _uiState.value.numericTableId
+                val prevHandId = _uiState.value.handId
                 val prevPreviewId = _uiState.value.latestChatPreview?.id
                 _uiState.update { TableStateReducer.reduce(it, env) }
                 val after = _uiState.value
                 val resolvedId = after.numericTableId
                 if (resolvedId != null && prevNumericId == null) {
                     onResolvedTableInfo(resolvedId, after.tableName, after.roomCode)
+                    if (statsEnabled) refreshTableHud()
+                }
+                if (statsEnabled && after.handId > 0L && after.handId != prevHandId && after.handId != lastHudHandId) {
+                    lastHudHandId = after.handId
+                    refreshTableHud()
                 }
                 if (after.tableTerminated) {
                     ws.disconnect()
@@ -279,14 +370,14 @@ class TableViewModel(
         }
         startCountdownTicker()
         loadTableMetadata()
-        val initialJwt = api.sessionManagerOrNull()?.currentAccessToken() ?: session.accessToken
+        val initialJwt = currentToken()
         ws.connect(session.serverUrl, tableIdOrCode, initialJwt, wsTokenProvider)
     }
 
     private fun loadTableMetadata() {
         val idOrCode = _uiState.value.tableIdOrCode
         viewModelScope.launch {
-            api.getTableView(session.serverUrl, session.accessToken, idOrCode)
+            api.getTableView(session.serverUrl, currentToken(), idOrCode)
                 .onSuccess { detail ->
                     val resolvedName = detail.tableName.ifBlank { _uiState.value.tableName }
                     _uiState.update { st ->
@@ -315,6 +406,9 @@ class TableViewModel(
                     }
                     if ((detail.isTournamentMode || detail.tournamentId != null) && detail.clubId != null && detail.tournamentId != null) {
                         refreshTournamentLobby(detail.clubId, detail.tournamentId)
+                    }
+                    if (statsEnabled) {
+                        refreshTableHud()
                     }
                 }
                 .onFailure { err ->
@@ -408,6 +502,30 @@ class TableViewModel(
 
     fun dismissTournamentFinished() {
         _uiState.update { it.copy(tournamentFinishedEvent = null) }
+    }
+
+    fun joinClubFromTournament(clubId: Long, tournamentId: Long) {
+        viewModelScope.launch {
+            api.joinClubFromTournament(session.serverUrl, currentToken(), clubId, tournamentId)
+                .onSuccess { summary ->
+                    val norm = if (summary.status.equals("Active", ignoreCase = true)) "active" else "pending"
+                    _uiState.update { cur ->
+                        cur.copy(
+                            tournamentClubMembershipStatus = norm,
+                            noticeBanner = if (norm == "active") {
+                                "Welcome to ${summary.name}!"
+                            } else {
+                                "Join request sent to ${summary.name}."
+                            },
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { cur ->
+                        cur.copy(noticeBanner = err.userFriendlyMessage("Unable to join club"))
+                    }
+                }
+        }
     }
 
     fun tournamentReenter() {
@@ -551,7 +669,7 @@ class TableViewModel(
 
     fun standUp() {
         viewModelScope.launch {
-            api.standUp(session.serverUrl, session.accessToken, _uiState.value.tableIdOrCode)
+            api.standUp(session.serverUrl, currentToken(), _uiState.value.tableIdOrCode)
                 .onFailure { err ->
                     showTransientNotice(err.userFriendlyMessage("Failed to stand up"))
                 }
@@ -580,7 +698,7 @@ class TableViewModel(
 
     fun toggleSitOut(sittingOut: Boolean) {
         viewModelScope.launch {
-            api.setSitOut(session.serverUrl, session.accessToken, _uiState.value.tableIdOrCode, sittingOut)
+            api.setSitOut(session.serverUrl, currentToken(), _uiState.value.tableIdOrCode, sittingOut)
                 .onFailure { err ->
                     showTransientNotice(err.userFriendlyMessage("Failed to update sit-out"))
                 }
@@ -589,7 +707,7 @@ class TableViewModel(
 
     fun startHand() {
         viewModelScope.launch {
-            api.startHand(session.serverUrl, session.accessToken, _uiState.value.tableIdOrCode)
+            api.startHand(session.serverUrl, currentToken(), _uiState.value.tableIdOrCode)
                 .onFailure { err ->
                     showTransientNotice(err.userFriendlyMessage("Could not start hand"))
                 }
@@ -749,7 +867,7 @@ class TableViewModel(
 
     fun loadBlockedUsers() {
         viewModelScope.launch {
-            api.listBlockedUsers(session.serverUrl, session.accessToken)
+            api.listBlockedUsers(session.serverUrl, currentToken())
                 .onSuccess { ids -> _blockedUserIds.value = ids.toSet() }
         }
     }
@@ -757,7 +875,7 @@ class TableViewModel(
     fun blockUser(targetUserId: Long) {
         if (targetUserId <= 0L || targetUserId == session.userId) return
         viewModelScope.launch {
-            api.blockUser(session.serverUrl, session.accessToken, targetUserId)
+            api.blockUser(session.serverUrl, currentToken(), targetUserId)
                 .onSuccess {
                     _blockedUserIds.update { it + targetUserId }
                     if (_uiState.value.latestChatPreview?.senderUserId == targetUserId) {
@@ -771,7 +889,7 @@ class TableViewModel(
         val targets = _blockedUserIds.value.toList()
         viewModelScope.launch {
             targets.forEach { uid ->
-                api.unblockUser(session.serverUrl, session.accessToken, uid)
+                api.unblockUser(session.serverUrl, currentToken(), uid)
             }
             _blockedUserIds.value = emptySet()
         }
@@ -781,7 +899,7 @@ class TableViewModel(
         viewModelScope.launch {
             api.submitAbuseReport(
                 baseUrl = session.serverUrl,
-                authJwt = session.accessToken,
+                authJwt = currentToken(),
                 targetUserId = item.senderUserId,
                 tableId = _uiState.value.numericTableId,
                 category = "abusive_chat",
@@ -836,8 +954,8 @@ class TableViewModel(
             _uiState.update { it.copy(refillLoading = true, refillError = null) }
             try {
                 val (catalogRes, walletRes) = coroutineScope {
-                    val cat = async { api.getBillingCatalog(session.serverUrl, session.accessToken) }
-                    val wal = async { api.getWallet(session.serverUrl, session.accessToken) }
+                    val cat = async { api.getBillingCatalog(session.serverUrl, currentToken()) }
+                    val wal = async { api.getWallet(session.serverUrl, currentToken()) }
                     cat.await() to wal.await()
                 }
                 val errMsg = catalogRes.exceptionOrNull()?.message
@@ -850,6 +968,8 @@ class TableViewModel(
                         refillError = errMsg?.let { formatBillingErrorMessage(it) },
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _uiState.update { st ->
                     st.copy(
@@ -943,7 +1063,7 @@ class TableViewModel(
         val idempotencyKey = refillIdempotencyTracker.keyForAttempt(pack.sku)
         api.purchaseCreditPack(
             serverUrl = session.serverUrl,
-            token = session.accessToken,
+            token = currentToken(),
             productSku = pack.sku,
             idempotencyKey = idempotencyKey,
         ).onSuccess { res ->
@@ -978,7 +1098,7 @@ class TableViewModel(
             _uiState.update { it.copy(refillSubmitting = true, refillError = null) }
             api.redeemPromoCode(
                 serverUrl = session.serverUrl,
-                token = session.accessToken,
+                token = currentToken(),
                 code = normalized,
             ).onSuccess { res ->
                 val msg = "Redeemed ${res.code}: +${formatCredits(res.creditedCentiCredits)} cr • Balance: ${formatCredits(res.newBalanceCentiCredits)} cr"
@@ -1159,7 +1279,7 @@ class TableViewModel(
         ws.disconnect()
         onTableUnavailable()
         viewModelScope.launch {
-            api.terminateTable(session.serverUrl, session.accessToken, target)
+            api.terminateTable(session.serverUrl, currentToken(), target)
         }
     }
 
@@ -1171,7 +1291,7 @@ class TableViewModel(
     fun terminateTable(onTerminated: () -> Unit) {
         val target = _uiState.value.numericTableId?.toString() ?: _uiState.value.tableIdOrCode
         viewModelScope.launch {
-            api.terminateTable(session.serverUrl, session.accessToken, target)
+            api.terminateTable(session.serverUrl, currentToken(), target)
                 .onSuccess { resp ->
                     if (resp.terminated) {
                         ws.disconnect()
@@ -1215,7 +1335,7 @@ class TableViewModel(
         viewModelScope.launch {
             val res = api.updateTableRules(
                 serverUrl = session.serverUrl,
-                token = session.accessToken,
+                token = currentToken(),
                 tableIdOrCode = target,
                 variant = variant,
                 smallBlind = smallBlind,

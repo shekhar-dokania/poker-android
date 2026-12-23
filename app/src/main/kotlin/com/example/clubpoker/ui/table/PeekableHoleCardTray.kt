@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -643,7 +644,7 @@ fun PeekableHoleCardTray(
     }
 
     Box(
-        modifier = modifier,
+        modifier = modifier.testTag("hole_cards_tray"),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(

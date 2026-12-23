@@ -13,6 +13,7 @@ import com.example.clubpoker.data.MiniJson
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.optObjOrNull
 import com.example.clubpoker.data.optStringOrNull
+import com.example.clubpoker.data.runSuspendCatching
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -324,7 +325,7 @@ class DefaultSocialAuthClient(
     override suspend fun signInWithGoogle(
         serverUrl: String,
         providers: AuthProvidersResponse,
-    ): Result<AuthResponse> = runCatching {
+    ): Result<AuthResponse> = runSuspendCatching {
         val rawNonce = PkceAuthHelper.generateNonce()
         val credentialClientId = providers.google.clientId?.trim()?.takeIf { it.isNotEmpty() }
             ?: BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
@@ -333,7 +334,7 @@ class DefaultSocialAuthClient(
             val credRes = credentialGoogleSignIn(credentialClientId, rawNonce)
             if (credRes.isSuccess) {
                 val payload = credRes.getOrThrow()
-                return@runCatching api.googleSignIn(
+                return@runSuspendCatching api.googleSignIn(
                     baseUrl = serverUrl,
                     idToken = payload.idToken,
                     displayName = payload.displayName,
@@ -352,7 +353,7 @@ class DefaultSocialAuthClient(
                 ?: error("Google Web Client ID is not configured.")
             val redirectUri = providers.google.redirectUri?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "${serverUrl.trimEnd('/')}/v1/auth/google/callback"
-            return@runCatching launchGooglePkceFlow(
+            return@runSuspendCatching launchGooglePkceFlow(
                 serverUrl = serverUrl,
                 clientId = pkceClientId,
                 redirectUri = redirectUri,
@@ -368,7 +369,7 @@ class DefaultSocialAuthClient(
                 )
             val redirectUri = providers.google.redirectUri?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "${serverUrl.trimEnd('/')}/v1/auth/google/callback"
-            return@runCatching launchGooglePkceFlow(
+            return@runSuspendCatching launchGooglePkceFlow(
                 serverUrl = serverUrl,
                 clientId = pkceClientId,
                 redirectUri = redirectUri,
@@ -414,7 +415,7 @@ class DefaultSocialAuthClient(
     override suspend fun signInWithApple(
         serverUrl: String,
         providers: AuthProvidersResponse,
-    ): Result<AuthResponse> = runCatching {
+    ): Result<AuthResponse> = runSuspendCatching {
         val serviceId = providers.apple.serviceId?.trim()?.takeIf { it.isNotEmpty() }
             ?: error("Sign in with Apple is not configured on this server.")
         val redirectUri = providers.apple.redirectUri?.trim()?.takeIf { it.isNotEmpty() }
@@ -452,7 +453,7 @@ class DefaultSocialAuthClient(
     override suspend fun signInWithFacebook(
         serverUrl: String,
         providers: AuthProvidersResponse,
-    ): Result<AuthResponse> = runCatching {
+    ): Result<AuthResponse> = runSuspendCatching {
         val appId = providers.facebook.appId?.trim()?.takeIf { it.isNotEmpty() }
             ?: error("Facebook Login is not configured on this server.")
         val redirectUri = providers.facebook.redirectUri?.trim()?.takeIf { it.isNotEmpty() }

@@ -125,6 +125,19 @@ data class RemoteTournamentsConfig(
     val maxTablesPerTournament: Int = 10,
 )
 
+data class RemoteStatsConfig(
+    val enabled: Boolean = false,
+    val opponentHudEnabled: Boolean = true,
+    val minHandsForArchetype: Int = 30,
+    val minHandsForReliable: Int = 100,
+    val proTrialDays: Int = 7,
+    val creditPass24hCostCenti: Long = 200L,
+    val creditPass7dCostCenti: Long = 500L,
+    val creditPass30dCostCenti: Long = 1500L,
+    val proMonthlySku: String = "",
+    val proAnnualSku: String = "",
+)
+
 data class GrievanceCategoryOption(
     val id: String,
     val label: String,
@@ -166,6 +179,7 @@ data class RemoteConfig(
     val quickSeat: RemoteQuickSeatConfig = RemoteQuickSeatConfig(),
     val tables: RemoteTablesConfig = RemoteTablesConfig(),
     val tournaments: RemoteTournamentsConfig = RemoteTournamentsConfig(),
+    val stats: RemoteStatsConfig = RemoteStatsConfig(),
     val limits: RemoteLimitsConfig = RemoteLimitsConfig(),
 ) {
     companion object {
@@ -440,6 +454,24 @@ fun parseRemoteConfig(rawJson: String): RemoteConfig? = runCatching {
         )
     } else d.tournaments
 
+    val statsObj = root.optObjOrNull("stats")
+    val stats = if (statsObj != null) {
+        val minArchetype = (statsObj.optIntOrNull("min_hands_for_archetype") ?: d.stats.minHandsForArchetype).coerceIn(1, 5000)
+        val minReliable = (statsObj.optIntOrNull("min_hands_for_reliable") ?: d.stats.minHandsForReliable).coerceAtLeast(minArchetype)
+        RemoteStatsConfig(
+            enabled = statsObj.optBool("enabled", d.stats.enabled),
+            opponentHudEnabled = statsObj.optBool("opponent_hud_enabled", d.stats.opponentHudEnabled),
+            minHandsForArchetype = minArchetype,
+            minHandsForReliable = minReliable,
+            proTrialDays = (statsObj.optIntOrNull("pro_trial_days") ?: d.stats.proTrialDays).coerceIn(1, 90),
+            creditPass24hCostCenti = (statsObj.optLongOrNull("credit_pass_24h_cost_centi") ?: d.stats.creditPass24hCostCenti).coerceAtLeast(0L),
+            creditPass7dCostCenti = (statsObj.optLongOrNull("credit_pass_7d_cost_centi") ?: d.stats.creditPass7dCostCenti).coerceAtLeast(0L),
+            creditPass30dCostCenti = (statsObj.optLongOrNull("credit_pass_30d_cost_centi") ?: d.stats.creditPass30dCostCenti).coerceAtLeast(0L),
+            proMonthlySku = statsObj.optString("pro_monthly_sku", d.stats.proMonthlySku).trim(),
+            proAnnualSku = statsObj.optString("pro_annual_sku", d.stats.proAnnualSku).trim(),
+        )
+    } else d.stats
+
     RemoteConfig(
         schemaVersion = root.optIntOrNull("schema_version") ?: d.schemaVersion,
         configVersion = root.optLongOrNull("config_version") ?: d.configVersion,
@@ -452,6 +484,7 @@ fun parseRemoteConfig(rawJson: String): RemoteConfig? = runCatching {
         quickSeat = quickSeat,
         tables = tables,
         tournaments = tournaments,
+        stats = stats,
         limits = limits,
     )
 }.getOrNull()

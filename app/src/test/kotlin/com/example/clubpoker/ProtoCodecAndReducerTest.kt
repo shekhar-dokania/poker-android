@@ -1993,4 +1993,42 @@ class ProtoCodecAndReducerTest {
         assertEquals("Nice hand!", showdown.first())
         assertEquals(showdown.toSet().size, showdown.size)
     }
+
+    @Test
+    fun decodeServerEnvelopeSkipsHugeUnknownLengthPrefixedFieldWithoutOverflow() {
+        fun encodeVarint(value: Long): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            var v = value
+            while (true) {
+                if ((v and 0x7FL.inv()) == 0L) {
+                    out.write(v.toInt())
+                    break
+                } else {
+                    out.write(((v.toInt() and 0x7F) or 0x80))
+                    v = v ushr 7
+                }
+            }
+            return out.toByteArray()
+        }
+
+        // Field 1 = seq 42, followed by unknown field 15 (wire type 2 = WIRE_LEN) with huge length
+        val hugeLengths = listOf(
+            Int.MAX_VALUE.toLong(),
+            0x1_0000_0001L, // would wrap .toInt() to 1 if truncated before range check
+            -1L, // uint64::MAX
+        )
+        for (len in hugeLengths) {
+            val out = java.io.ByteArrayOutputStream()
+            out.write(0x08) // field 1, wire 0
+            out.write(42)
+            out.write((15 shl 3) or 2) // field 15, wire 2 (WIRE_LEN)
+            out.write(encodeVarint(len))
+            // Trailing bytes that must be skipped, not parsed as field 1
+            out.write(0x08)
+            out.write(99)
+
+            val env = ProtoCodec.decodeServerEnvelope(out.toByteArray())
+            assertEquals("Expected seq=42 without overflow for len=$len", 42L, env.serverSeq)
+        }
+    }
 }

@@ -23,19 +23,25 @@ class ClubPokerFirebaseMessagingService : FirebaseMessagingService() {
         ClubPokerPushManager.ensureNotificationChannels(applicationContext)
 
         val kind = message.data["kind"]
+        val notificationId = message.data["notification_id"]?.toLongOrNull()
         val clubId = message.data["club_id"]?.toLongOrNull()
         val tableId = message.data["table_id"]?.toLongOrNull()
+        val tournamentId = message.data["tournament_id"]?.toLongOrNull()
         val title = message.notification?.title ?: message.data["title"] ?: "Ace Kicker"
         val body = message.notification?.body ?: message.data["body"] ?: "You have a new update."
 
         val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (!kind.isNullOrBlank()) putExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND, kind)
+            if (notificationId != null && notificationId > 0L) {
+                putExtra(ClubPokerPushManager.EXTRA_NOTIF_NOTIFICATION_ID, notificationId)
+            }
             if (clubId != null) putExtra(ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, clubId)
             if (tableId != null) putExtra(ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, tableId)
+            if (tournamentId != null) putExtra(ClubPokerPushManager.EXTRA_NOTIF_TOURNAMENT_ID, tournamentId)
         }
 
-        val requestCode = ((kind.hashCode() * 31) xor (clubId?.toInt() ?: 0) xor (tableId?.toInt() ?: 0))
+        val requestCode = ((kind.hashCode() * 31) xor (clubId?.toInt() ?: 0) xor (tableId?.toInt() ?: 0) xor (tournamentId?.toInt() ?: 0))
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
             requestCode,
@@ -45,7 +51,7 @@ class ClubPokerFirebaseMessagingService : FirebaseMessagingService() {
 
         val channelId = ClubPokerPushManager.channelIdForKind(kind)
         val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_ace_kicker)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)

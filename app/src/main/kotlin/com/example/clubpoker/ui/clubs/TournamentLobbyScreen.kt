@@ -85,6 +85,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -136,7 +137,7 @@ private enum class TournamentLobbyTab(val label: String) {
     PLAYERS("Players"),
     TABLES("Tables"),
     BLINDS("Blinds"),
-    PAYOUTS("Payouts"),
+    PAYOUTS("Prizes"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,6 +149,9 @@ fun TournamentLobbyScreen(
     clubName: String,
     tournamentId: Long,
     isAdminOrManager: Boolean = false,
+    inviteCode: String? = null,
+    initialOpenPlayers: Boolean = false,
+    refreshNonce: Long = 0L,
     onOpenTable: (tableId: Long, tableName: String) -> Unit,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit,
     onBack: () -> Unit,
@@ -159,7 +163,9 @@ fun TournamentLobbyScreen(
 
     var lobby by remember { mutableStateOf<TournamentLobbyResponse?>(null) }
     var results by remember { mutableStateOf<TournamentResultsResponse?>(null) }
-    var selectedTab by remember { mutableStateOf(TournamentLobbyTab.OVERVIEW) }
+    var selectedTab by remember(tournamentId) {
+        mutableStateOf(if (initialOpenPlayers) TournamentLobbyTab.PLAYERS else TournamentLobbyTab.OVERVIEW)
+    }
     var loading by remember { mutableStateOf(false) }
     var actionBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -174,6 +180,8 @@ fun TournamentLobbyScreen(
     var breakDurationMins by remember { mutableIntStateOf(5) }
     var showCancelDialog by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<TournamentStanding?>(null) }
+    var showClubInviteModal by remember { mutableStateOf(false) }
+    var joiningClub by remember { mutableStateOf(false) }
 
     val wsClient = remember(tournamentId) { TournamentLobbyWsClient(scope, api.httpClient) }
 
@@ -189,7 +197,7 @@ fun TournamentLobbyScreen(
         scope.launch {
             if (!silent) loading = true
             if (!silent) errorMessage = null
-            api.getTournamentLobby(session.serverUrl, session.accessToken, clubId, tournamentId)
+            api.getTournamentLobby(session.serverUrl, session.accessToken, clubId, tournamentId, inviteCode)
                 .onSuccess { resp ->
                     lobby = resp
                     displayRemainingMs = resp.levelRemainingMs
@@ -202,13 +210,69 @@ fun TournamentLobbyScreen(
         }
     }
 
-    LaunchedEffect(clubId, tournamentId, session.serverUrl, session.accessToken) {
+    fun shareInviteLink(targetLobby: TournamentLobbyResponse) {
+        val url = targetLobby.inviteUrl ?: return
+        val hostClub = targetLobby.clubName ?: clubName
+        val variantLabel = formatTournamentVariantLabel(targetLobby.config.variant)
+        val stackTxt = nf.format(targetLobby.config.startingStack)
+        val text = buildString {
+            appendLine("🃏 ${targetLobby.name}")
+            appendLine("Hosted by $hostClub • $variantLabel ${targetLobby.config.tableSize}-Max • $stackTxt starting chips")
+            appendLine()
+            appendLine("Seats are open — tap to jump in on Ace Kicker:")
+            append(url)
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, targetLobby.name)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share Tournament Invite"))
+        }
+    }
+
+    fun requestJoinClubFromTournament() {
+        if (joiningClub) return
+        joiningClub = true
+        errorMessage = null
+        val displayClub = lobby?.clubName ?: clubName
+        scope.launch {
+            api.joinClubFromTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                .onSuccess { summary ->
+                    joiningClub = false
+                    showClubInviteModal = false
+                    val normStatus = if (summary.status.equals("Active", ignoreCase = true)) "active" else "pending"
+                    lobby = lobby?.copy(clubMembershipStatus = normStatus)
+                    statusNotice = if (normStatus == "active") {
+                        "Welcome to $displayClub! You'll get alerts for future tournaments."
+                    } else {
+                        "Join request sent to $displayClub — awaiting host approval."
+                    }
+                }
+                .onFailure { err ->
+                    joiningClub = false
+                    errorMessage = err.userFriendlyMessage("Unable to join club")
+                }
+        }
+    }
+
+    LaunchedEffect(clubId, tournamentId, session.serverUrl, session.accessToken, inviteCode) {
         refreshLobby()
     }
 
+    LaunchedEffect(initialOpenPlayers, refreshNonce) {
+        if (initialOpenPlayers) {
+            selectedTab = TournamentLobbyTab.PLAYERS
+        }
+        if (refreshNonce > 0L) {
+            refreshLobby(silent = lobby != null)
+        }
+    }
+
     // Authenticated lobby observer WS
-    DisposableEffect(session.serverUrl, session.accessToken, tournamentId) {
-        wsClient.connect(session.serverUrl, tournamentId, session.accessToken)
+    DisposableEffect(session.serverUrl, session.accessToken, tournamentId, inviteCode) {
+        wsClient.connect(session.serverUrl, tournamentId, session.accessToken, inviteCode)
         onDispose { wsClient.disconnect() }
     }
 
@@ -216,12 +280,24 @@ fun TournamentLobbyScreen(
         wsClient.events.collect { env ->
             when (val ev = env.event) {
                 is TournamentWsEvent.HudUpdate -> {
+                    val currentLobbySnap = lobby
+                    val isDir = currentLobbySnap?.isDirector ?: isAdminOrManager
+                    val wasPending = currentLobbySnap?.myEntry?.status == TournamentEntryStatus.PENDING
+                    val currentPendingCount = currentLobbySnap?.standings?.count { it.status == TournamentEntryStatus.PENDING } ?: 0
+                    val pendingChanged = (ev.pendingEntries != null && ev.pendingEntries != currentPendingCount) ||
+                        (ev.pendingEntries == null && isDir && ev.status == TournamentStatus.REGISTERING)
+                    val rosterOrStateChanged = currentLobbySnap != null && (
+                        ev.totalEntries != currentLobbySnap.totalEntries ||
+                            ev.playersRemaining != currentLobbySnap.playersRemaining ||
+                            ev.status != currentLobbySnap.status ||
+                            ev.lateRegClosed != currentLobbySnap.lateRegClosed
+                        )
                     displayRemainingMs = ev.levelRemainingMs
-                    lobby = lobby?.copy(
+                    lobby = currentLobbySnap?.copy(
                         status = ev.status,
                         currentLevelIdx = ev.currentLevelIdx,
                         levelRemainingMs = ev.levelRemainingMs,
-                        currentBlinds = lobby!!.currentBlinds.copy(
+                        currentBlinds = currentLobbySnap.currentBlinds.copy(
                             level = ev.currentLevel,
                             smallBlind = ev.smallBlind,
                             bigBlind = ev.bigBlind,
@@ -235,6 +311,9 @@ fun TournamentLobbyScreen(
                         totalEntries = ev.totalEntries,
                         avgStack = ev.avgStack,
                     )
+                    if (wasPending || pendingChanged || rosterOrStateChanged) {
+                        refreshLobby(silent = true)
+                    }
                 }
                 is TournamentWsEvent.Announcement -> {
                     if (ev.message.isNotBlank()) announcementBanner = "Director: ${ev.message}"
@@ -285,8 +364,12 @@ fun TournamentLobbyScreen(
                     actionBusy = false
                     loadResultsIfNeeded(updated.status)
                     val seatedTableId = updated.myEntry?.takeIf { it.status == TournamentEntryStatus.SEATED }?.tableId
-                    if (label.startsWith("Registered") && updated.status.isLive && seatedTableId != null) {
-                        onOpenTable(seatedTableId, updated.name)
+                    if (label.startsWith("Registered")) {
+                        if (updated.clubMembershipStatus == "none") {
+                            showClubInviteModal = true
+                        } else if (updated.status.isLive && seatedTableId != null) {
+                            onOpenTable(seatedTableId, updated.name)
+                        }
                     }
                 }
                 .onFailure { err ->
@@ -332,10 +415,11 @@ fun TournamentLobbyScreen(
     }
 
     fun shareResultsText(res: TournamentResultsResponse) {
+        val shareUrl = lobby?.takeIf { it.allowGuestLink }?.inviteUrl?.takeIf { it.isNotBlank() }
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "${res.name} Results")
-            putExtra(Intent.EXTRA_TEXT, formatTournamentResultsShareText(res))
+            putExtra(Intent.EXTRA_TEXT, formatTournamentResultsShareText(res, shareUrl = shareUrl))
         }
         try {
             context.startActivity(Intent.createChooser(sendIntent, "Share Tournament Results"))
@@ -422,8 +506,10 @@ fun TournamentLobbyScreen(
                             )
                             currentLobby?.let { TournamentStatusPill(it.status) }
                         }
+                        val resolvedClubName = currentLobby?.clubName ?: clubName
+                        val memberSuffix = currentLobby?.clubMemberCount?.takeIf { it > 0 }?.let { " • $it members" }.orEmpty()
                         Text(
-                            text = clubName,
+                            text = "Hosted by $resolvedClubName$memberSuffix",
                             style = MaterialTheme.typography.labelSmall,
                             color = PokerColors.Gold,
                             maxLines = 1,
@@ -435,6 +521,15 @@ fun TournamentLobbyScreen(
                     if (currentLobby?.status == TournamentStatus.FINISHED && res != null) {
                         IconButton(onClick = { shareResultsText(res) }) {
                             Icon(Icons.Default.Share, contentDescription = "Share Results", tint = PokerColors.Gold)
+                        }
+                    } else if (
+                        currentLobby != null &&
+                        currentLobby.allowGuestLink &&
+                        !currentLobby.inviteUrl.isNullOrBlank() &&
+                        (effectiveIsDirector || currentLobby.myEntry != null)
+                    ) {
+                        IconButton(onClick = { shareInviteLink(currentLobby) }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share Invite Link", tint = PokerColors.Gold)
                         }
                     }
                     IconButton(onClick = { refreshLobby() }, enabled = !loading) {
@@ -528,7 +623,7 @@ fun TournamentLobbyScreen(
                                 nf = nf,
                                 onRegister = {
                                     runPlayerAction("Registered for ${currentLobby.name}") {
-                                        api.registerTournament(session.serverUrl, session.accessToken, clubId, tournamentId)
+                                        api.registerTournament(session.serverUrl, session.accessToken, clubId, tournamentId, inviteCode)
                                     }
                                 },
                                 onUnregister = {
@@ -559,6 +654,80 @@ fun TournamentLobbyScreen(
                                 },
                             )
 
+                            // Persistent Club Recruitment Banner for Guest Players
+                            val memStatus = currentLobby.clubMembershipStatus
+                            val hostName = currentLobby.clubName ?: clubName
+                            if (memStatus == "none") {
+                                val canJoinClubNow = currentLobby.myEntry != null
+                                Surface(
+                                    color = Color(0xFF132C24),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Guest Invite • Join $hostName",
+                                                color = PokerColors.Gold,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(
+                                                if (canJoinClubNow) {
+                                                    "Get notified for future tournaments & club games."
+                                                } else {
+                                                    "Register for this tournament first to join $hostName."
+                                                },
+                                                color = PokerColors.TextMuted,
+                                                fontSize = 11.sp,
+                                            )
+                                        }
+                                        if (canJoinClubNow) {
+                                            Button(
+                                                enabled = !joiningClub,
+                                                onClick = { requestJoinClubFromTournament() },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = PokerColors.Gold,
+                                                    contentColor = Color(0xFF1A1304),
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(32.dp),
+                                            ) {
+                                                Text(
+                                                    if (currentLobby.clubAutoApprove) "Join" else "Request",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (memStatus == "pending") {
+                                Surface(
+                                    color = PokerColors.SurfaceDark,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "Join request sent to $hostName — awaiting host approval.",
+                                        color = PokerColors.TextMuted,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+
+                            val pendingCount = remember(currentLobby.standings) {
+                                currentLobby.standings.count { it.status == TournamentEntryStatus.PENDING }
+                            }
+                            val showPendingAlert = effectiveIsDirector && !currentLobby.status.isTerminal && pendingCount > 0
+
                             // Director Controls Bar (Owners & Managers ONLY)
                             if (effectiveIsDirector && !currentLobby.status.isTerminal) {
                                 DirectorControlsBar(
@@ -577,7 +746,44 @@ fun TournamentLobbyScreen(
                                     onOpenCancel = { showCancelDialog = true },
                                 )
                             }
+
+                            if (showPendingAlert && selectedTab != TournamentLobbyTab.PLAYERS) {
+                                Surface(
+                                    color = PokerColors.SignalFair.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, PokerColors.SignalFair.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedTab = TournamentLobbyTab.PLAYERS },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "$pendingCount pending registration ${if (pendingCount == 1) "request" else "requests"}",
+                                            color = PokerColors.SignalFair,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "Review →",
+                                            color = PokerColors.Gold,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
+
+                        val tabPendingCount = remember(currentLobby.standings) {
+                            currentLobby.standings.count { it.status == TournamentEntryStatus.PENDING }
+                        }
+                        val tabShowPendingAlert = effectiveIsDirector && !currentLobby.status.isTerminal && tabPendingCount > 0
 
                         // Workspace Tabs
                         Row(
@@ -596,6 +802,13 @@ fun TournamentLobbyScreen(
                                 Column(
                                     modifier = Modifier
                                         .clickable { selectedTab = tab }
+                                        .then(
+                                            if (tab == TournamentLobbyTab.PLAYERS) {
+                                                Modifier.testTag("tourney_players_tab")
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -623,6 +836,19 @@ fun TournamentLobbyScreen(
                                                     .padding(horizontal = 5.dp, vertical = 1.dp),
                                             )
                                         }
+                                        if (tab == TournamentLobbyTab.PLAYERS && tabShowPendingAlert) {
+                                            Text(
+                                                text = "$tabPendingCount pending",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(PokerColors.CrimsonFold)
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    .testTag("tourney_pending_badge"),
+                                            )
+                                        }
                                     }
                                     Box(
                                         modifier = Modifier
@@ -648,6 +874,18 @@ fun TournamentLobbyScreen(
                                 onApprove = { uid -> runDirectorAction(TournamentDirectorAction.APPROVE_ENTRY, "Entry approved", targetUserId = uid) },
                                 onReject = { uid -> runDirectorAction(TournamentDirectorAction.REJECT_ENTRY, "Entry rejected", targetUserId = uid) },
                                 onRemove = { st -> removeTarget = st },
+                                onApproveClubMember = { uid ->
+                                    scope.launch {
+                                        api.approveClubRequest(session.serverUrl, session.accessToken, clubId, uid)
+                                            .onSuccess {
+                                                statusNotice = "Player approved for ${lobby?.clubName ?: clubName}!"
+                                                refreshLobby(silent = true)
+                                            }
+                                            .onFailure { err ->
+                                                errorMessage = err.userFriendlyMessage("Failed to approve club request")
+                                            }
+                                    }
+                                },
                             )
                             TournamentLobbyTab.TABLES -> TablesTabContent(
                                 lobby = currentLobby,
@@ -715,6 +953,58 @@ fun TournamentLobbyScreen(
     }
 
     // Call Break Dialog
+    if (showClubInviteModal && currentLobby != null) {
+        val hostName = currentLobby.clubName ?: clubName
+        AlertDialog(
+            onDismissRequest = {
+                showClubInviteModal = false
+                val stTid = currentLobby.myEntry?.takeIf { it.status == TournamentEntryStatus.SEATED }?.tableId
+                if (currentLobby.status.isLive && stTid != null) onOpenTable(stTid, currentLobby.name)
+            },
+            containerColor = PokerColors.SurfaceDark,
+            title = {
+                Text(
+                    "You're In! Join $hostName",
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.Gold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "You're registered for ${currentLobby.name}. Join $hostName so you never miss future games:",
+                        color = PokerColors.TextPrimary,
+                        fontSize = 13.5.sp,
+                    )
+                    Text("• Push alerts when new tournaments open", color = PokerColors.TextMuted, fontSize = 12.5.sp)
+                    Text("• Access private club cash tables & leaderboards", color = PokerColors.TextMuted, fontSize = 12.5.sp)
+                    Text("• One-tap registration next time", color = PokerColors.TextMuted, fontSize = 12.5.sp)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !joiningClub,
+                    onClick = { requestJoinClubFromTournament() },
+                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                ) {
+                    Text(
+                        if (currentLobby.clubAutoApprove) "Join $hostName" else "Request to Join $hostName",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showClubInviteModal = false
+                        val stTid = currentLobby.myEntry?.takeIf { it.status == TournamentEntryStatus.SEATED }?.tableId
+                        if (currentLobby.status.isLive && stTid != null) onOpenTable(stTid, currentLobby.name)
+                    },
+                ) { Text("Maybe Later", color = PokerColors.TextMuted) }
+            },
+        )
+    }
+
     if (showBreakDialog) {
         AlertDialog(
             onDismissRequest = { showBreakDialog = false },
@@ -984,7 +1274,10 @@ private fun TournamentPrimaryCtaRow(
                     onClick = { onTakeSeat(me.tableId) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction, contentColor = Color.White),
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("tourney_enter_table_btn"),
                 ) {
                     Text("Take Seat${me.seatIdx?.let { " • Seat ${it + 1}" } ?: ""}", fontWeight = FontWeight.Bold)
                 }
@@ -1017,7 +1310,7 @@ private fun TournamentPrimaryCtaRow(
                         onClick = onUnregister,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.height(44.dp),
-                    ) { Text("Withdraw", color = PokerColors.TextMuted) }
+                    ) { Text("Cancel Request", color = PokerColors.TextMuted) }
                 }
             }
             me != null && me.status == TournamentEntryStatus.REGISTERED && lobby.status == TournamentStatus.REGISTERING -> {
@@ -1046,7 +1339,10 @@ private fun TournamentPrimaryCtaRow(
                         onClick = onRegister,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
-                        modifier = Modifier.weight(1f).height(44.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("tourney_register_btn"),
                     ) {
                         val label = if (lobby.status == TournamentStatus.REGISTERING) "Register" else "Late Register"
                         Text("$label • ${nf.format(lobby.config.buyinChips)} chips", fontWeight = FontWeight.Bold)
@@ -1274,6 +1570,7 @@ private fun PlayersTabContent(
     onApprove: (Long) -> Unit,
     onReject: (Long) -> Unit,
     onRemove: (TournamentStanding) -> Unit,
+    onApproveClubMember: (Long) -> Unit = {},
 ) {
     val q = query.trim().lowercase(Locale.US)
     val tableNums = remember(lobby.tables) { lobby.tables.associate { it.tableId to it.tableNumber } }
@@ -1296,6 +1593,9 @@ private fun PlayersTabContent(
             )
     }
     val hasBounty = lobby.config.bountyMode != BountyMode.NONE
+
+    val pendingRows = remember(filtered) { filtered.filter { it.status == TournamentEntryStatus.PENDING } }
+    val otherRows = remember(filtered) { filtered.filter { it.status != TournamentEntryStatus.PENDING } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1323,130 +1623,219 @@ private fun PlayersTabContent(
                 Text("No players match your filter.", color = PokerColors.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
             }
         } else {
-            items(filtered, key = { it.userId }) { p ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+            if (pendingRows.isNotEmpty()) {
+                item(key = "hdr_pending") {
+                    Text(
+                        text = "PENDING APPROVAL (${pendingRows.size})",
+                        color = PokerColors.SignalFair,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.7.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                items(pendingRows, key = { it.userId }) { p ->
+                    TournamentPlayerRowCard(
+                        p = p,
+                        lobby = lobby,
+                        tableNums = tableNums,
+                        hasBounty = hasBounty,
+                        isDirector = isDirector,
+                        busy = busy,
+                        nf = nf,
+                        onApprove = onApprove,
+                        onReject = onReject,
+                        onRemove = onRemove,
+                        onApproveClubMember = onApproveClubMember,
+                    )
+                }
+            }
+            if (otherRows.isNotEmpty()) {
+                if (pendingRows.isNotEmpty()) {
+                    item(key = "hdr_players") {
+                        Text(
+                            text = "PLAYERS (${otherRows.size})",
+                            color = PokerColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.7.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+                items(otherRows, key = { it.userId }) { p ->
+                    TournamentPlayerRowCard(
+                        p = p,
+                        lobby = lobby,
+                        tableNums = tableNums,
+                        hasBounty = hasBounty,
+                        isDirector = isDirector,
+                        busy = busy,
+                        nf = nf,
+                        onApprove = onApprove,
+                        onReject = onReject,
+                        onRemove = onRemove,
+                        onApproveClubMember = onApproveClubMember,
+                    )
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun TournamentPlayerRowCard(
+    p: TournamentStanding,
+    lobby: TournamentLobbyResponse,
+    tableNums: Map<Long, Int>,
+    hasBounty: Boolean,
+    isDirector: Boolean,
+    busy: Boolean,
+    nf: NumberFormat,
+    onApprove: (Long) -> Unit,
+    onReject: (Long) -> Unit,
+    onRemove: (TournamentStanding) -> Unit,
+    onApproveClubMember: (Long) -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    Text(
+                        text = p.finishRank?.let { "#$it" } ?: "•",
+                        color = if (p.finishRank in 1..3) PokerColors.Gold else PokerColors.TextMuted,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Column {
+                        Text(
+                            text = p.displayName,
+                            color = PokerColors.TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = buildList {
+                            p.tableId?.let { tid -> add("T${tableNums[tid] ?: tid}") }
+                            if (p.entryCount > 1) add("${p.entryCount}x")
+                            if (p.rebuyCount > 0) add("${p.rebuyCount}R")
+                            if (hasBounty && (p.currentBountyChips > 0L || p.bountiesWonChips > 0L)) {
+                                add("Bounty ${formatCompactNumber(p.currentBountyChips)} • Won ${formatCompactNumber(p.bountiesWonChips)}")
+                            }
+                        }.joinToString(" • ")
+                        if (sub.isNotEmpty()) {
+                            Text(sub, color = PokerColors.TextMuted, fontSize = 11.sp)
+                        }
+                        if (isDirector && p.clubMembershipStatus == "none") {
+                            FormatPill("Guest", PokerColors.Gold)
+                        } else if (isDirector && p.clubMembershipStatus == "pending") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    text = p.finishRank?.let { "#$it" } ?: "•",
-                                    color = if (p.finishRank in 1..3) PokerColors.Gold else PokerColors.TextMuted,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                Column {
-                                    Text(
-                                        text = p.displayName,
-                                        color = PokerColors.TextPrimary,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val sub = buildList {
-                                        p.tableId?.let { tid -> add("T${tableNums[tid] ?: tid}") }
-                                        if (p.entryCount > 1) add("${p.entryCount}x")
-                                        if (p.rebuyCount > 0) add("${p.rebuyCount}R")
-                                        if (hasBounty && (p.currentBountyChips > 0L || p.bountiesWonChips > 0L)) {
-                                            add("Bounty ${formatCompactNumber(p.currentBountyChips)} • Won ${formatCompactNumber(p.bountiesWonChips)}")
-                                        }
-                                    }.joinToString(" • ")
-                                    if (sub.isNotEmpty()) {
-                                        Text(sub, color = PokerColors.TextMuted, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                if (p.status == TournamentEntryStatus.SEATED || p.status == TournamentEntryStatus.REGISTERED) {
-                                    Text(
-                                        text = formatCompactNumber(p.stackChips),
-                                        color = PokerColors.Gold,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                    if (lobby.currentBlinds.bigBlind > 0L && p.stackChips > 0L) {
-                                        Text(
-                                            text = formatStackInBigBlinds(p.stackChips, lobby.currentBlinds.bigBlind),
-                                            color = PokerColors.TextMuted,
-                                            fontSize = 10.5.sp,
-                                        )
-                                    }
-                                } else {
-                                    val badgeColor = when (p.status) {
-                                        TournamentEntryStatus.PENDING -> PokerColors.SignalFair
-                                        TournamentEntryStatus.FINISHED -> PokerColors.SignalGood
-                                        else -> PokerColors.SignalPoor
-                                    }
-                                    Text(
-                                        text = p.status.label.uppercase(Locale.US),
-                                        color = badgeColor,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                    if (p.payoutChips > 0L) {
-                                        Text("+${nf.format(p.payoutChips)}", color = PokerColors.SignalGood, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isDirector && !lobby.status.isTerminal &&
-                            p.status in listOf(TournamentEntryStatus.PENDING, TournamentEntryStatus.REGISTERED, TournamentEntryStatus.SEATED)
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (p.status == TournamentEntryStatus.PENDING) {
-                                    OutlinedButton(
-                                        enabled = !busy,
-                                        onClick = { onApprove(p.userId) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                        border = BorderStroke(1.dp, PokerColors.SignalGood),
-                                        modifier = Modifier.height(30.dp),
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = PokerColors.SignalGood, modifier = Modifier.size(13.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Approve", color = PokerColors.SignalGood, fontSize = 11.sp)
-                                    }
-                                    OutlinedButton(
-                                        enabled = !busy,
-                                        onClick = { onReject(p.userId) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                        border = BorderStroke(1.dp, PokerColors.CrimsonFold),
-                                        modifier = Modifier.height(30.dp),
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = null, tint = PokerColors.SignalPoor, modifier = Modifier.size(13.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Reject", color = PokerColors.SignalPoor, fontSize = 11.sp)
-                                    }
-                                } else {
-                                    TextButton(
-                                        enabled = !busy,
-                                        onClick = { onRemove(p) },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(26.dp),
-                                    ) {
-                                        Text("Remove", color = PokerColors.SignalPoor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    }
+                                FormatPill("Club Req", PokerColors.SignalFair)
+                                OutlinedButton(
+                                    enabled = !busy,
+                                    onClick = { onApproveClubMember(p.userId) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 1.dp),
+                                    border = BorderStroke(1.dp, PokerColors.SignalGood),
+                                    modifier = Modifier.height(24.dp),
+                                ) {
+                                    Text("Approve Club", color = PokerColors.SignalGood, fontSize = 10.sp)
                                 }
                             }
                         }
                     }
                 }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (p.status == TournamentEntryStatus.SEATED || p.status == TournamentEntryStatus.REGISTERED) {
+                        Text(
+                            text = formatCompactNumber(p.stackChips),
+                            color = PokerColors.Gold,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        if (lobby.currentBlinds.bigBlind > 0L && p.stackChips > 0L) {
+                            Text(
+                                text = formatStackInBigBlinds(p.stackChips, lobby.currentBlinds.bigBlind),
+                                color = PokerColors.TextMuted,
+                                fontSize = 10.5.sp,
+                            )
+                        }
+                    } else {
+                        val badgeColor = when (p.status) {
+                            TournamentEntryStatus.PENDING -> PokerColors.SignalFair
+                            TournamentEntryStatus.FINISHED -> PokerColors.SignalGood
+                            else -> PokerColors.SignalPoor
+                        }
+                        Text(
+                            text = p.status.label.uppercase(Locale.US),
+                            color = badgeColor,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        if (p.payoutChips > 0L) {
+                            Text("+${nf.format(p.payoutChips)}", color = PokerColors.SignalGood, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (isDirector && !lobby.status.isTerminal &&
+                p.status in listOf(TournamentEntryStatus.PENDING, TournamentEntryStatus.REGISTERED, TournamentEntryStatus.SEATED)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (p.status == TournamentEntryStatus.PENDING) {
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = { onApprove(p.userId) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, PokerColors.SignalGood),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = PokerColors.SignalGood, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Approve", color = PokerColors.SignalGood, fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = { onReject(p.userId) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, PokerColors.CrimsonFold),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = PokerColors.SignalPoor, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Reject", color = PokerColors.SignalPoor, fontSize = 11.sp)
+                        }
+                    } else {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { onRemove(p) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp),
+                        ) {
+                            Text("Remove", color = PokerColors.SignalPoor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
 
@@ -1893,6 +2282,7 @@ private fun TournamentScorecardCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("tourney_results_card")
             .clip(RoundedCornerShape(16.dp))
             .background(
                 Brush.linearGradient(

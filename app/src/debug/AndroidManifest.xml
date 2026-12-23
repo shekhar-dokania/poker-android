@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity android:name=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/join/" />
+                <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/h/" />
+                <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/t/" />
+                <data android:scheme="http" android:host="127.0.0.1" android:port="8443" android:pathPrefix="/tourney/" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

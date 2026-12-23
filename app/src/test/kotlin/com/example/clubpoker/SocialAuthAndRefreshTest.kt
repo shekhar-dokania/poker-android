@@ -919,6 +919,71 @@ class SocialAuthAndRefreshTest {
     }
 
     @Test
+    fun cancellingOneRefreshCallerDoesNotFailSharedRefreshForOtherCallers() = runBlocking {
+        val refreshEntered = CountDownLatch(1)
+        val allowRefreshReturn = CountDownLatch(1)
+        val server = TestHttpStub { req ->
+            if (req.method == "POST" && req.path == "/v1/auth/refresh") {
+                refreshEntered.countDown()
+                assertTrue(allowRefreshReturn.await(5, TimeUnit.SECONDS))
+                TestHttpResponse(
+                    200,
+                    "application/json",
+                    """
+                    {
+                      "access_token": "jwt-rotated-shared",
+                      "expires_at_secs": 4102444800,
+                      "refresh_token": "rt_rotated_shared",
+                      "session_id": "sess_shared",
+                      "user_id": 42,
+                      "display_name": "SharedUser",
+                      "age_verified_18_plus": true,
+                      "is_new_user": false
+                    }
+                    """.trimIndent().toByteArray(),
+                )
+            } else {
+                TestHttpResponse(404, "application/json", """{}""".toByteArray())
+            }
+        }
+        try {
+            val store = SessionStore(TestMemorySharedPreferences())
+            val api = PokerApiClient()
+            val manager = AuthSessionManager(store, api)
+            api.attachSessionManager(manager)
+            manager.updateSession(
+                UserSession(
+                    serverUrl = server.baseUrl,
+                    accessToken = "jwt-stale",
+                    userId = 42L,
+                    displayName = "SharedUser",
+                    ageVerified = true,
+                    refreshToken = "rt_old",
+                ),
+            )
+
+            val caller1 = async(Dispatchers.IO) {
+                manager.refreshIfNeeded(failedAccessToken = "jwt-stale", force = true)
+            }
+            assertTrue(refreshEntered.await(5, TimeUnit.SECONDS))
+            val caller2 = async(Dispatchers.IO) {
+                manager.refreshIfNeeded(failedAccessToken = "jwt-stale", force = true)
+            }
+            delay(50L)
+            // Cancel the caller that initiated the single-flight refresh.
+            caller1.cancel()
+            allowRefreshReturn.countDown()
+
+            val res2 = caller2.await()
+            assertTrue("Expected second caller to succeed even though first caller was cancelled", res2.isSuccess)
+            assertEquals("jwt-rotated-shared", res2.getOrThrow().accessToken)
+            assertEquals("jwt-rotated-shared", store.load().accessToken)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun googlePkceFallbackPrefersWebClientIdOverAndroidClientIdForHttpsRedirect() = runBlocking {
         val recordedBodies = CopyOnWriteArrayList<String>()
         val server = TestHttpStub { req ->

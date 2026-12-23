@@ -1,12 +1,13 @@
 package com.example.clubpoker.ui.notifications
 
-import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,20 +28,26 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -57,17 +65,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.ApiHttpException
 import com.example.clubpoker.data.ClubSummary
+import com.example.clubpoker.data.DirectorActionRequest
 import com.example.clubpoker.data.NotificationItem
 import com.example.clubpoker.data.NotificationPreferences
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.TournamentDirectorAction
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.TopBannerTone
+import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
+
+private enum class NotificationTrayFilter(val label: String) {
+    ALL("All"),
+    ACTION_NEEDED("Action Needed"),
+    UNREAD("Unread"),
+}
 
 @Composable
 fun NotificationBellButton(
@@ -76,7 +99,10 @@ fun NotificationBellButton(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        IconButton(onClick = onClick) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.testTag("lobby_notif_bell"),
+        ) {
             Icon(
                 imageVector = Icons.Default.Notifications,
                 contentDescription = "Notifications",
@@ -94,7 +120,8 @@ fun NotificationBellButton(
                     .clip(CircleShape)
                     .background(PokerColors.CrimsonFold)
                     .border(1.dp, PokerColors.Gold, CircleShape)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 4.dp)
+                    .testTag("lobby_notif_badge"),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -125,8 +152,11 @@ fun NotificationsSheet(
     var showingPrefs by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var notifications by remember { mutableStateOf<List<NotificationItem>>(emptyList()) }
+    var selectedFilter by remember { mutableStateOf(NotificationTrayFilter.ALL) }
+    var busyNotificationIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var prefs by remember { mutableStateOf(NotificationPreferences()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
 
     fun loadAll() {
         scope.launch {
@@ -156,6 +186,112 @@ fun NotificationsSheet(
         }
     }
 
+    fun handleInlineDecision(item: NotificationItem, approve: Boolean) {
+        if (item.notificationId in busyNotificationIds) return
+        val applicantId = item.applicantUserId ?: return
+        val clubId = item.clubId ?: return
+        busyNotificationIds = busyNotificationIds + item.notificationId
+        errorMessage = null
+        statusMessage = null
+        scope.launch {
+            val result: Result<Unit> = when (item.kind) {
+                "CLUB_JOIN_REQUEST" -> {
+                    if (approve) {
+                        api.approveClubRequest(session.serverUrl, session.accessToken, clubId, applicantId)
+                    } else {
+                        api.rejectClubRequest(session.serverUrl, session.accessToken, clubId, applicantId)
+                    }
+                }
+                "TOURNAMENT_ENTRY_REQUEST" -> {
+                    val tid = item.tournamentId
+                    if (tid == null || tid <= 0L) {
+                        Result.failure(IllegalStateException("Missing tournament ID for this request."))
+                    } else {
+                        api.executeTournamentDirectorAction(
+                            serverUrl = session.serverUrl,
+                            token = session.accessToken,
+                            clubId = clubId,
+                            tournamentId = tid,
+                            request = DirectorActionRequest(
+                                action = if (approve) {
+                                    TournamentDirectorAction.APPROVE_ENTRY
+                                } else {
+                                    TournamentDirectorAction.REJECT_ENTRY
+                                },
+                                targetUserId = applicantId,
+                            ),
+                        ).map { Unit }
+                    }
+                }
+                else -> Result.failure(IllegalStateException("Unsupported action"))
+            }
+            result
+                .onSuccess {
+                    val label = if (approve) "Approved" else "Rejected"
+                    val nowSecs = System.currentTimeMillis() / 1000L
+                    notifications = notifications.map { row ->
+                        if (row.notificationId == item.notificationId) {
+                            row.copy(
+                                isRead = true,
+                                resolvedAtSecs = nowSecs,
+                                resolutionLabel = label,
+                            )
+                        } else {
+                            row
+                        }
+                    }
+                    statusMessage = "Request $label."
+                    api.markNotificationsRead(
+                        session.serverUrl,
+                        session.accessToken,
+                        notificationIds = listOf(item.notificationId),
+                    ).onSuccess { unread ->
+                        onUnreadCountChanged(unread)
+                    }.onFailure {
+                        onUnreadCountChanged(notifications.count { !it.isRead })
+                    }
+                }
+                .onFailure { err ->
+                    if (err is ApiHttpException && err.statusCode == 409) {
+                        errorMessage = err.userFriendlyMessage("This request was already handled.")
+                        api.listNotifications(session.serverUrl, session.accessToken)
+                            .onSuccess { res ->
+                                notifications = res.notifications
+                                onUnreadCountChanged(res.unreadCount)
+                            }
+                    } else {
+                        errorMessage = err.userFriendlyMessage("Unable to process request.")
+                    }
+                }
+            busyNotificationIds = busyNotificationIds - item.notificationId
+        }
+    }
+
+    val actionNeededCount = remember(notifications) {
+        notifications.count { it.isUnresolvedAction }
+    }
+    val unreadCount = remember(notifications) {
+        notifications.count { !it.isRead }
+    }
+    val filteredNotifications = remember(notifications, selectedFilter) {
+        when (selectedFilter) {
+            NotificationTrayFilter.ALL -> notifications
+            NotificationTrayFilter.ACTION_NEEDED -> notifications.filter { it.isUnresolvedAction }
+            NotificationTrayFilter.UNREAD -> notifications.filter { !it.isRead }
+        }
+    }
+    val pinnedActionItems = remember(filteredNotifications, selectedFilter) {
+        if (selectedFilter == NotificationTrayFilter.ALL || selectedFilter == NotificationTrayFilter.ACTION_NEEDED) {
+            filteredNotifications.filter { it.isUnresolvedAction }
+        } else {
+            emptyList()
+        }
+    }
+    val recentItems = remember(filteredNotifications, pinnedActionItems) {
+        val pinnedIds = pinnedActionItems.map { it.notificationId }.toSet()
+        filteredNotifications.filterNot { it.notificationId in pinnedIds }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -164,6 +300,7 @@ fun NotificationsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics { testTagsAsResourceId = true }
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -180,17 +317,20 @@ fun NotificationsSheet(
                     color = PokerColors.TextPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                if (!showingPrefs && notifications.any { !it.isRead }) {
+                if (!showingPrefs && notifications.any { !it.isRead && !it.isUnresolvedAction }) {
                     TextButton(
                         onClick = {
                             scope.launch {
-                                api.markNotificationsRead(session.serverUrl, session.accessToken, all = true)
+                                api.markFyiNotificationsRead(session.serverUrl, session.accessToken)
                                     .onSuccess { unread ->
-                                        notifications = notifications.map { it.copy(isRead = true) }
+                                        notifications = notifications.map { row ->
+                                            if (row.isUnresolvedAction) row else row.copy(isRead = true)
+                                        }
                                         onUnreadCountChanged(unread)
                                     }
                             }
                         },
+                        modifier = Modifier.testTag("notif_mark_all_read_btn"),
                     ) {
                         Text("Mark all read", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)
                     }
@@ -204,13 +344,58 @@ fun NotificationsSheet(
                 }
             }
 
-            if (errorMessage != null) {
-                Text(
-                    text = errorMessage.orEmpty(),
-                    color = Color(0xFFFFB4AB),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            if (!showingPrefs && notifications.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NotificationTrayFilter.entries.forEach { filter ->
+                        val badge = when (filter) {
+                            NotificationTrayFilter.ALL -> null
+                            NotificationTrayFilter.ACTION_NEEDED -> actionNeededCount.takeIf { it > 0 }
+                            NotificationTrayFilter.UNREAD -> unreadCount.takeIf { it > 0 }
+                        }
+                        val label = if (badge != null) "${filter.label} ($badge)" else filter.label
+                        val chipTag = when (filter) {
+                            NotificationTrayFilter.ALL -> "notif_chip_all"
+                            NotificationTrayFilter.ACTION_NEEDED -> "notif_chip_action"
+                            NotificationTrayFilter.UNREAD -> "notif_chip_unread"
+                        }
+                        FilterChip(
+                            selected = selectedFilter == filter,
+                            onClick = { selectedFilter = filter },
+                            label = { Text(label, fontSize = 12.sp) },
+                            modifier = Modifier.testTag(chipTag),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (filter == NotificationTrayFilter.ACTION_NEEDED) {
+                                    PokerColors.Gold.copy(alpha = 0.24f)
+                                } else {
+                                    PokerColors.EmeraldAction.copy(alpha = 0.35f)
+                                },
+                                selectedLabelColor = if (filter == NotificationTrayFilter.ACTION_NEEDED) {
+                                    PokerColors.Gold
+                                } else {
+                                    PokerColors.SignalGood
+                                },
+                                labelColor = PokerColors.TextMuted,
+                            ),
+                        )
+                    }
+                }
             }
+
+            TopMessageBanner(
+                message = statusMessage,
+                tone = TopBannerTone.SUCCESS,
+                onDismiss = { statusMessage = null },
+            )
+            TopMessageBanner(
+                message = errorMessage,
+                tone = TopBannerTone.ERROR,
+                onDismiss = { errorMessage = null },
+            )
 
             if (showingPrefs) {
                 Column(
@@ -239,7 +424,7 @@ fun NotificationsSheet(
                         onCheckedChange = { updatePrefs(prefs.copy(membershipUpdates = it)) },
                     )
                     PrefToggleRow(
-                        title = "Ledger Settlements",
+                        title = "Ledger Summaries",
                         subtitle = "Alert when a club ledger cycle closes",
                         checked = prefs.ledgerUpdates,
                         onCheckedChange = { updatePrefs(prefs.copy(ledgerUpdates = it)) },
@@ -286,7 +471,7 @@ fun NotificationsSheet(
                 ) {
                     CircularProgressIndicator(color = PokerColors.Gold)
                 }
-            } else if (notifications.isEmpty()) {
+            } else if (filteredNotifications.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -294,7 +479,11 @@ fun NotificationsSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No notifications yet.",
+                        text = when (selectedFilter) {
+                            NotificationTrayFilter.ALL -> "No notifications yet."
+                            NotificationTrayFilter.ACTION_NEEDED -> "No pending actions right now."
+                            NotificationTrayFilter.UNREAD -> "You're all caught up!"
+                        },
                         color = PokerColors.TextMuted,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -303,23 +492,26 @@ fun NotificationsSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 440.dp),
+                        .heightIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(notifications, key = { it.notificationId }) { item ->
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (item.isRead) PokerColors.SurfaceElevated.copy(alpha = 0.72f) else Color(0xFF153429),
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    width = 1.dp,
-                                    color = if (item.isRead) Color.Transparent else PokerColors.Gold.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                                .clickable {
+                    if (pinnedActionItems.isNotEmpty()) {
+                        item(key = "section_action_needed") {
+                            Text(
+                                text = "ACTION NEEDED (${pinnedActionItems.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PokerColors.Gold,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(pinnedActionItems, key = { "action_${it.notificationId}" }) { item ->
+                            NotificationRowCard(
+                                item = item,
+                                isActionPinned = true,
+                                isBusy = item.notificationId in busyNotificationIds,
+                                onOpen = {
                                     if (!item.isRead) {
                                         scope.launch {
                                             api.markNotificationsRead(
@@ -331,66 +523,219 @@ fun NotificationsSheet(
                                     }
                                     onOpenNotification(item)
                                 },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Icon(
-                                    imageVector = iconForNotificationKind(item.kind),
-                                    contentDescription = null,
-                                    tint = PokerColors.Gold,
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
-                                        .size(20.dp),
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = PokerColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = formatRelativeSecs(item.createdAtSecs),
-                                            fontSize = 11.sp,
-                                            color = PokerColors.TextMuted,
-                                        )
-                                        if (!item.isRead) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(PokerColors.Gold),
-                                            )
+                                onApprove = { handleInlineDecision(item, approve = true) },
+                                onReject = { handleInlineDecision(item, approve = false) },
+                            )
+                        }
+                    }
+
+                    if (recentItems.isNotEmpty()) {
+                        item(key = "section_recent_updates") {
+                            Text(
+                                text = "RECENT UPDATES",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.TextMuted,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(top = if (pinnedActionItems.isNotEmpty()) 6.dp else 2.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(recentItems, key = { "recent_${it.notificationId}" }) { item ->
+                            NotificationRowCard(
+                                item = item,
+                                isActionPinned = false,
+                                isBusy = item.notificationId in busyNotificationIds,
+                                onOpen = {
+                                    if (!item.isRead) {
+                                        scope.launch {
+                                            api.markNotificationsRead(
+                                                session.serverUrl,
+                                                session.accessToken,
+                                                notificationIds = listOf(item.notificationId),
+                                            ).onSuccess { unread -> onUnreadCountChanged(unread) }
                                         }
                                     }
-                                    Text(
-                                        text = item.body,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PokerColors.TextMuted,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                                    onOpenNotification(item)
+                                },
+                                onApprove = { handleInlineDecision(item, approve = true) },
+                                onReject = { handleInlineDecision(item, approve = false) },
+                            )
                         }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun NotificationRowCard(
+    item: NotificationItem,
+    isActionPinned: Boolean,
+    isBusy: Boolean,
+    onOpen: () -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    val supportsInlineDecision = item.isUnresolvedAction &&
+        item.clubId != null &&
+        item.clubId > 0L &&
+        item.applicantUserId != null &&
+        item.applicantUserId > 0L &&
+        (
+            item.kind == "CLUB_JOIN_REQUEST" ||
+                (item.kind == "TOURNAMENT_ENTRY_REQUEST" && item.tournamentId != null && item.tournamentId > 0L)
+            )
+    val bgColor = when {
+        isActionPinned -> Color(0xFF211C0D)
+        !item.isRead -> Color(0xFF153429)
+        else -> PokerColors.SurfaceElevated.copy(alpha = 0.72f)
+    }
+    val borderColor = when {
+        isActionPinned -> PokerColors.Gold.copy(alpha = 0.85f)
+        !item.isRead -> PokerColors.Gold.copy(alpha = 0.45f)
+        else -> Color.Transparent
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = bgColor),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (isActionPinned) 1.5.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onOpen),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    imageVector = iconForNotificationKind(item.kind),
+                    contentDescription = null,
+                    tint = if (isActionPinned) Color(0xFFFBBF24) else PokerColors.Gold,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formatRelativeSecs(item.createdAtSecs),
+                            fontSize = 11.sp,
+                            color = PokerColors.TextMuted,
+                        )
+                        if (!item.isRead) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isActionPinned) Color(0xFFFBBF24) else PokerColors.Gold),
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.body,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.TextMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!item.resolutionLabel.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.DeepBg.copy(alpha = 0.8f))
+                                .border(1.dp, PokerColors.TextMuted.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = item.resolutionLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (supportsInlineDecision) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 30.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = onApprove,
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PokerColors.EmeraldAction,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        } else {
+                            Text("Approve", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onReject,
+                        enabled = !isBusy,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                    ) {
+                        Text(
+                            "Reject",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFFB4AB),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -426,12 +771,14 @@ private fun PrefToggleRow(
     }
 }
 
-private fun iconForNotificationKind(kind: String): ImageVector = when (kind) {
-    "CLUB_TABLE_STARTED", "TABLE_RESUMED", "TABLE_RECOVERED" -> Icons.Default.Casino
-    "CLUB_JOIN_REQUEST", "CLUB_JOIN_DECISION", "TABLE_BUYIN_REQUEST", "TABLE_BUYIN_DECISION" -> Icons.Default.GroupAdd
-    "CLUB_ROLE_CHANGED" -> Icons.Default.ManageAccounts
-    "CLUB_LEDGER_CLOSED" -> Icons.AutoMirrored.Filled.ReceiptLong
-    "LOW_HOSTING_CREDITS", "CLUB_MEMBER_REMOVED", "TABLE_PLAYER_KICKED" -> Icons.Default.Warning
+private fun iconForNotificationKind(kind: String): ImageVector = when {
+    kind.startsWith("TOURNAMENT_") -> Icons.Default.EmojiEvents
+    kind == "CLUB_TABLE_STARTED" || kind == "TABLE_RESUMED" || kind == "TABLE_RECOVERED" -> Icons.Default.Casino
+    kind == "CLUB_JOIN_REQUEST" || kind == "CLUB_JOIN_DECISION" ||
+        kind == "TABLE_BUYIN_REQUEST" || kind == "TABLE_BUYIN_DECISION" -> Icons.Default.GroupAdd
+    kind == "CLUB_ROLE_CHANGED" -> Icons.Default.ManageAccounts
+    kind == "CLUB_LEDGER_CLOSED" -> Icons.AutoMirrored.Filled.ReceiptLong
+    kind == "LOW_HOSTING_CREDITS" || kind == "CLUB_MEMBER_REMOVED" || kind == "TABLE_PLAYER_KICKED" -> Icons.Default.Warning
     else -> Icons.Default.Notifications
 }
 

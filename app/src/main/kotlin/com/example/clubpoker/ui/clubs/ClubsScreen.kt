@@ -144,7 +144,7 @@ fun ClubsScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var prefilledInviteCode by remember { mutableStateOf<String?>(null) }
-    var inviteDialogData by remember { mutableStateOf<Pair<ClubSummary, ClubInviteResponse>?>(null) }
+    var inviteDialogData by remember { mutableStateOf<Triple<ClubSummary, ClubInviteResponse, Boolean?>?>(null) }
 
     LaunchedEffect(initialInviteCode) {
         if (!initialInviteCode.isNullOrBlank()) {
@@ -386,7 +386,12 @@ fun ClubsScreen(
                             scope.launch {
                                 errorMessage = null
                                 api.createClubInvite(session.serverUrl, session.accessToken, club.clubId)
-                                    .onSuccess { inv -> inviteDialogData = club to inv }
+                                    .onSuccess { inv ->
+                                        val autoApprove = api.getClubSettings(session.serverUrl, session.accessToken, club.clubId)
+                                            .getOrNull()
+                                            ?.autoApproveJoinRequests
+                                        inviteDialogData = Triple(club, inv, autoApprove)
+                                    }
                                     .onFailure { err -> errorMessage = err.userFriendlyMessage("Failed to create invite") }
                             }
                         },
@@ -436,11 +441,12 @@ fun ClubsScreen(
         )
     }
 
-    val invPair = inviteDialogData
-    if (invPair != null) {
+    val invTriple = inviteDialogData
+    if (invTriple != null) {
         ClubInviteDialog(
-            clubName = invPair.first.name,
-            invite = invPair.second,
+            clubName = invTriple.first.name,
+            invite = invTriple.second,
+            autoApproveJoinRequests = invTriple.third,
             onCopied = { msg ->
                 statusNotice = msg
                 inviteDialogData = null
@@ -451,20 +457,61 @@ fun ClubsScreen(
     }
 }
 
+internal data class ClubInviteCopy(
+    val dialogDescription: String,
+    val shareBody: String,
+)
+
+internal fun formatClubInviteCopy(
+    clubName: String,
+    clubCode: String,
+    displayInviteUrl: String,
+    autoApproveJoinRequests: Boolean?,
+): ClubInviteCopy {
+    val (dialogDescription, shareNote) = when (autoApproveJoinRequests) {
+        true -> (
+            "Share this code or invite link. Invited players join immediately because auto-approve is enabled." to
+                "(Auto-approve is on — tap the link or enter the code to join immediately!)"
+            )
+        false -> (
+            "Share this code or invite link. Invited players will submit a join request for admin/manager approval." to
+                "(Your join request will be approved by the club admin/manager.)"
+            )
+        null -> (
+            "Share this code or invite link. Invited players will join immediately if auto-approve is enabled, or submit a request for approval." to
+                "(Depending on club settings, you'll join immediately or submit a request for approval.)"
+            )
+    }
+    val shareBody = "Join my private poker club \"$clubName\"!\n" +
+        "Invite Code: $clubCode\n" +
+        "Link: $displayInviteUrl\n" +
+        shareNote
+    return ClubInviteCopy(
+        dialogDescription = dialogDescription,
+        shareBody = shareBody,
+    )
+}
+
 @Composable
 internal fun ClubInviteDialog(
     clubName: String,
     invite: ClubInviteResponse,
+    autoApproveJoinRequests: Boolean? = null,
     onCopied: (String) -> Unit,
     onShareUnavailable: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val displayInviteUrl = com.example.clubpoker.data.canonicalShareBaseUrl(invite.inviteUrl)
-    val shareBody = "Join my private poker club \"$clubName\"!\n" +
-        "Invite Code: ${invite.clubCode}\n" +
-        "Link: $displayInviteUrl\n" +
-        "(Your join request will be approved by the club admin/manager.)"
+    val inviteCopy = remember(clubName, invite.clubCode, displayInviteUrl, autoApproveJoinRequests) {
+        formatClubInviteCopy(
+            clubName = clubName,
+            clubCode = invite.clubCode,
+            displayInviteUrl = displayInviteUrl,
+            autoApproveJoinRequests = autoApproveJoinRequests,
+        )
+    }
+    val shareBody = inviteCopy.shareBody
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PokerColors.SurfaceDark,
@@ -472,7 +519,7 @@ internal fun ClubInviteDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Share this code or invite link. Invited players will submit a join request for admin/manager approval.",
+                    text = inviteCopy.dialogDescription,
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
                 )

@@ -1,12 +1,17 @@
 package com.example.clubpoker.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -23,6 +28,7 @@ class AuthSessionManager(
     private val sessionStore: SessionStore,
     private val api: PokerApiClient,
     private val clockEpochSecs: () -> Long = { System.currentTimeMillis() / 1000L },
+    private val refreshScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private data class InFlightRefresh(
         val generation: Long,
@@ -163,69 +169,72 @@ class AuthSessionManager(
         joinDeferred?.let { return it.await() }
 
         val entry = ownedEntry ?: return Result.failure(IllegalStateException("Refresh entry missing"))
-        val finalResult: Result<UserSession> = try {
-            val networkRes = api.refreshSession(entry.serverUrl, entry.refreshToken)
+        // Execute the single-flight refresh on an isolated supervisor scope so cancelling one caller
+        // awaiting entry.deferred does not cancel or fail the shared refresh for other callers.
+        refreshScope.launch {
+            val finalResult: Result<UserSession> = try {
+                val networkRes = api.refreshSession(entry.serverUrl, entry.refreshToken)
 
-            refreshMutex.withLock {
+                refreshMutex.withLock {
+                    synchronized(stateLock) {
+                        if (inFlightRefresh === entry) {
+                            inFlightRefresh = null
+                        }
+                        val latest = sessionStore.load()
+                        val latestGen = sessionStore.generation()
+                        val sameSession = latestGen == entry.generation &&
+                            latest.serverUrl == entry.serverUrl &&
+                            latest.refreshToken == entry.refreshToken
+
+                        if (!sameSession) {
+                            // A newer sign-out, server switch, or re-login occurred while refresh was in flight.
+                            // Discard the stale refresh result without modifying SessionStore or invalidating.
+                            Result.failure(SessionInvalidatedException("Session changed while refreshing."))
+                        } else {
+                            networkRes.fold(
+                                onSuccess = { auth ->
+                                    val updated = UserSession(
+                                        serverUrl = latest.serverUrl,
+                                        accessToken = auth.accessToken,
+                                        userId = auth.userId,
+                                        displayName = auth.displayName,
+                                        ageVerified = auth.ageVerified,
+                                        avatarId = auth.avatarId ?: latest.avatarId,
+                                        refreshToken = auth.refreshToken ?: entry.refreshToken,
+                                        expiresAtSecs = auth.expiresAtSecs,
+                                        refreshExpiresAtSecs = auth.refreshExpiresAtSecs ?: latest.refreshExpiresAtSecs,
+                                        sessionId = auth.sessionId ?: latest.sessionId,
+                                        provider = auth.provider ?: latest.provider,
+                                    )
+                                    sessionStore.save(updated)
+                                    val persisted = sessionStore.load()
+                                    _sessionFlow.value = persisted
+                                    Result.success(persisted)
+                                },
+                                onFailure = { err ->
+                                    val httpErr = err as? ApiHttpException
+                                    if (httpErr != null && (httpErr.statusCode == 401 || httpErr.statusCode == 403)) {
+                                        invalidateLocalSessionLocked()
+                                    }
+                                    Result.failure(err)
+                                },
+                            )
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
                 synchronized(stateLock) {
                     if (inFlightRefresh === entry) {
                         inFlightRefresh = null
                     }
-                    val latest = sessionStore.load()
-                    val latestGen = sessionStore.generation()
-                    val sameSession = latestGen == entry.generation &&
-                        latest.serverUrl == entry.serverUrl &&
-                        latest.refreshToken == entry.refreshToken
-
-                    if (!sameSession) {
-                        // A newer sign-out, server switch, or re-login occurred while refresh was in flight.
-                        // Discard the stale refresh result without modifying SessionStore or invalidating.
-                        Result.failure(SessionInvalidatedException("Session changed while refreshing."))
-                    } else {
-                        networkRes.fold(
-                            onSuccess = { auth ->
-                                val updated = UserSession(
-                                    serverUrl = latest.serverUrl,
-                                    accessToken = auth.accessToken,
-                                    userId = auth.userId,
-                                    displayName = auth.displayName,
-                                    ageVerified = auth.ageVerified,
-                                    avatarId = auth.avatarId ?: latest.avatarId,
-                                    refreshToken = auth.refreshToken ?: entry.refreshToken,
-                                    expiresAtSecs = auth.expiresAtSecs,
-                                    refreshExpiresAtSecs = auth.refreshExpiresAtSecs ?: latest.refreshExpiresAtSecs,
-                                    sessionId = auth.sessionId ?: latest.sessionId,
-                                    provider = auth.provider ?: latest.provider,
-                                )
-                                sessionStore.save(updated)
-                                val persisted = sessionStore.load()
-                                _sessionFlow.value = persisted
-                                Result.success(persisted)
-                            },
-                            onFailure = { err ->
-                                val httpErr = err as? ApiHttpException
-                                if (httpErr != null && (httpErr.statusCode == 401 || httpErr.statusCode == 403)) {
-                                    invalidateLocalSessionLocked()
-                                }
-                                Result.failure(err)
-                            },
-                        )
-                    }
                 }
+                entry.deferred.complete(Result.failure(t))
+                if (t is CancellationException) throw t
+                return@launch
             }
-        } catch (t: Throwable) {
-            synchronized(stateLock) {
-                if (inFlightRefresh === entry) {
-                    inFlightRefresh = null
-                }
-            }
-            val failure = Result.failure<UserSession>(t)
-            entry.deferred.complete(failure)
-            throw t
+            entry.deferred.complete(finalResult)
         }
-
-        entry.deferred.complete(finalResult)
-        return finalResult
+        return entry.deferred.await()
     }
 
     suspend fun logout(allSessions: Boolean = false): Result<LogoutResponse?> {

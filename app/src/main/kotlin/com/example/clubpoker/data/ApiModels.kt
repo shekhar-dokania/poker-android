@@ -87,6 +87,7 @@ data class ClubSettings(
     val allowRunItTwice: Boolean = true,
     val allowRabbitHunt: Boolean = true,
     val allowBombPots: Boolean = true,
+    val allowOpponentHud: Boolean = true,
     val defaultClubPoolBps: Int = 0,
     val defaultClubPoolCapChips: Long = 0L,
     val defaultClubPoolNoFlopNoDrop: Boolean = true,
@@ -146,14 +147,23 @@ data class NotificationItem(
     val kind: String,
     val clubId: Long? = null,
     val tableId: Long? = null,
+    val tournamentId: Long? = null,
     val title: String,
     val body: String,
     val isRead: Boolean = false,
     val createdAtSecs: Long = 0L,
-)
+    val actionRequired: Boolean = false,
+    val resolvedAtSecs: Long? = null,
+    val resolutionLabel: String? = null,
+    val applicantUserId: Long? = null,
+) {
+    val isUnresolvedAction: Boolean
+        get() = actionRequired && !isRead && resolvedAtSecs == null
+}
 
 data class NotificationsResponse(
     val unreadCount: Int = 0,
+    val actionRequiredCount: Int = 0,
     val notifications: List<NotificationItem> = emptyList(),
 )
 
@@ -174,7 +184,11 @@ data class PushTokenRequest(
 
 sealed interface NotificationDeepLinkTarget {
     data class OpenTable(val tableId: Long) : NotificationDeepLinkTarget
-    data class OpenTournament(val clubId: Long, val tournamentId: Long) : NotificationDeepLinkTarget
+    data class OpenTournament(
+        val clubId: Long,
+        val tournamentId: Long,
+        val openPlayers: Boolean = false,
+    ) : NotificationDeepLinkTarget
     data class OpenClubMembers(val clubId: Long) : NotificationDeepLinkTarget
     data class OpenClubDetail(val clubId: Long) : NotificationDeepLinkTarget
     data class OpenClubLedger(val clubId: Long) : NotificationDeepLinkTarget
@@ -190,7 +204,33 @@ fun resolveNotificationDeepLink(
     tournamentId: Long? = null,
 ): NotificationDeepLinkTarget = when (kind) {
     "TOURNAMENT_STARTED",
+    "TOURNAMENT_RESUMED",
     "TOURNAMENT_FINAL_TABLE",
+    "TOURNAMENT_TABLE_MOVED", -> if (tableId != null && tableId > 0L) {
+        NotificationDeepLinkTarget.OpenTable(tableId)
+    } else if (clubId != null && clubId > 0L && tournamentId != null && tournamentId > 0L) {
+        NotificationDeepLinkTarget.OpenTournament(clubId, tournamentId)
+    } else if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenLobby
+    }
+    "TOURNAMENT_ENTRY_REQUEST" -> if (clubId != null && clubId > 0L && tournamentId != null && tournamentId > 0L) {
+        NotificationDeepLinkTarget.OpenTournament(clubId, tournamentId, openPlayers = true)
+    } else if (tableId != null && tableId > 0L) {
+        NotificationDeepLinkTarget.OpenTable(tableId)
+    } else if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenClubs
+    }
+    "TOURNAMENT_CREATED",
+    "TOURNAMENT_STARTING_SOON",
+    "TOURNAMENT_ENTRY_APPROVED",
+    "TOURNAMENT_ENTRY_REJECTED",
+    "TOURNAMENT_ENTRY_REMOVED",
+    "TOURNAMENT_ANNOUNCEMENT",
+    "TOURNAMENT_CANCELLED",
     "TOURNAMENT_FINISHED", -> if (clubId != null && clubId > 0L && tournamentId != null && tournamentId > 0L) {
         NotificationDeepLinkTarget.OpenTournament(clubId, tournamentId)
     } else if (tableId != null && tableId > 0L) {
@@ -199,13 +239,6 @@ fun resolveNotificationDeepLink(
         NotificationDeepLinkTarget.OpenClubDetail(clubId)
     } else {
         NotificationDeepLinkTarget.OpenClubs
-    }
-    "TOURNAMENT_TABLE_MOVED" -> if (tableId != null && tableId > 0L) {
-        NotificationDeepLinkTarget.OpenTable(tableId)
-    } else if (clubId != null && clubId > 0L && tournamentId != null && tournamentId > 0L) {
-        NotificationDeepLinkTarget.OpenTournament(clubId, tournamentId)
-    } else {
-        NotificationDeepLinkTarget.OpenLobby
     }
     "CLUB_TABLE_STARTED",
     "TABLE_RESUMED",
@@ -296,6 +329,23 @@ fun extractSharedHandSlug(raw: String): String? {
  */
 fun extractSharedHandId(raw: String): Long? =
     extractSharedHandSlug(raw)?.toLongOrNull()?.takeIf { it > 0L }
+
+private val TOURNAMENT_DEEP_LINK_REGEX = Regex(
+    pattern = """^(?:clubpoker://tourney/|https?://[^?#]+/tourney/)([A-Za-z0-9_-]{4,32})/?(?:[?#].*)?$""",
+    option = RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Extracts a tournament invite code from a shareable tournament link
+ * (`https://<host>/tourney/<CODE>`, `clubpoker://tourney/<CODE>`).
+ */
+fun extractTournamentInviteCode(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val match = TOURNAMENT_DEEP_LINK_REGEX.matchEntire(trimmed) ?: return null
+    val candidate = match.groupValues[1].trim()
+    return candidate.takeIf { it.isNotEmpty() }?.uppercase()
+}
 
 private val TABLE_DEEP_LINK_REGEX = Regex(
     pattern = """^(?:clubpoker://(?:t|table)/|https?://[^?#]+/t/)([A-Za-z0-9_-]{1,32})/?(?:[?#].*)?$""",
@@ -1548,6 +1598,9 @@ internal fun Map<String, Any?>.reqLong(key: String): Long =
 internal fun Map<String, Any?>.optIntOrNull(key: String): Int? =
     (this[key] as? Number)?.toInt()
 
+internal fun Map<String, Any?>.optDoubleOrNull(key: String): Double? =
+    (this[key] as? Number)?.toDouble()?.takeIf { it.isFinite() }
+
 internal fun Map<String, Any?>.optBool(key: String, default: Boolean = false): Boolean =
     (this[key] as? Boolean) ?: default
 
@@ -1807,6 +1860,7 @@ data class TournamentConfig(
     val timebankMaxChips: Int = 3,
     val requireApproval: Boolean = false,
     val clubPoolEntryBps: Int? = null,
+    val allowGuestLink: Boolean = true,
 ) {
     fun toWireMap(): Map<String, Any?> {
         val m = linkedMapOf<String, Any?>(
@@ -1834,6 +1888,7 @@ data class TournamentConfig(
             "timebank_initial_ms" to timebankInitialMs,
             "timebank_max_chips" to timebankMaxChips,
             "require_approval" to requireApproval,
+            "allow_guest_link" to allowGuestLink,
         )
         if (clubPoolEntryBps != null) {
             m["club_pool_entry_bps"] = clubPoolEntryBps
@@ -1916,6 +1971,7 @@ data class TournamentStanding(
     val eliminatedBy: List<Long>,
     val eliminatedAtMs: Long?,
     val canReenter: Boolean,
+    val clubMembershipStatus: String? = null,
 )
 
 data class TournamentActiveTable(
@@ -1989,6 +2045,14 @@ data class TournamentLobbyResponse(
     val updatedAtMs: Long,
     val clubPoolChips: Long? = null,
     val totalBuyinCollected: Long? = null,
+    val clubName: String? = null,
+    val clubMemberCount: Int? = null,
+    val inviteCode: String? = null,
+    val inviteUrl: String? = null,
+    val deepLink: String? = null,
+    val allowGuestLink: Boolean = true,
+    val clubMembershipStatus: String? = null,
+    val clubAutoApprove: Boolean = false,
 ) {
     val playingLevelsStarted: Int
         get() = blindLevels.take(currentLevelIdx + 1).count { !it.isBreak }
@@ -2075,6 +2139,7 @@ sealed interface TournamentWsEvent {
         val lateRegClosed: Boolean,
         val handForHand: Boolean,
         val paidPlaces: Int,
+        val pendingEntries: Int? = null,
     ) : TournamentWsEvent
 
     data class TableMoved(
@@ -2177,6 +2242,7 @@ internal fun parseTournamentConfig(obj: Map<String, Any?>): TournamentConfig = T
     timebankMaxChips = obj.optIntOrNull("timebank_max_chips") ?: 3,
     requireApproval = obj.optBool("require_approval", false),
     clubPoolEntryBps = if (obj.containsKey("club_pool_entry_bps")) obj.optIntOrNull("club_pool_entry_bps") else null,
+    allowGuestLink = obj.optBool("allow_guest_link", true),
 )
 
 internal fun parseTournamentSummary(obj: Map<String, Any?>): TournamentSummary = TournamentSummary(
@@ -2286,6 +2352,7 @@ fun parseTournamentLobbyResponse(rawJson: String): TournamentLobbyResponse {
                 eliminatedBy = s.optLongList("eliminated_by"),
                 eliminatedAtMs = s.optLongOrNull("eliminated_at_ms"),
                 canReenter = s.optBool("can_reenter", false),
+                clubMembershipStatus = s.optStringOrNull("club_membership_status"),
             )
         },
         tables = obj.optObjList("tables").map { t ->
@@ -2343,7 +2410,56 @@ fun parseTournamentLobbyResponse(rawJson: String): TournamentLobbyResponse {
         updatedAtMs = obj.optLongOrNull("updated_at_ms") ?: 0L,
         clubPoolChips = if (obj.containsKey("club_pool_chips")) obj.optLongOrNull("club_pool_chips") else null,
         totalBuyinCollected = if (obj.containsKey("total_buyin_collected")) obj.optLongOrNull("total_buyin_collected") else null,
+        clubName = obj.optStringOrNull("club_name"),
+        clubMemberCount = obj.optIntOrNull("club_member_count"),
+        inviteCode = obj.optStringOrNull("invite_code"),
+        inviteUrl = obj.optStringOrNull("invite_url"),
+        deepLink = obj.optStringOrNull("deep_link"),
+        allowGuestLink = obj.optBool("allow_guest_link", true),
+        clubMembershipStatus = obj.optStringOrNull("club_membership_status"),
+        clubAutoApprove = obj.optBool("club_auto_approve", false),
     )
+}
+
+data class MyTournamentItem(
+    val tournamentId: Long,
+    val clubId: Long,
+    val clubName: String,
+    val clubMembershipStatus: String,
+    val name: String,
+    val inviteCode: String,
+    val status: TournamentStatus,
+    val myStatus: TournamentEntryStatus,
+    val tableId: Long?,
+    val variant: String,
+    val playersRemaining: Int,
+    val totalEntries: Int,
+    val scheduledStartMs: Long?,
+    val updatedAtMs: Long,
+    val endedAtMs: Long?,
+)
+
+fun parseMyTournamentsResponse(rawJson: String): List<MyTournamentItem> {
+    val obj = MiniJson.parseObject(rawJson)
+    return obj.optObjList("tournaments").map { t ->
+        MyTournamentItem(
+            tournamentId = t.optLongOrNull("tournament_id") ?: 0L,
+            clubId = t.optLongOrNull("club_id") ?: 0L,
+            clubName = t.optString("club_name", "Club"),
+            clubMembershipStatus = t.optString("club_membership_status", "none"),
+            name = t.optString("name", "Tournament"),
+            inviteCode = t.optString("invite_code", ""),
+            status = TournamentStatus.fromWire(t.optStringOrNull("status")),
+            myStatus = TournamentEntryStatus.fromWire(t.optStringOrNull("my_status")),
+            tableId = t.optLongOrNull("table_id"),
+            variant = t.optString("variant", "Nlh"),
+            playersRemaining = t.optIntOrNull("players_remaining") ?: 0,
+            totalEntries = t.optIntOrNull("total_entries") ?: 0,
+            scheduledStartMs = t.optLongOrNull("scheduled_start_ms"),
+            updatedAtMs = t.optLongOrNull("updated_at_ms") ?: 0L,
+            endedAtMs = t.optLongOrNull("ended_at_ms"),
+        )
+    }
 }
 
 fun parseTournamentResultsResponse(rawJson: String): TournamentResultsResponse {
@@ -2419,6 +2535,7 @@ fun parseTournamentWsEvent(rawText: String): TournamentWsEnvelope? = runCatching
             lateRegClosed = p.optBool("late_reg_closed", false),
             handForHand = p.optBool("hand_for_hand", false),
             paidPlaces = p.optIntOrNull("paid_places") ?: 0,
+            pendingEntries = p.optIntOrNull("pending_entries"),
         )
         "TournamentTableMoved" -> TournamentWsEvent.TableMoved(
             userId = p.optLongOrNull("user_id") ?: 0L,
@@ -2555,7 +2672,11 @@ fun formatTournamentFormatBadges(
     }
 }
 
-fun formatTournamentResultsShareText(results: TournamentResultsResponse): String = buildString {
+fun formatTournamentResultsShareText(
+    results: TournamentResultsResponse,
+    shareUrl: String? = null,
+    includeClubPool: Boolean = false,
+): String = buildString {
     val fmt = { n: Long -> String.format(Locale.US, "%,d", n) }
     appendLine("🏆 ${results.name} — Final Results")
     val meta = buildList {
@@ -2564,7 +2685,7 @@ fun formatTournamentResultsShareText(results: TournamentResultsResponse): String
         if (results.totalAddons > 0) add("${results.totalAddons} add-on${if (results.totalAddons == 1) "" else "s"}")
         add("Virtual Prize Pool ${fmt(results.prizePoolChips)}")
         if (results.bountyPoolChips > 0L) add("Bounty Pool ${fmt(results.bountyPoolChips)}")
-        if (results.isDirector) {
+        if (includeClubPool && results.isDirector) {
             val pool = results.clubPoolChips ?: 0L
             if (pool > 0L) add("Club Pool ${fmt(pool)}")
         }
@@ -2591,7 +2712,9 @@ fun formatTournamentResultsShareText(results: TournamentResultsResponse): String
         appendLine("$medal $rank ${row.displayName}$suffix")
     }
     appendLine()
-    append("Virtual Play Chips • No Cash Value • Shared from Ace Kicker")
+    val link = shareUrl?.trim()?.takeIf { it.isNotEmpty() } ?: "https://acekicker.app"
+    appendLine("Play on Ace Kicker: $link")
+    append("Virtual Play Chips • No Cash Value")
 }
 
 fun formatTournamentResultsCsv(results: TournamentResultsResponse): String = buildString {
@@ -2699,4 +2822,654 @@ private fun defaultPctWeights(places: Int): List<Int> = when (places) {
         scaled[0] += 10000 - scaled.sum()
         scaled
     }
+}
+
+// ---------------------------------------------------------------------------
+// Stage 2A: Table Intel & Smart HUD (Play Chips • No Cash Value)
+// ---------------------------------------------------------------------------
+
+data class CreditPassOption(
+    val passKind: String,
+    val costCenti: Long,
+    val durationSecs: Long,
+)
+
+data class StatsEntitlement(
+    val isPro: Boolean = false,
+    val tier: String = "free",
+    val source: String = "free",
+    val expiresAtSecs: Long? = null,
+    val trialAvailable: Boolean = false,
+    val trialUsed: Boolean = false,
+    val trialActive: Boolean = false,
+    val trialStartedAtSecs: Long? = null,
+    val passExpiresAtSecs: Long? = null,
+    val subProvider: String? = null,
+    val subStatus: String? = null,
+    val subExpiresAtSecs: Long? = null,
+    val creditPasses: List<CreditPassOption> = emptyList(),
+    val proMonthlySku: String = "",
+    val proAnnualSku: String = "",
+    val complianceNotice: String = STATS_DEFAULT_COMPLIANCE_NOTICE,
+)
+
+data class TrialActivationResponse(
+    val activated: Boolean,
+    val entitlement: StatsEntitlement,
+)
+
+data class RedeemStatsPassResponse(
+    val passKind: String,
+    val chargedCenti: Long,
+    val balanceAfterCenti: Long,
+    val idempotentReplay: Boolean,
+    val entitlement: StatsEntitlement,
+)
+
+data class ArchetypeInfo(
+    val key: String,
+    val label: String,
+    val summary: String,
+)
+
+data class PlayerNote(
+    val colorTag: String = "none",
+    val noteText: String? = null,
+    val updatedAtMs: Long = 0L,
+)
+
+data class UpsertNoteResponse(
+    val ownerUserId: Long,
+    val targetUserId: Long,
+    val colorTag: String,
+    val noteText: String? = null,
+    val updatedAtMs: Long = 0L,
+    val isPro: Boolean = false,
+)
+
+data class BasicStats(
+    val vpip: Double = 0.0,
+    val pfr: Double = 0.0,
+    val wtsd: Double? = null,
+    val wsd: Double? = null,
+    val wwsf: Double? = null,
+    val bbPer100: Double = 0.0,
+    val af: Double? = null,
+    val afq: Double? = null,
+)
+
+data class AdvancedStats(
+    val threebetPct: Double? = null,
+    val foldTo3betPct: Double? = null,
+    val fourbetPct: Double? = null,
+    val limpPct: Double? = null,
+    val limpFoldPct: Double? = null,
+    val atsPct: Double? = null,
+    val foldBbVsStealPct: Double? = null,
+    val squeezePct: Double? = null,
+    val straddlePct: Double = 0.0,
+    val sawFlopPct: Double = 0.0,
+    val cbetFlopPct: Double? = null,
+    val foldCbetFlopPct: Double? = null,
+    val xrFlopPct: Double? = null,
+    val turnBarrelPct: Double? = null,
+    val foldTurnBarrelPct: Double? = null,
+    val riverBetPct: Double? = null,
+    val foldRiverBetPct: Double? = null,
+    val donkFlopPct: Double? = null,
+    val riverBluffPct: Double? = null,
+    val ritAcceptPct: Double? = null,
+)
+
+data class PositionStatRow(
+    val position: String,
+    val handsDealt: Long,
+    val vpip: Double,
+    val pfr: Double,
+    val threebetPct: Double? = null,
+    val atsPct: Double? = null,
+    val bbPer100: Double = 0.0,
+)
+
+data class StackStatRow(
+    val stackBucket: String,
+    val handsDealt: Long,
+    val vpip: Double,
+    val pfr: Double,
+    val threebetPct: Double? = null,
+    val bbPer100: Double = 0.0,
+)
+
+data class BetSizingStats(
+    val smallCnt: Long = 0L,
+    val medCnt: Long = 0L,
+    val largeCnt: Long = 0L,
+    val overbetCnt: Long = 0L,
+    val smallPct: Double? = null,
+    val medPct: Double? = null,
+    val largePct: Double? = null,
+    val overbetPct: Double? = null,
+)
+
+data class ProfitSplitStats(
+    val totalBbWonX100: Long = 0L,
+    val showdownBbWonX100: Long = 0L,
+    val nonShowdownBbWonX100: Long = 0L,
+    val bbPer100: Double = 0.0,
+    val showdownBbPer100: Double = 0.0,
+    val nonShowdownBbPer100: Double = 0.0,
+)
+
+data class H2hStats(
+    val handsTogether: Long = 0L,
+    val heroNetChips: Long = 0L,
+    val heroNetBbPer100: Double = 0.0,
+    val biggestPotWon: Long = 0L,
+    val biggestPotLost: Long = 0L,
+    val hero3betVsPct: Double? = null,
+    val heroCbetWinPct: Double? = null,
+    val villainRiverBluffPct: Double? = null,
+)
+
+data class ExploitTip(
+    val title: String,
+    val body: String,
+    val severity: String = "info",
+    val tone: String = "info",
+)
+
+data class HeroLeak(
+    val title: String,
+    val body: String,
+    val estimatedImpact: String = "",
+)
+
+data class ShowdownSample(
+    val handId: Long,
+    val tableId: Long,
+    val clubId: Long? = null,
+    val userId: Long,
+    val variant: String,
+    val holeCards: List<String> = emptyList(),
+    val boardCards: List<String> = emptyList(),
+    val handCategory: String = "",
+    val netDelta: Long = 0L,
+    val potSize: Long = 0L,
+    val timestampMs: Long = 0L,
+)
+
+data class TournamentCareerStats(
+    val tournamentsPlayed: Long = 0L,
+    val itmCount: Long = 0L,
+    val itmPct: Double? = null,
+    val wins: Long = 0L,
+    val totalPayoutChips: Long = 0L,
+    val totalKnockouts: Long = 0L,
+    val bountiesWonChips: Long = 0L,
+    val avgFinishRank: Double? = null,
+    val totalEntries: Long = 0L,
+    val totalRebuys: Long = 0L,
+    val totalAddons: Long = 0L,
+)
+
+data class MyStatsResponse(
+    val userId: Long,
+    val scopeKind: String = "global_self",
+    val clubId: Long? = null,
+    val variant: String = "all",
+    val format: String = "all",
+    val isPro: Boolean = false,
+    val proLocked: Boolean = true,
+    val handsDealt: Long = 0L,
+    val sampleConfidence: String = "low",
+    val basics: BasicStats = BasicStats(),
+    val archetype: ArchetypeInfo = ArchetypeInfo("unknown", "Unknown", "Play more hands to classify style."),
+    val tournamentCareer: TournamentCareerStats = TournamentCareerStats(),
+    val advanced: AdvancedStats? = null,
+    val byPosition: List<PositionStatRow> = emptyList(),
+    val byStack: List<StackStatRow> = emptyList(),
+    val sizing: BetSizingStats? = null,
+    val profitSplit: ProfitSplitStats? = null,
+    val leaks: List<HeroLeak> = emptyList(),
+    val showdowns: List<ShowdownSample> = emptyList(),
+    val complianceNotice: String = STATS_DEFAULT_COMPLIANCE_NOTICE,
+)
+
+data class TableHudPlayer(
+    val seat: Int,
+    val userId: Long,
+    val displayName: String,
+    val isSelf: Boolean = false,
+    val statsSuppressed: Boolean = false,
+    val proLocked: Boolean? = null,
+    val note: PlayerNote? = null,
+    val handsDealt: Long? = null,
+    val sampleConfidence: String? = null,
+    val vpip: Double? = null,
+    val pfr: Double? = null,
+    val archetype: ArchetypeInfo? = null,
+    val af: Double? = null,
+    val threebetPct: Double? = null,
+    val cbetFlopPct: Double? = null,
+    val foldCbetFlopPct: Double? = null,
+    val foldBbVsStealPct: Double? = null,
+    val riverBluffPct: Double? = null,
+    val wtsd: Double? = null,
+    val wsd: Double? = null,
+)
+
+data class TableHudResponse(
+    val tableId: Long,
+    val clubId: Long? = null,
+    val variant: String = "Nlh",
+    val format: String = "cash",
+    val clubHudEnabled: Boolean = false,
+    val hudAllowed: Boolean = false,
+    val isPro: Boolean = false,
+    val players: List<TableHudPlayer> = emptyList(),
+    val complianceNotice: String = STATS_DEFAULT_COMPLIANCE_NOTICE,
+)
+
+data class OpponentIntelResponse(
+    val targetUserId: Long,
+    val clubId: Long? = null,
+    val variant: String = "all",
+    val isSelf: Boolean = false,
+    val hudAllowed: Boolean = true,
+    val statsSuppressed: Boolean = false,
+    val isPro: Boolean = false,
+    val proLocked: Boolean = true,
+    val note: PlayerNote? = null,
+    val handsDealt: Long? = null,
+    val sampleConfidence: String? = null,
+    val basics: BasicStats? = null,
+    val archetype: ArchetypeInfo? = null,
+    val advanced: AdvancedStats? = null,
+    val byPosition: List<PositionStatRow> = emptyList(),
+    val byStack: List<StackStatRow> = emptyList(),
+    val sizing: BetSizingStats? = null,
+    val profitSplit: ProfitSplitStats? = null,
+    val h2h: H2hStats? = null,
+    val exploitTips: List<ExploitTip> = emptyList(),
+    val showdowns: List<ShowdownSample> = emptyList(),
+    val complianceNotice: String = STATS_DEFAULT_COMPLIANCE_NOTICE,
+)
+
+const val STATS_DEFAULT_COMPLIANCE_NOTICE: String =
+    "Play Chips analytics only — No Cash Value. Virtual Chip Win Rate and BB/100 reflect historical play only."
+
+val FREE_PLAYER_NOTE_TAGS: List<String> = listOf("none", "red", "green", "blue")
+val PRO_PLAYER_NOTE_TAGS: List<String> = listOf("none", "red", "green", "yellow", "blue", "purple")
+
+internal fun parseStatsEntitlement(obj: Map<String, Any?>): StatsEntitlement {
+    val passes = obj.optObjList("credit_passes").mapNotNull { p ->
+        val kind = p.optStringOrNull("pass_kind")?.trim().orEmpty()
+        if (kind.isEmpty()) return@mapNotNull null
+        CreditPassOption(
+            passKind = kind,
+            costCenti = p.optLongOrNull("cost_centi") ?: 0L,
+            durationSecs = p.optLongOrNull("duration_secs") ?: 0L,
+        )
+    }
+    return StatsEntitlement(
+        isPro = obj.optBool("is_pro", false),
+        tier = obj.optString("tier", "free"),
+        source = obj.optString("source", "free"),
+        expiresAtSecs = obj.optLongOrNull("expires_at_secs"),
+        trialAvailable = obj.optBool("trial_available", false),
+        trialUsed = obj.optBool("trial_used", false),
+        trialActive = obj.optBool("trial_active", false),
+        trialStartedAtSecs = obj.optLongOrNull("trial_started_at_secs"),
+        passExpiresAtSecs = obj.optLongOrNull("pass_expires_at_secs"),
+        subProvider = obj.optStringOrNull("sub_provider"),
+        subStatus = obj.optStringOrNull("sub_status"),
+        subExpiresAtSecs = obj.optLongOrNull("sub_expires_at_secs"),
+        creditPasses = passes,
+        proMonthlySku = obj.optString("pro_monthly_sku", ""),
+        proAnnualSku = obj.optString("pro_annual_sku", ""),
+        complianceNotice = obj.optString("compliance_notice", STATS_DEFAULT_COMPLIANCE_NOTICE),
+    )
+}
+
+internal fun parseTrialActivationResponse(obj: Map<String, Any?>): TrialActivationResponse =
+    TrialActivationResponse(
+        activated = obj.optBool("activated", false),
+        entitlement = parseStatsEntitlement(obj),
+    )
+
+internal fun parseRedeemStatsPassResponse(obj: Map<String, Any?>): RedeemStatsPassResponse =
+    RedeemStatsPassResponse(
+        passKind = obj.optString("pass_kind", ""),
+        chargedCenti = obj.optLongOrNull("charged_centi") ?: 0L,
+        balanceAfterCenti = obj.optLongOrNull("balance_after_centi") ?: 0L,
+        idempotentReplay = obj.optBool("idempotent_replay", false),
+        entitlement = obj.optObjOrNull("entitlement")?.let(::parseStatsEntitlement) ?: StatsEntitlement(),
+    )
+
+private fun parseArchetypeInfo(obj: Map<String, Any?>): ArchetypeInfo = ArchetypeInfo(
+    key = obj.optString("key", "unknown"),
+    label = obj.optString("label", "Unknown"),
+    summary = obj.optString("summary", ""),
+)
+
+private fun parsePlayerNote(obj: Map<String, Any?>): PlayerNote = PlayerNote(
+    colorTag = obj.optString("color_tag", "none").lowercase(Locale.US),
+    noteText = obj.optStringOrNull("note_text"),
+    updatedAtMs = obj.optLongOrNull("updated_at_ms") ?: 0L,
+)
+
+internal fun parseUpsertNoteResponse(obj: Map<String, Any?>): UpsertNoteResponse = UpsertNoteResponse(
+    ownerUserId = obj.optLongOrNull("owner_user_id") ?: 0L,
+    targetUserId = obj.optLongOrNull("target_user_id") ?: 0L,
+    colorTag = obj.optString("color_tag", "none").lowercase(Locale.US),
+    noteText = obj.optStringOrNull("note_text"),
+    updatedAtMs = obj.optLongOrNull("updated_at_ms") ?: 0L,
+    isPro = obj.optBool("is_pro", false),
+)
+
+private fun parseBasicStats(obj: Map<String, Any?>): BasicStats = BasicStats(
+    vpip = obj.optDoubleOrNull("vpip") ?: 0.0,
+    pfr = obj.optDoubleOrNull("pfr") ?: 0.0,
+    wtsd = obj.optDoubleOrNull("wtsd"),
+    wsd = obj.optDoubleOrNull("wsd"),
+    wwsf = obj.optDoubleOrNull("wwsf"),
+    bbPer100 = obj.optDoubleOrNull("bb_per_100") ?: 0.0,
+    af = obj.optDoubleOrNull("af"),
+    afq = obj.optDoubleOrNull("afq"),
+)
+
+private fun parseAdvancedStats(obj: Map<String, Any?>): AdvancedStats = AdvancedStats(
+    threebetPct = obj.optDoubleOrNull("threebet_pct"),
+    foldTo3betPct = obj.optDoubleOrNull("fold_to_3bet_pct"),
+    fourbetPct = obj.optDoubleOrNull("fourbet_pct"),
+    limpPct = obj.optDoubleOrNull("limp_pct"),
+    limpFoldPct = obj.optDoubleOrNull("limp_fold_pct"),
+    atsPct = obj.optDoubleOrNull("ats_pct"),
+    foldBbVsStealPct = obj.optDoubleOrNull("fold_bb_vs_steal_pct"),
+    squeezePct = obj.optDoubleOrNull("squeeze_pct"),
+    straddlePct = obj.optDoubleOrNull("straddle_pct") ?: 0.0,
+    sawFlopPct = obj.optDoubleOrNull("saw_flop_pct") ?: 0.0,
+    cbetFlopPct = obj.optDoubleOrNull("cbet_flop_pct"),
+    foldCbetFlopPct = obj.optDoubleOrNull("fold_cbet_flop_pct"),
+    xrFlopPct = obj.optDoubleOrNull("xr_flop_pct"),
+    turnBarrelPct = obj.optDoubleOrNull("turn_barrel_pct"),
+    foldTurnBarrelPct = obj.optDoubleOrNull("fold_turn_barrel_pct"),
+    riverBetPct = obj.optDoubleOrNull("river_bet_pct"),
+    foldRiverBetPct = obj.optDoubleOrNull("fold_river_bet_pct"),
+    donkFlopPct = obj.optDoubleOrNull("donk_flop_pct"),
+    riverBluffPct = obj.optDoubleOrNull("river_bluff_pct"),
+    ritAcceptPct = obj.optDoubleOrNull("rit_accept_pct"),
+)
+
+private fun parsePositionRows(root: Map<String, Any?>): List<PositionStatRow> =
+    root.optObjList("by_position").map { r ->
+        PositionStatRow(
+            position = r.optString("position", ""),
+            handsDealt = r.optLongOrNull("hands_dealt") ?: 0L,
+            vpip = r.optDoubleOrNull("vpip") ?: 0.0,
+            pfr = r.optDoubleOrNull("pfr") ?: 0.0,
+            threebetPct = r.optDoubleOrNull("threebet_pct"),
+            atsPct = r.optDoubleOrNull("ats_pct"),
+            bbPer100 = r.optDoubleOrNull("bb_per_100") ?: 0.0,
+        )
+    }
+
+private fun parseStackRows(root: Map<String, Any?>): List<StackStatRow> =
+    root.optObjList("by_stack").map { r ->
+        StackStatRow(
+            stackBucket = r.optString("stack_bucket", ""),
+            handsDealt = r.optLongOrNull("hands_dealt") ?: 0L,
+            vpip = r.optDoubleOrNull("vpip") ?: 0.0,
+            pfr = r.optDoubleOrNull("pfr") ?: 0.0,
+            threebetPct = r.optDoubleOrNull("threebet_pct"),
+            bbPer100 = r.optDoubleOrNull("bb_per_100") ?: 0.0,
+        )
+    }
+
+private fun parseBetSizing(obj: Map<String, Any?>): BetSizingStats = BetSizingStats(
+    smallCnt = obj.optLongOrNull("small_cnt") ?: 0L,
+    medCnt = obj.optLongOrNull("med_cnt") ?: 0L,
+    largeCnt = obj.optLongOrNull("large_cnt") ?: 0L,
+    overbetCnt = obj.optLongOrNull("overbet_cnt") ?: 0L,
+    smallPct = obj.optDoubleOrNull("small_pct"),
+    medPct = obj.optDoubleOrNull("med_pct"),
+    largePct = obj.optDoubleOrNull("large_pct"),
+    overbetPct = obj.optDoubleOrNull("overbet_pct"),
+)
+
+private fun parseProfitSplit(obj: Map<String, Any?>): ProfitSplitStats = ProfitSplitStats(
+    totalBbWonX100 = obj.optLongOrNull("total_bb_won_x100") ?: 0L,
+    showdownBbWonX100 = obj.optLongOrNull("showdown_bb_won_x100") ?: 0L,
+    nonShowdownBbWonX100 = obj.optLongOrNull("non_showdown_bb_won_x100") ?: 0L,
+    bbPer100 = obj.optDoubleOrNull("bb_per_100") ?: 0.0,
+    showdownBbPer100 = obj.optDoubleOrNull("showdown_bb_per_100") ?: 0.0,
+    nonShowdownBbPer100 = obj.optDoubleOrNull("non_showdown_bb_per_100") ?: 0.0,
+)
+
+private fun parseH2hStats(obj: Map<String, Any?>): H2hStats = H2hStats(
+    handsTogether = obj.optLongOrNull("hands_together") ?: 0L,
+    heroNetChips = obj.optLongOrNull("hero_net_chips") ?: 0L,
+    heroNetBbPer100 = obj.optDoubleOrNull("hero_net_bb_per_100") ?: 0.0,
+    biggestPotWon = obj.optLongOrNull("biggest_pot_won") ?: 0L,
+    biggestPotLost = obj.optLongOrNull("biggest_pot_lost") ?: 0L,
+    hero3betVsPct = obj.optDoubleOrNull("hero_3bet_vs_pct"),
+    heroCbetWinPct = obj.optDoubleOrNull("hero_cbet_win_pct"),
+    villainRiverBluffPct = obj.optDoubleOrNull("villain_river_bluff_pct"),
+)
+
+private fun parseShowdowns(root: Map<String, Any?>): List<ShowdownSample> =
+    root.optObjList("showdowns").map { s ->
+        ShowdownSample(
+            handId = s.optLongOrNull("hand_id") ?: 0L,
+            tableId = s.optLongOrNull("table_id") ?: 0L,
+            clubId = s.optLongOrNull("club_id"),
+            userId = s.optLongOrNull("user_id") ?: 0L,
+            variant = s.optString("variant", "Nlh"),
+            holeCards = s.optStringList("hole_cards"),
+            boardCards = s.optStringList("board_cards"),
+            handCategory = s.optString("hand_category", ""),
+            netDelta = s.optLongOrNull("net_delta") ?: 0L,
+            potSize = s.optLongOrNull("pot_size") ?: 0L,
+            timestampMs = s.optLongOrNull("timestamp_ms") ?: 0L,
+        )
+    }
+
+private fun parseTournamentCareer(obj: Map<String, Any?>): TournamentCareerStats = TournamentCareerStats(
+    tournamentsPlayed = obj.optLongOrNull("tournaments_played") ?: 0L,
+    itmCount = obj.optLongOrNull("itm_count") ?: 0L,
+    itmPct = obj.optDoubleOrNull("itm_pct"),
+    wins = obj.optLongOrNull("wins") ?: 0L,
+    totalPayoutChips = obj.optLongOrNull("total_payout_chips") ?: 0L,
+    totalKnockouts = obj.optLongOrNull("total_knockouts") ?: 0L,
+    bountiesWonChips = obj.optLongOrNull("bounties_won_chips") ?: 0L,
+    avgFinishRank = obj.optDoubleOrNull("avg_finish_rank"),
+    totalEntries = obj.optLongOrNull("total_entries") ?: 0L,
+    totalRebuys = obj.optLongOrNull("total_rebuys") ?: 0L,
+    totalAddons = obj.optLongOrNull("total_addons") ?: 0L,
+)
+
+internal fun parseMyStatsResponse(obj: Map<String, Any?>): MyStatsResponse = MyStatsResponse(
+    userId = obj.optLongOrNull("user_id") ?: 0L,
+    scopeKind = obj.optString("scope_kind", "global_self"),
+    clubId = obj.optLongOrNull("club_id"),
+    variant = obj.optString("variant", "all"),
+    format = obj.optString("format", "all"),
+    isPro = obj.optBool("is_pro", false),
+    proLocked = obj.optBool("pro_locked", true),
+    handsDealt = obj.optLongOrNull("hands_dealt") ?: 0L,
+    sampleConfidence = obj.optString("sample_confidence", "low"),
+    basics = obj.optObjOrNull("basics")?.let(::parseBasicStats) ?: BasicStats(),
+    archetype = obj.optObjOrNull("archetype")?.let(::parseArchetypeInfo)
+        ?: ArchetypeInfo("unknown", "Unknown", "Play more hands to classify style."),
+    tournamentCareer = obj.optObjOrNull("tournament_career")?.let(::parseTournamentCareer)
+        ?: TournamentCareerStats(),
+    advanced = obj.optObjOrNull("advanced")?.let(::parseAdvancedStats),
+    byPosition = parsePositionRows(obj),
+    byStack = parseStackRows(obj),
+    sizing = obj.optObjOrNull("sizing")?.let(::parseBetSizing),
+    profitSplit = obj.optObjOrNull("profit_split")?.let(::parseProfitSplit),
+    leaks = obj.optObjList("leaks").map { l ->
+        HeroLeak(
+            title = l.optString("title", ""),
+            body = l.optString("body", ""),
+            estimatedImpact = l.optString("estimated_impact", ""),
+        )
+    },
+    showdowns = parseShowdowns(obj),
+    complianceNotice = obj.optString("compliance_notice", STATS_DEFAULT_COMPLIANCE_NOTICE),
+)
+
+internal fun parseTableHudResponse(obj: Map<String, Any?>): TableHudResponse {
+    val players = obj.optObjList("players").map { p ->
+        TableHudPlayer(
+            seat = p.optIntOrNull("seat") ?: 0,
+            userId = p.optLongOrNull("user_id") ?: 0L,
+            displayName = formatPlayerDisplayName(p.optString("display_name", "Player")),
+            isSelf = p.optBool("is_self", false),
+            statsSuppressed = p.optBool("stats_suppressed", false),
+            proLocked = p["pro_locked"] as? Boolean,
+            note = p.optObjOrNull("note")?.let(::parsePlayerNote),
+            handsDealt = p.optLongOrNull("hands_dealt"),
+            sampleConfidence = p.optStringOrNull("sample_confidence"),
+            vpip = p.optDoubleOrNull("vpip"),
+            pfr = p.optDoubleOrNull("pfr"),
+            archetype = p.optObjOrNull("archetype")?.let(::parseArchetypeInfo),
+            af = p.optDoubleOrNull("af"),
+            threebetPct = p.optDoubleOrNull("threebet_pct"),
+            cbetFlopPct = p.optDoubleOrNull("cbet_flop_pct"),
+            foldCbetFlopPct = p.optDoubleOrNull("fold_cbet_flop_pct"),
+            foldBbVsStealPct = p.optDoubleOrNull("fold_bb_vs_steal_pct"),
+            riverBluffPct = p.optDoubleOrNull("river_bluff_pct"),
+            wtsd = p.optDoubleOrNull("wtsd"),
+            wsd = p.optDoubleOrNull("wsd"),
+        )
+    }
+    return TableHudResponse(
+        tableId = obj.optLongOrNull("table_id") ?: 0L,
+        clubId = obj.optLongOrNull("club_id"),
+        variant = obj.optString("variant", "Nlh"),
+        format = obj.optString("format", "cash"),
+        clubHudEnabled = obj.optBool("club_hud_enabled", false),
+        hudAllowed = obj.optBool("hud_allowed", false),
+        isPro = obj.optBool("is_pro", false),
+        players = players,
+        complianceNotice = obj.optString("compliance_notice", STATS_DEFAULT_COMPLIANCE_NOTICE),
+    )
+}
+
+internal fun parseOpponentIntelResponse(obj: Map<String, Any?>): OpponentIntelResponse =
+    OpponentIntelResponse(
+        targetUserId = obj.optLongOrNull("target_user_id") ?: 0L,
+        clubId = obj.optLongOrNull("club_id"),
+        variant = obj.optString("variant", "all"),
+        isSelf = obj.optBool("is_self", false),
+        hudAllowed = obj.optBool("hud_allowed", true),
+        statsSuppressed = obj.optBool("stats_suppressed", false),
+        isPro = obj.optBool("is_pro", false),
+        proLocked = obj.optBool("pro_locked", true),
+        note = obj.optObjOrNull("note")?.let(::parsePlayerNote),
+        handsDealt = obj.optLongOrNull("hands_dealt"),
+        sampleConfidence = obj.optStringOrNull("sample_confidence"),
+        basics = obj.optObjOrNull("basics")?.let(::parseBasicStats),
+        archetype = obj.optObjOrNull("archetype")?.let(::parseArchetypeInfo),
+        advanced = obj.optObjOrNull("advanced")?.let(::parseAdvancedStats),
+        byPosition = parsePositionRows(obj),
+        byStack = parseStackRows(obj),
+        sizing = obj.optObjOrNull("sizing")?.let(::parseBetSizing),
+        profitSplit = obj.optObjOrNull("profit_split")?.let(::parseProfitSplit),
+        h2h = obj.optObjOrNull("h2h")?.let(::parseH2hStats),
+        exploitTips = obj.optObjList("exploit_tips").map { t ->
+            ExploitTip(
+                title = t.optString("title", ""),
+                body = t.optString("body", ""),
+                severity = t.optString("severity", "info"),
+                tone = t.optString("tone", "info"),
+            )
+        },
+        showdowns = parseShowdowns(obj),
+        complianceNotice = obj.optString("compliance_notice", STATS_DEFAULT_COMPLIANCE_NOTICE),
+    )
+
+/** Parses canonical card string like `"As"`, `"Th"`, `"2c"` into a [PokerCard], or null if invalid. */
+fun parseStatsCardCode(code: String): PokerCard? {
+    val clean = code.trim()
+    if (clean.length < 2) return null
+    val suitChar = clean.last().lowercaseChar()
+    val suit = when (suitChar) {
+        'c' -> 0
+        'd' -> 1
+        'h' -> 2
+        's' -> 3
+        else -> return null
+    }
+    val rankPart = clean.dropLast(1).uppercase(Locale.US)
+    val rank = when (rankPart) {
+        "2" -> 0
+        "3" -> 1
+        "4" -> 2
+        "5" -> 3
+        "6" -> 4
+        "7" -> 5
+        "8" -> 6
+        "9" -> 7
+        "T", "10" -> 8
+        "J" -> 9
+        "Q" -> 10
+        "K" -> 11
+        "A" -> 12
+        else -> return null
+    }
+    return PokerCard(suit * 13 + rank)
+}
+
+fun formatStatsPct(value: Double?, decimals: Int = 0): String {
+    if (value == null || !value.isFinite()) return "—"
+    return if (decimals <= 0) {
+        String.format(Locale.US, "%.0f%%", value)
+    } else {
+        String.format(Locale.US, "%.${decimals}f%%", value)
+    }
+}
+
+fun formatBbPer100(value: Double?): String {
+    if (value == null || !value.isFinite()) return "—"
+    val sign = if (value > 0.05) "+" else ""
+    return String.format(Locale.US, "%s%.1f", sign, value)
+}
+
+fun formatAggressionFactor(value: Double?): String {
+    if (value == null || !value.isFinite()) return "—"
+    return String.format(Locale.US, "%.1f", value)
+}
+
+fun formatStackBucketLabel(bucket: String): String = when (bucket.lowercase(Locale.US)) {
+    "lt15" -> "<15 BB"
+    "b15_30" -> "15–30 BB"
+    "b30_60" -> "30–60 BB"
+    "b60_100" -> "60–100 BB"
+    "gt100" -> "100+ BB"
+    else -> bucket.uppercase(Locale.US)
+}
+
+fun formatPositionLabel(pos: String): String = pos.uppercase(Locale.US)
+
+fun formatSampleConfidenceLabel(confidence: String?): String = when (confidence?.lowercase(Locale.US)) {
+    "reliable" -> "Reliable"
+    "developing" -> "Developing"
+    else -> "Low Sample"
+}
+
+fun formatPassDurationLabel(passKind: String): String = when (passKind.lowercase(Locale.US)) {
+    "24h" -> "24-Hour Pass"
+    "7d" -> "7-Day Pass"
+    "30d" -> "30-Day Pass"
+    else -> "$passKind Pass"
+}
+
+fun formatStatsTierLabel(tier: String): String = when (tier.lowercase(Locale.US)) {
+    "trial" -> "Pro Trial"
+    "credit_pass" -> "Credit Pass"
+    "apple_sub" -> "App Store Pro"
+    "google_sub" -> "Google Play Pro"
+    else -> "Free"
 }

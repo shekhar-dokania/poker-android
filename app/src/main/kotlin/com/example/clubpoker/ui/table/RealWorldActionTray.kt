@@ -78,6 +78,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -1503,7 +1504,9 @@ fun RealWorldSplitTableLayout(
                                                 onClick = { onRit(true) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(28.dp),
+                                                modifier = Modifier
+                                                    .height(28.dp)
+                                                    .testTag("rit_accept_btn"),
                                             ) { Text("YES (2x)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
                                             OutlinedButton(
                                                 onClick = { onRit(false) },
@@ -1858,6 +1861,13 @@ fun RealWorldSplitTableLayout(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .size(wheelSizeDp)
+                .then(
+                    if (chipSpec != null && state.isHeroTurn) {
+                        Modifier.testTag("action_bet_raise")
+                    } else {
+                        Modifier
+                    },
+                )
                 .offset {
                     IntOffset(
                         x = (restingWheelX + wheelDragX.value).roundToInt(),

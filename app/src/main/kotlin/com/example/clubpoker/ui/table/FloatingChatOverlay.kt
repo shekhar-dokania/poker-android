@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -680,16 +681,20 @@ internal fun OneHandedChatSheet(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "chatHeroTurnPulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.65f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "chatHeroTurnAlpha",
-    )
+    val pulseAlphaState = if (isHeroTurn) {
+        val pulseTransition = rememberInfiniteTransition(label = "chatHeroTurnPulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.65f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(650, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "chatHeroTurnAlpha",
+        )
+    } else {
+        null
+    }
 
     val submitDraft = {
         val trimmed = draft.trim()
@@ -734,7 +739,7 @@ internal fun OneHandedChatSheet(
                 if (isHeroTurn) {
                     Row(
                         modifier = Modifier
-                            .alpha(pulseAlpha)
+                            .graphicsLayer { alpha = pulseAlphaState?.value ?: 1f }
                             .clip(RoundedCornerShape(999.dp))
                             .background(PokerColors.Gold)
                             .clickable(onClick = onDismiss)

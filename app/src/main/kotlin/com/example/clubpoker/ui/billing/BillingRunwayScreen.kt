@@ -55,7 +55,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -86,6 +87,7 @@ import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.WalletSnapshot
 import com.example.clubpoker.ui.common.ActiveServerTag
 import com.example.clubpoker.ui.theme.PokerColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -248,7 +250,7 @@ fun BillingRunwayScreen(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    val storeProductsState = storeBilling?.products?.collectAsState()
+    val storeProductsState = storeBilling?.products?.collectAsStateWithLifecycle()
     val storeProducts = storeProductsState?.value ?: emptyMap()
     val scope = rememberCoroutineScope()
     var wallet by remember { mutableStateOf<WalletSnapshot?>(null) }
@@ -352,6 +354,8 @@ fun BillingRunwayScreen(
                 if (firstCoreErr != null) {
                     errorMessage = firstCoreErr.message ?: "Failed to load Hosting Credits"
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 errorMessage = e.userFriendlyMessage("Failed to load Hosting Credits")
             } finally {
@@ -734,7 +738,7 @@ fun BillingRunwayScreen(
                         )
 
                         Text(
-                            text = "$balanceCenti CentiCredits • ${session.displayName.ifBlank { "Account" }}",
+                            text = "${formatCredits(balanceCenti)} Credits • ${session.displayName.ifBlank { "Account" }}",
                             style = MaterialTheme.typography.bodySmall,
                             color = PokerColors.TextMuted,
                         )
@@ -785,7 +789,7 @@ fun BillingRunwayScreen(
                                     color = PokerColors.TextPrimary,
                                 )
                                 Text(
-                                    text = "$burn CentiCredits/hr",
+                                    text = "$burnFormatted Credits/hr",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = FontFamily.Monospace,
                                     color = PokerColors.TextMuted,
@@ -1395,6 +1399,11 @@ private fun CreditPackRow(
         Button(
             onClick = onTopUpClick,
             enabled = purchaseMode != PurchaseMode.Unavailable && !anyBuying,
+            modifier = if (pack.sku.contains("starter", ignoreCase = true)) {
+                Modifier.testTag("billing_pack_starter")
+            } else {
+                Modifier
+            },
             colors = ButtonDefaults.buttonColors(
                 containerColor = PokerColors.EmeraldAction,
                 contentColor = Color.White,

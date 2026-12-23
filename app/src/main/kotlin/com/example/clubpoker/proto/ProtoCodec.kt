@@ -464,8 +464,12 @@ object ProtoCodec {
                 WIRE_VARINT -> readVarint()
                 WIRE_64 -> pos = (pos + 8).coerceAtMost(limit)
                 WIRE_LEN -> {
-                    val len = readVarint().toInt().coerceAtLeast(0)
-                    pos = (pos + len).coerceAtMost(limit)
+                    val len = readVarint()
+                    if (len < 0L || len > (limit - pos).toLong()) {
+                        pos = limit
+                    } else {
+                        pos += len.toInt()
+                    }
                 }
                 WIRE_32 -> pos = (pos + 4).coerceAtMost(limit)
                 else -> pos = limit

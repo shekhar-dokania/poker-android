@@ -141,6 +141,7 @@ fun ClubDetailScreen(
     var showDeleteClubDialog by remember { mutableStateOf(false) }
     var showLeaveClubDialog by remember { mutableStateOf(false) }
     var clubSettings by remember { mutableStateOf(com.example.clubpoker.data.ClubSettings(clubId = club.clubId)) }
+    var clubSettingsLoaded by remember { mutableStateOf(false) }
     var clubName by remember(club.clubId, club.name) { mutableStateOf(club.name) }
     var inviteData by remember { mutableStateOf<ClubInviteResponse?>(null) }
     var terminateTarget by remember { mutableStateOf<ClubTableSummary?>(null) }
@@ -189,6 +190,7 @@ fun ClubDetailScreen(
             api.getClubSettings(session.serverUrl, session.accessToken, club.clubId)
                 .onSuccess { loaded ->
                     clubSettings = loaded
+                    clubSettingsLoaded = true
                     loaded.name?.trim()?.takeIf { it.isNotEmpty() }?.let { clubName = it }
                 }
             refreshing = false
@@ -1106,6 +1108,7 @@ fun ClubDetailScreen(
         ClubInviteDialog(
             clubName = clubName,
             invite = inv,
+            autoApproveJoinRequests = if (clubSettingsLoaded) clubSettings.autoApproveJoinRequests else null,
             onCopied = { msg ->
                 statusNotice = msg
                 inviteData = null
@@ -1408,6 +1411,18 @@ private fun ClubSettingsBottomSheet(
                 settings = settings.copy(allowBombPots = it)
             }
 
+            if (remoteConfig.stats.enabled) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                ClubSettingToggleRow("Allow Opponent Stats HUD", settings.allowOpponentHud) {
+                    settings = settings.copy(allowOpponentHud = it)
+                }
+                Text(
+                    text = "Allow members to view historical Play Chips HUD stats at club tables. Private player notes remain enabled.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted,
+                )
+            }
+
             if (remoteConfig.tables.clubPoolEnabled) {
                 HorizontalDivider(color = PokerColors.SurfaceElevated)
                 ClubSettingToggleRow("Club Pool (Play Chips)", clubPoolEnabledDraft) {
@@ -1519,7 +1534,7 @@ private fun ClubSettingToggleRow(
 }
 
 private enum class LeaderboardSortMetric(val label: String) {
-    NET_PROFIT("Net Profit"),
+    NET_PROFIT("Net Virtual Chips"),
     HANDS_PLAYED("Hands"),
 }
 

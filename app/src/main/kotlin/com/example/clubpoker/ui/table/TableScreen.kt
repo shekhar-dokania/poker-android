@@ -113,7 +113,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -146,6 +146,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -212,13 +215,14 @@ fun TableScreen(
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenGrievance: () -> Unit = {},
+    onOpenBilling: () -> Unit = {},
     onOpenTournamentLobby: (clubId: Long, tournamentId: Long, isDirector: Boolean) -> Unit = { _, _, _ -> },
     onTournamentTableMoved: (toTableId: Long, toTableNumber: Int, toSeat: Int, isFinalTable: Boolean, reason: String) -> Unit = { _, _, _, _, _ -> },
     onTableEndedNotice: (String) -> Unit = {},
     remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
     onLeaveTable: () -> Unit,
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(remoteConfig) {
         viewModel.applyRemoteConfig(remoteConfig)
     }
@@ -235,7 +239,7 @@ fun TableScreen(
             onLeaveTable()
         }
     }
-    val storeProducts by viewModel.storeProducts.collectAsState()
+    val storeProducts by viewModel.storeProducts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val haptic = LocalHapticFeedback.current
@@ -274,6 +278,9 @@ fun TableScreen(
     var gameSettingsOpen by remember { mutableStateOf(false) }
     var buyinRequestsOpen by remember { mutableStateOf(false) }
     var selectedManageSeat by remember { mutableStateOf<SeatView?>(null) }
+    var selectedIntelSeat by remember { mutableStateOf<SeatView?>(null) }
+    var showStatsPaywall by remember { mutableStateOf(false) }
+    var intelRefreshNonce by remember { mutableStateOf(0) }
     var kickConfirmTarget by remember { mutableStateOf<SeatView?>(null) }
     var showRealFeltGuide by remember { mutableStateOf(false) }
     var bottomControlsHeightPx by remember { mutableStateOf(0) }
@@ -546,6 +553,7 @@ fun TableScreen(
                                 displayPrefs = displayPrefs,
                                 feltEffects = feltEffects,
                                 canManage = canManage,
+                                statsEnabled = remoteConfig.stats.enabled,
                                 onEffectFinished = { id -> feltEffects = feltEffects.filterNot { it.id == id } },
                                 onToggleBigBlinds = {
                                     val next = !displayPrefs.displayInBigBlinds
@@ -554,7 +562,13 @@ fun TableScreen(
                                 },
                                 onTapEmptySeat = { seatIdx -> if (!state.inTournamentMode) buyInSeatTarget = seatIdx },
                                 onTapHeroSeat = { heroSeatActionsOpen = true },
-                                onTapOpponentSeat = { seat -> selectedManageSeat = seat },
+                                onTapOpponentSeat = { seat ->
+                                    if (remoteConfig.stats.enabled) {
+                                        selectedIntelSeat = seat
+                                    } else if (canManage) {
+                                        selectedManageSeat = seat
+                                    }
+                                },
                                 onDealNextHand = { viewModel.startHand() },
                                 onResumeTable = { viewModel.pauseTable(false) },
                                 onOpenRefill = { viewModel.openRefillSheet() },
@@ -1026,6 +1040,15 @@ fun TableScreen(
             event = finishedEvent,
             isHeroWinner = isHeroWinner,
             tournamentName = state.tournamentName ?: "Tournament",
+            recruitClubName = if (state.tournamentClubMembershipStatus == "none") (state.tournamentClubName ?: "Host Club") else null,
+            recruitAutoApprove = state.tournamentClubAutoApprove,
+            onJoinClub = {
+                val cid = state.tournamentClubId ?: state.clubId
+                val tid = state.tournamentId
+                if (cid != null && tid != null) {
+                    viewModel.joinClubFromTournament(cid, tid)
+                }
+            },
             onViewResults = {
                 viewModel.dismissTournamentFinished()
                 val cid = state.tournamentClubId ?: state.clubId
@@ -1040,7 +1063,8 @@ fun TableScreen(
                         "${finishedEvent.winnerDisplayName} won ${nf.format(finishedEvent.winnerPayoutChips)} virtual chips" +
                             if (finishedEvent.winnerBountiesWonChips > 0L) " + ${nf.format(finishedEvent.winnerBountiesWonChips)} bounty chips!" else "!",
                     )
-                    append("Virtual Play Chips • No Cash Value • Ace Kicker")
+                    appendLine("Virtual Play Chips • No Cash Value")
+                    append("Play on Ace Kicker: https://acekicker.app")
                 }
                 runCatching {
                     context.startActivity(
@@ -1061,6 +1085,15 @@ fun TableScreen(
             event = elimEvent,
             tournamentName = state.tournamentName ?: "Tournament",
             busy = state.tournamentActionBusy,
+            recruitClubName = if (state.tournamentClubMembershipStatus == "none") (state.tournamentClubName ?: "Host Club") else null,
+            recruitAutoApprove = state.tournamentClubAutoApprove,
+            onJoinClub = {
+                val cid = state.tournamentClubId ?: state.clubId
+                val tid = state.tournamentId
+                if (cid != null && tid != null) {
+                    viewModel.joinClubFromTournament(cid, tid)
+                }
+            },
             onReenter = { viewModel.tournamentReenter() },
             onSpectate = { viewModel.dismissTournamentEliminated() },
             onViewResults = {
@@ -1071,7 +1104,7 @@ fun TableScreen(
             },
             onShare = {
                 val rankTxt = elimEvent.finishRank?.let { "#$it" } ?: "Out"
-                val txt = "Finished $rankTxt in ${state.tournamentName ?: "Tournament"} on Ace Kicker (Play Chips • No Cash Value)"
+                val txt = "Finished $rankTxt in ${state.tournamentName ?: "Tournament"} on Ace Kicker (Play Chips • No Cash Value)\nPlay on Ace Kicker: https://acekicker.app"
                 runCatching {
                     context.startActivity(
                         Intent.createChooser(
@@ -1108,7 +1141,7 @@ fun TableScreen(
     }
 
     // One-Handed Compact Chat & Quick Reactions Drawer
-    val blockedUserIds by viewModel.blockedUserIds.collectAsState()
+    val blockedUserIds by viewModel.blockedUserIds.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(chatOpen) {
         if (chatOpen) {
             viewModel.loadBlockedUsers()
@@ -1192,6 +1225,11 @@ fun TableScreen(
                 effectivePrefs.setDisplayInBigBlinds(next)
                 displayPrefs = displayPrefs.copy(displayInBigBlinds = next)
             },
+            statsEnabled = remoteConfig.stats.enabled,
+            onToggleTableHud = { next ->
+                effectivePrefs.setShowTableHud(next)
+                displayPrefs = displayPrefs.copy(showTableHud = next)
+            },
             onToggleSound = { next ->
                 effectivePrefs.setSoundEffectsEnabled(next)
                 displayPrefs = displayPrefs.copy(soundEffectsEnabled = next)
@@ -1247,6 +1285,74 @@ fun TableScreen(
                 }
                 onLeaveTable()
             },
+        )
+    }
+
+    val intelTarget = selectedIntelSeat
+    if (intelTarget != null && remoteConfig.stats.enabled) {
+        val liveSeat = state.seats.firstOrNull { it.seat == intelTarget.seat && it.userId == intelTarget.userId } ?: intelTarget
+        val hud = state.tableHud
+        val hudPlayer = hud?.players?.firstOrNull { it.userId == liveSeat.userId }
+        val resolvedClubId = hud?.clubId ?: state.clubId
+        com.example.clubpoker.ui.stats.OpponentIntelBottomSheet(
+            seat = liveSeat,
+            clubId = resolvedClubId,
+            hudPlayer = hudPlayer,
+            hudAllowed = hud?.hudAllowed ?: (resolvedClubId != null),
+            isProHint = hud?.isPro ?: false,
+            fourColorDeck = displayPrefs.fourColorDeck,
+            canManage = canManage,
+            refreshNonce = intelRefreshNonce,
+            onLoadIntel = {
+                viewModel.getOpponentIntel(
+                    targetUserId = liveSeat.userId,
+                    clubId = resolvedClubId,
+                    variant = state.variant.name.lowercase().replaceFirstChar { it.uppercase() },
+                )
+            },
+            onSaveNote = { colorTag, noteText ->
+                viewModel.saveOpponentNote(liveSeat.userId, colorTag, noteText)
+            },
+            onNoteSaved = { updatedNote ->
+                viewModel.updatePlayerNoteInHud(liveSeat.userId, updatedNote)
+            },
+            onOpenPaywall = { showStatsPaywall = true },
+            onRequestKick = {
+                selectedIntelSeat = null
+                kickConfirmTarget = liveSeat
+            },
+            onForceSitOut = {
+                selectedIntelSeat = null
+                viewModel.forceSitOut(liveSeat.userId, liveSeat.seat)
+            },
+            onAdjustStack = { delta, reason ->
+                selectedIntelSeat = null
+                viewModel.adjustStack(liveSeat.seat, delta, reason)
+            },
+            onDismiss = { selectedIntelSeat = null },
+        )
+    }
+
+    if (showStatsPaywall && remoteConfig.stats.enabled) {
+        com.example.clubpoker.ui.stats.StatsProPaywallSheet(
+            remoteStatsConfig = remoteConfig.stats,
+            initialWalletCentiCredits = state.refillWalletCenti ?: state.lowCreditsAlert?.balanceCentiCredits,
+            onLoadEntitlement = { viewModel.getStatsEntitlement() },
+            onLoadWalletCentiCredits = { viewModel.getWalletCentiCredits() },
+            onStartTrial = { viewModel.startStatsTrial() },
+            onRedeemPass = { passKind, idemKey -> viewModel.redeemStatsPass(passKind, idemKey) },
+            onOpenBilling = {
+                if (state.isFundingOwner) {
+                    viewModel.openRefillSheet()
+                } else {
+                    onOpenBilling()
+                }
+            },
+            onEntitlementUpdated = {
+                intelRefreshNonce++
+                viewModel.refreshTableHud()
+            },
+            onDismiss = { showStatsPaywall = false },
         )
     }
 
@@ -2457,6 +2563,7 @@ private fun PortraitPokerFelt(
     displayPrefs: GameplayDisplayPrefs,
     feltEffects: List<FeltEffect>,
     canManage: Boolean = false,
+    statsEnabled: Boolean = false,
     onEffectFinished: (Long) -> Unit,
     onToggleBigBlinds: () -> Unit,
     onTapEmptySeat: (Int) -> Unit,
@@ -2471,14 +2578,16 @@ private fun PortraitPokerFelt(
         val hDp = maxHeight.value
         val totalSeats = state.maxSeats.coerceAtLeast(2)
         val rotationOffset = state.heroSeat?.seat ?: 0
-        val seatsByIdx = state.seats.associateBy { it.seat }
-        val geom = computeSeatRingGeometry(
-            widthDp = wDp,
-            heightDp = hDp,
-            totalSeats = totalSeats,
-            edgeMarginDp = 14f,
-            bottomMarginDp = if (totalSeats >= 7) 26f else if (hDp < 380f) 20f else 24f,
-        )
+        val seatsByIdx = remember(state.seats) { state.seats.associateBy { it.seat } }
+        val geom = remember(wDp, hDp, totalSeats) {
+            computeSeatRingGeometry(
+                widthDp = wDp,
+                heightDp = hDp,
+                totalSeats = totalSeats,
+                edgeMarginDp = 14f,
+                bottomMarginDp = if (totalSeats >= 7) 26f else if (hDp < 380f) 20f else 24f,
+            )
+        }
 
         val actingSeat = state.actingSeat
         val hasActiveActor = actingSeat != null &&
@@ -2732,6 +2841,7 @@ private fun PortraitPokerFelt(
                             color = PokerColors.Gold,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 14.sp,
+                            modifier = Modifier.testTag("table_pot_label"),
                         )
                     }
                     if (state.pots.size > 1) {
@@ -3004,6 +3114,7 @@ private fun PortraitPokerFelt(
                 Column(
                     modifier = Modifier
                         .padding(horizontal = 20.dp)
+                        .testTag("table_conn_banner")
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xEB0B1C16))
                         .border(
@@ -3184,6 +3295,12 @@ private fun PortraitPokerFelt(
                         isHero = isHeroSeat,
                         heroAlreadySeated = state.heroSeat != null || state.inTournamentMode,
                         canManage = canManage,
+                        statsEnabled = statsEnabled,
+                        hudAllowed = state.tableHud?.hudAllowed ?: false,
+                        isProHud = state.tableHud?.isPro ?: false,
+                        hudPlayer = if (statsEnabled && seat.userId > 0L) {
+                            state.tableHud?.players?.firstOrNull { it.userId == seat.userId }
+                        } else null,
                         hasActiveActor = hasActiveActor,
                         isLeftSide = isLeftSide,
                         isRightSide = isRightSide,
@@ -3283,6 +3400,10 @@ private fun SeatNode(
     isHero: Boolean,
     heroAlreadySeated: Boolean,
     canManage: Boolean = false,
+    statsEnabled: Boolean = false,
+    hudAllowed: Boolean = false,
+    isProHud: Boolean = false,
+    hudPlayer: com.example.clubpoker.data.TableHudPlayer? = null,
     hasActiveActor: Boolean = false,
     isLeftSide: Boolean = false,
     isRightSide: Boolean = false,
@@ -3321,6 +3442,7 @@ private fun SeatNode(
             Box(
                 modifier = Modifier
                     .size(emptyDotSize)
+                    .testTag("table_seat_${seat.seat}")
                     .clip(CircleShape)
                     .background(Color(0x33000000))
                     .border(1.dp, Color(0x339BB8AC), CircleShape),
@@ -3332,6 +3454,7 @@ private fun SeatNode(
             Box(
                 modifier = Modifier
                     .size(emptySitSize)
+                    .testTag("table_seat_${seat.seat}")
                     .clip(CircleShape)
                     .background(Color(0x55000000))
                     .border(1.dp, Color(0x669BB8AC), CircleShape)
@@ -3375,9 +3498,9 @@ private fun SeatNode(
         animationSpec = tween(durationMillis = 220),
         label = "seatAlpha",
     )
-    val haloScale = if (isActing) {
+    val haloScaleState = if (isActing) {
         val haloTransition = rememberInfiniteTransition(label = "seatHalo")
-        val s by haloTransition.animateFloat(
+        haloTransition.animateFloat(
             initialValue = 0.94f,
             targetValue = 1.08f,
             animationSpec = infiniteRepeatable(
@@ -3386,20 +3509,21 @@ private fun SeatNode(
             ),
             label = "seatHaloScale",
         )
-        s
     } else {
-        1f
+        null
     }
 
     // Fixed-origin container: avatar + nameplate stay anchored at (pos.left, pos.top);
     // opponent hole cards sit cleanly centered above the avatar (in front, never behind or over the board).
     // Apply alpha on children (ModulateAlpha) rather than the outer Box so Auto saveLayer never clips negative-Y cards.
     Box(
-        modifier = Modifier.graphicsLayer {
-            scaleX = seatScale
-            scaleY = seatScale
-            clip = false
-        },
+        modifier = Modifier
+            .testTag("table_seat_${seat.seat}")
+            .graphicsLayer {
+                scaleX = seatScale
+                scaleY = seatScale
+                clip = false
+            },
         contentAlignment = Alignment.Center,
     ) {
         // 1. Core Avatar + Nameplate Column (fixed anchor, zero downward shift)
@@ -3416,6 +3540,7 @@ private fun SeatNode(
                     .size(avatarSize)
                     .drawBehind {
                         if (isActing) {
+                            val haloScale = haloScaleState?.value ?: 1f
                             val haloRadius = maxOf(1f, ((avatarSize + 28.dp).toPx() / 2f) * haloScale)
                             drawCircle(
                                 brush = Brush.radialGradient(
@@ -3457,7 +3582,7 @@ private fun SeatNode(
                         .then(
                             when {
                                 isHero -> Modifier.clickable { onTapHero() }
-                                canManage -> Modifier.clickable { onTapOpponent() }
+                                canManage || statsEnabled -> Modifier.clickable { onTapOpponent() }
                                 else -> Modifier
                             },
                         ),
@@ -3577,7 +3702,7 @@ private fun SeatNode(
                     .then(
                         when {
                             isHero -> Modifier.clickable { onTapHero() }
-                            canManage -> Modifier.clickable { onTapOpponent() }
+                            canManage || statsEnabled -> Modifier.clickable { onTapOpponent() }
                             else -> Modifier
                         },
                     )
@@ -3615,6 +3740,71 @@ private fun SeatNode(
                         fontWeight = FontWeight.Bold,
                         style = tightStyle,
                         maxLines = 1,
+                    )
+                }
+            }
+
+            if (statsEnabled && !isHero && hudPlayer != null) {
+                val noteDot = com.example.clubpoker.ui.stats.playerNoteTagColor(hudPlayer.note?.colorTag)
+                val showStatsPill = displayPrefs.showTableHud &&
+                    hudAllowed &&
+                    !hudPlayer.statsSuppressed &&
+                    (hudPlayer.handsDealt ?: 0L) >= 5L &&
+                    hudPlayer.vpip != null
+                if (showStatsPill) {
+                    val archKey = if (isProHud) hudPlayer.archetype?.key?.takeIf { it != "unknown" } else null
+                    val archTint = archKey?.let { com.example.clubpoker.ui.stats.archetypeAccentColor(it) }
+                    val dotTint = noteDot ?: archTint
+                    val hudLabel = if (isProHud && hudPlayer.pfr != null) {
+                        "${hudPlayer.vpip.toInt()}/${hudPlayer.pfr.toInt()}"
+                    } else {
+                        "${hudPlayer.vpip.toInt()}%"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .offset(y = (-2).dp)
+                            .testTag("table_hud_seat_${seat.seat}")
+                            .wrapContentWidth(unbounded = true)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(archTint?.copy(alpha = 0.22f) ?: Color(0xD90A1813))
+                            .border(
+                                0.8.dp,
+                                archTint?.copy(alpha = 0.65f) ?: Color(0x44FFFFFF),
+                                RoundedCornerShape(999.dp),
+                            )
+                            .clickable { onTapOpponent() }
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (dotTint != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (compact) 5.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(dotTint),
+                            )
+                        }
+                        Text(
+                            text = hudLabel,
+                            color = PokerColors.TextPrimary,
+                            fontSize = if (compact) 8.sp else 9.sp,
+                            lineHeight = if (compact) 9.sp else 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                } else if (noteDot != null) {
+                    Box(
+                        modifier = Modifier
+                            .offset(y = (-2).dp)
+                            .size(if (compact) 7.dp else 8.dp)
+                            .clip(CircleShape)
+                            .background(noteDot)
+                            .border(0.8.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                            .clickable { onTapOpponent() },
                     )
                 }
             }
@@ -4268,7 +4458,9 @@ private fun HeroZone(
                         onClick = { onRit(true) },
                         colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp),
+                        modifier = Modifier
+                            .height(30.dp)
+                            .testTag("rit_accept_btn"),
                     ) { Text("YES", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
                     OutlinedButton(
                         onClick = { onRit(false) },
@@ -4587,6 +4779,13 @@ private fun OneHandedActionBar(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp)
+                                .then(
+                                    if (preset.label == "All-In") {
+                                        Modifier.testTag("action_allin_preset")
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isSelected) PokerColors.Gold else Color(0xFF132D22))
                                 .border(
@@ -4672,7 +4871,8 @@ private fun OneHandedActionBar(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(50.dp)
+                        .testTag("action_fold"),
                 ) {
                     Text(
                         text = "Fold",
@@ -4699,7 +4899,8 @@ private fun OneHandedActionBar(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(50.dp)
+                        .testTag("action_check_call"),
                 ) {
                     Text(
                         text = if (toCall == 0L) "Check" else "Call ${toCall.coerceAtMost(hero.stack)}",
@@ -4732,7 +4933,8 @@ private fun OneHandedActionBar(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1.2f)
-                            .height(50.dp),
+                            .height(50.dp)
+                            .testTag("action_bet_raise"),
                     ) {
                         Text(
                             text = actionLabel,
@@ -4806,6 +5008,7 @@ private fun BuyInBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics { testTagsAsResourceId = true }
                 .imePadding()
                 .pointerInput(Unit) {
                     detectTapGestures(
@@ -4953,7 +5156,8 @@ private fun BuyInBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .height(50.dp)
+                    .testTag("table_sit_confirm_btn"),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color.Black),
             ) {
@@ -5170,6 +5374,8 @@ private fun TableSettingsBottomSheet(
     onToggleHideHoleCards: (Boolean) -> Unit,
     onToggleFourColor: (Boolean) -> Unit,
     onToggleBigBlinds: (Boolean) -> Unit,
+    statsEnabled: Boolean = false,
+    onToggleTableHud: (Boolean) -> Unit = {},
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onOpenRealFeltGuide: () -> Unit = {},
@@ -5352,6 +5558,14 @@ private fun TableSettingsBottomSheet(
                 checked = displayPrefs.displayInBigBlinds,
                 onCheckedChange = onToggleBigBlinds,
             )
+            if (statsEnabled) {
+                TableSettingSwitchRow(
+                    title = "Show Seat Stats HUD",
+                    subtitle = "Display historical Play Chips HUD pills on opponent seats",
+                    checked = displayPrefs.showTableHud,
+                    onCheckedChange = onToggleTableHud,
+                )
+            }
 
             if (straddleEnabled) {
                 TableSettingSwitchRow(
@@ -6576,6 +6790,9 @@ private fun TournamentEliminatedDialog(
     event: com.example.clubpoker.data.TournamentWsEvent.Eliminated,
     tournamentName: String,
     busy: Boolean,
+    recruitClubName: String? = null,
+    recruitAutoApprove: Boolean = false,
+    onJoinClub: () -> Unit = {},
     onReenter: () -> Unit,
     onSpectate: () -> Unit,
     onViewResults: () -> Unit,
@@ -6712,6 +6929,34 @@ private fun TournamentEliminatedDialog(
                     }
                 }
 
+                if (recruitClubName != null) {
+                    androidx.compose.material3.Surface(
+                        color = Color(0xFF132C24),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Play Again with $recruitClubName", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Join for future club tournament alerts", color = PokerColors.TextMuted, fontSize = 10.5.sp)
+                            }
+                            Button(
+                                onClick = onJoinClub,
+                                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp),
+                            ) {
+                                Text(if (recruitAutoApprove) "Join" else "Request", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -6756,6 +7001,9 @@ private fun TournamentFinishedPodiumDialog(
     event: com.example.clubpoker.data.TournamentWsEvent.Finished,
     isHeroWinner: Boolean,
     tournamentName: String,
+    recruitClubName: String? = null,
+    recruitAutoApprove: Boolean = false,
+    onJoinClub: () -> Unit = {},
     onViewResults: () -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
@@ -6902,6 +7150,34 @@ private fun TournamentFinishedPodiumDialog(
                         color = PokerColors.TextMuted,
                         fontSize = 11.sp,
                     )
+                }
+            }
+
+            if (recruitClubName != null) {
+                androidx.compose.material3.Surface(
+                    color = Color(0xFF132C24),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Play Again with $recruitClubName", color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Join for future club tournament alerts", color = PokerColors.TextMuted, fontSize = 10.5.sp)
+                        }
+                        Button(
+                            onClick = onJoinClub,
+                            colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = Color(0xFF1A1304)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Text(if (recruitAutoApprove) "Join" else "Request", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 

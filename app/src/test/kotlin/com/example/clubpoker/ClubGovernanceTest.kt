@@ -8,6 +8,8 @@ import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
 import com.example.clubpoker.data.extractTableRoomCode
+import com.example.clubpoker.data.extractTournamentInviteCode
+import com.example.clubpoker.data.resolveNotificationDeepLink
 import com.example.clubpoker.data.ClubTableListFilter
 import com.example.clubpoker.data.ClubTableSummary
 import com.example.clubpoker.data.CombinedLedgerPlayerRow
@@ -271,5 +273,156 @@ class ClubGovernanceTest {
         val csv = formatCombinedLedgerCsv(data)
         assertTrue(csv.startsWith("Player,Tables Played,Hands Played,Buy-In,Out,Net"))
         assertTrue(csv.contains("Alice,2,30,1500,2000,500"))
+    }
+
+    @Test
+    fun extractTournamentInviteCodeParsesValidLinksAndRejectsOthers() {
+        assertEquals("ABCD2345", extractTournamentInviteCode("https://acekicker.app/tourney/ABCD2345"))
+        assertEquals("ABCD2345", extractTournamentInviteCode("https://acekicker.app/tourney/abcd2345?src=wa#top"))
+        assertEquals("XY78ZQ99", extractTournamentInviteCode("clubpoker://tourney/xy78zq99?ref=share"))
+        assertNull(extractTournamentInviteCode("https://acekicker.app/t/ABCD2345"))
+        assertNull(extractTournamentInviteCode("https://acekicker.app/join/ABCD2345"))
+        assertNull(extractTournamentInviteCode("clubpoker://tourney/"))
+        assertNull(extractTournamentInviteCode(""))
+    }
+
+    @Test
+    fun resolveNotificationDeepLinkRoutesTournamentsCorrectly() {
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTournament(clubId = 10L, tournamentId = 77L, openPlayers = true),
+            resolveNotificationDeepLink("TOURNAMENT_ENTRY_REQUEST", 10L, null, 77L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTournament(clubId = 10L, tournamentId = 77L, openPlayers = false),
+            resolveNotificationDeepLink("TOURNAMENT_ENTRY_APPROVED", 10L, null, 77L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTable(tableId = 99L),
+            resolveNotificationDeepLink("TOURNAMENT_STARTED", 10L, 99L, 77L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTournament(clubId = 10L, tournamentId = 77L),
+            resolveNotificationDeepLink("TOURNAMENT_STARTED", 10L, null, 77L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTournament(clubId = 10L, tournamentId = 77L),
+            resolveNotificationDeepLink("TOURNAMENT_CANCELLED", 10L, null, 77L),
+        )
+        assertEquals(
+            NotificationDeepLinkTarget.OpenTournament(clubId = 10L, tournamentId = 77L),
+            resolveNotificationDeepLink("TOURNAMENT_CREATED", 10L, null, 77L),
+        )
+    }
+
+    @Test
+    fun smartNotificationsParsingCoversActionRequiredResolutionAndApplicantFallbacks() {
+        assertEquals("http://192.168.1.158:8443", com.example.clubpoker.data.ServerEnvironment.MAC_LAN_URL)
+
+        val rawFeed = """
+            {
+              "unread_count": 3,
+              "action_required_count": 2,
+              "notifications": [
+                {
+                  "notification_id": 201,
+                  "kind": "CLUB_JOIN_REQUEST",
+                  "club_id": 7,
+                  "table_id": null,
+                  "title": "Join request",
+                  "body": "Alice wants to join.",
+                  "is_read": false,
+                  "action_required": true,
+                  "resolved_at_secs": null,
+                  "resolution_label": null,
+                  "payload_json": { "applicant_user_id": 501 },
+                  "created_at_secs": 1700000300
+                },
+                {
+                  "notification_id": 202,
+                  "kind": "TOURNAMENT_ENTRY_REQUEST",
+                  "club_id": 7,
+                  "table_id": null,
+                  "title": "Entry request",
+                  "body": "Bob wants to enter Friday PKO.",
+                  "is_read": false,
+                  "action_required": true,
+                  "resolved_at_secs": null,
+                  "resolution_label": null,
+                  "payload_json": { "requester_user_id": 602, "tournament_id": 88 },
+                  "created_at_secs": 1700000250
+                },
+                {
+                  "notification_id": 203,
+                  "kind": "CLUB_JOIN_REQUEST",
+                  "club_id": 7,
+                  "table_id": null,
+                  "title": "Resolved join request",
+                  "body": "Carol was approved.",
+                  "is_read": true,
+                  "action_required": true,
+                  "resolved_at_secs": 1700000200,
+                  "resolution_label": "Approved",
+                  "payload_json": "{\"user_id\": 703}",
+                  "created_at_secs": 1700000100
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = PokerApiClient.parseNotificationsResponse(rawFeed)
+        assertEquals(3, parsed.unreadCount)
+        assertEquals(2, parsed.actionRequiredCount)
+        assertEquals(3, parsed.notifications.size)
+
+        val n1 = parsed.notifications[0]
+        assertTrue(n1.actionRequired)
+        assertTrue(n1.isUnresolvedAction)
+        assertEquals(501L, n1.applicantUserId)
+        assertEquals(null, n1.resolvedAtSecs)
+        assertEquals(null, n1.resolutionLabel)
+
+        val n2 = parsed.notifications[1]
+        assertTrue(n2.actionRequired)
+        assertTrue(n2.isUnresolvedAction)
+        assertEquals(602L, n2.applicantUserId)
+        assertEquals(88L, n2.tournamentId)
+
+        val n3 = parsed.notifications[2]
+        assertTrue(n3.actionRequired)
+        assertFalse(n3.isUnresolvedAction)
+        assertEquals(1700000200L, n3.resolvedAtSecs)
+        assertEquals("Approved", n3.resolutionLabel)
+        assertEquals(703L, n3.applicantUserId)
+    }
+
+    @Test
+    fun formatClubInviteCopyAdaptsToAutoApproveSetting() {
+        val autoOn = com.example.clubpoker.ui.clubs.formatClubInviteCopy(
+            clubName = "High Stakes",
+            clubCode = "ABC123",
+            displayInviteUrl = "https://acekicker.app/c/ABC123",
+            autoApproveJoinRequests = true,
+        )
+        assertTrue(autoOn.dialogDescription.contains("auto-approve is enabled"))
+        assertTrue(autoOn.shareBody.contains("join immediately"))
+        assertFalse(autoOn.shareBody.contains("will be approved by the club admin"))
+
+        val autoOff = com.example.clubpoker.ui.clubs.formatClubInviteCopy(
+            clubName = "High Stakes",
+            clubCode = "ABC123",
+            displayInviteUrl = "https://acekicker.app/c/ABC123",
+            autoApproveJoinRequests = false,
+        )
+        assertTrue(autoOff.dialogDescription.contains("admin/manager approval"))
+        assertTrue(autoOff.shareBody.contains("approved by the club admin/manager"))
+
+        val unknown = com.example.clubpoker.ui.clubs.formatClubInviteCopy(
+            clubName = "High Stakes",
+            clubCode = "ABC123",
+            displayInviteUrl = "https://acekicker.app/c/ABC123",
+            autoApproveJoinRequests = null,
+        )
+        assertTrue(unknown.dialogDescription.contains("if auto-approve is enabled"))
+        assertTrue(unknown.shareBody.contains("Depending on club settings"))
     }
 }

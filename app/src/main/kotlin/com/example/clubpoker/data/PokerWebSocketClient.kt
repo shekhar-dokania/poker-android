@@ -10,8 +10,10 @@ import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
 import com.example.clubpoker.proto.ShowMask
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,13 +73,106 @@ class PokerWebSocketClient(
     val tournamentEvents: SharedFlow<TournamentWsEnvelope> = _tournamentEvents.asSharedFlow()
 
     private val socketLock = Any()
+    private val stateLock = Any()
     @Volatile private var socket: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
     private var healthProbeJob: Job? = null
     private var tokenResolveJob: Job? = null
+    private var envelopeForwarderJob: Job? = null
+    private var envelopeChannel: Channel<ServerEnvelope>? = null
     private val msgIdCounter = AtomicLong(1L)
     private val openAttemptCounter = AtomicLong(0L)
+
+    private enum class JobSlot {
+        HEARTBEAT,
+        RECONNECT,
+        HEALTH_PROBE,
+        TOKEN_RESOLVE,
+        ENVELOPE_FORWARDER,
+    }
+
+    private fun startTrackedJob(
+        slot: JobSlot,
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
+        val created = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY, block = block)
+        val old = synchronized(stateLock) {
+            when (slot) {
+                JobSlot.HEARTBEAT -> heartbeatJob.also { heartbeatJob = created }
+                JobSlot.RECONNECT -> reconnectJob.also { reconnectJob = created }
+                JobSlot.HEALTH_PROBE -> healthProbeJob.also { healthProbeJob = created }
+                JobSlot.TOKEN_RESOLVE -> tokenResolveJob.also { tokenResolveJob = created }
+                JobSlot.ENVELOPE_FORWARDER -> envelopeForwarderJob.also { envelopeForwarderJob = created }
+            }
+        }
+        old?.cancel()
+        created.start()
+    }
+
+    private fun cancelJobs(
+        heartbeat: Boolean = false,
+        reconnect: Boolean = false,
+        healthProbe: Boolean = false,
+        tokenResolve: Boolean = false,
+        forwarder: Boolean = false,
+    ) {
+        val toCancel = mutableListOf<Job>()
+        val channelToClose: Channel<ServerEnvelope>?
+        synchronized(stateLock) {
+            if (heartbeat) {
+                heartbeatJob?.let { toCancel += it }
+                heartbeatJob = null
+            }
+            if (reconnect) {
+                reconnectJob?.let { toCancel += it }
+                reconnectJob = null
+            }
+            if (healthProbe) {
+                healthProbeJob?.let { toCancel += it }
+                healthProbeJob = null
+            }
+            if (tokenResolve) {
+                tokenResolveJob?.let { toCancel += it }
+                tokenResolveJob = null
+            }
+            if (forwarder) {
+                envelopeForwarderJob?.let { toCancel += it }
+                envelopeForwarderJob = null
+                channelToClose = envelopeChannel
+                envelopeChannel = null
+            } else {
+                channelToClose = null
+            }
+        }
+        channelToClose?.close()
+        toCancel.forEach { it.cancel() }
+    }
+
+    private fun resetEnvelopePipeline() {
+        val channel = Channel<ServerEnvelope>(Channel.UNLIMITED)
+        val forwarder = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            for (env in channel) {
+                _envelopes.emit(env)
+            }
+        }
+        val oldChannel: Channel<ServerEnvelope>?
+        val oldForwarder: Job?
+        synchronized(stateLock) {
+            oldChannel = envelopeChannel
+            oldForwarder = envelopeForwarderJob
+            envelopeChannel = channel
+            envelopeForwarderJob = forwarder
+        }
+        oldChannel?.close()
+        oldForwarder?.cancel()
+        forwarder.start()
+    }
+
+    private fun enqueueEnvelope(env: ServerEnvelope): Boolean {
+        val ch = synchronized(stateLock) { envelopeChannel } ?: return false
+        return ch.trySend(env).isSuccess
+    }
 
     @Volatile private var closedByUser = false
     @Volatile private var lastSeenSeq = 0L
@@ -120,6 +215,7 @@ class PokerWebSocketClient(
         consecutiveAuthFailures = 0
         lastDisconnectMayBeAuth = false
         lastInboundFrameMs = 0L
+        resetEnvelopePipeline()
         openSocket(isReconnect = false)
     }
 
@@ -162,9 +258,7 @@ class PokerWebSocketClient(
     }
 
     private fun openSocket(isReconnect: Boolean) {
-        reconnectJob?.cancel()
-        heartbeatJob?.cancel()
-        tokenResolveJob?.cancel()
+        cancelJobs(reconnect = true, heartbeat = true, tokenResolve = true)
         val oldSocket = synchronized(socketLock) {
             val prev = socket
             socket = null
@@ -183,8 +277,8 @@ class PokerWebSocketClient(
             } else {
                 null
             }
-            tokenResolveJob = scope.launch(Dispatchers.IO) {
-                val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
+            startTrackedJob(JobSlot.TOKEN_RESOLVE) {
+                val resolved = runSuspendCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
                 if (resolved.isNullOrEmpty()) {
                     // Session was invalidated or backend/network unreachable during refresh.
                     if (!closedByUser && openAttemptCounter.get() == attemptId) {
@@ -195,12 +289,12 @@ class PokerWebSocketClient(
                             }
                             if (!lastDisconnectMayBeAuth || consecutiveAuthFailures < MAX_CONSECUTIVE_AUTH_FAILURES) {
                                 scheduleReconnect()
-                                return@launch
+                                return@startTrackedJob
                             }
                         }
                         _connectionState.value = WsConnectionState.DISCONNECTED
                     }
-                    return@launch
+                    return@startTrackedJob
                 }
                 if (failedArg != null && resolved == failedArg) {
                     if (lastDisconnectMayBeAuth) {
@@ -210,7 +304,7 @@ class PokerWebSocketClient(
                             if (!closedByUser && openAttemptCounter.get() == attemptId) {
                                 _connectionState.value = WsConnectionState.DISCONNECTED
                             }
-                            return@launch
+                            return@startTrackedJob
                         }
                     }
                 } else {
@@ -248,7 +342,7 @@ class PokerWebSocketClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrentSocket(webSocket)) return
                 lastInboundFrameMs = System.currentTimeMillis()
-                healthProbeJob?.cancel()
+                cancelJobs(healthProbe = true)
                 _disconnectKind.value = WsDisconnectKind.NONE
                 _connectionState.value = WsConnectionState.CONNECTED
                 DiagnosticBreadcrumbBuffer.shared.record(
@@ -301,7 +395,7 @@ class PokerWebSocketClient(
                                 } else {
                                     null
                                 }
-                                val resolved = runCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
+                                val resolved = runSuspendCatching { provider.invoke(failedArg) }.getOrNull()?.trim()
                                 if (!resolved.isNullOrEmpty()) {
                                     targetJwt = resolved
                                 }
@@ -326,23 +420,26 @@ class PokerWebSocketClient(
                             )
                             webSocket.send(ByteString.of(*resyncFrame))
                         }
-                        _envelopes.tryEmit(env)
+                        enqueueEnvelope(env)
                         return
                     }
 
                     is SessionNotice.TakenOverByNewDevice -> {
                         closedByUser = true
-                        reconnectJob?.cancel()
-                        heartbeatJob?.cancel()
-                        tokenResolveJob?.cancel()
+                        cancelJobs(reconnect = true, heartbeat = true, tokenResolve = true)
                         _connectionState.value = WsConnectionState.DISCONNECTED
-                        _envelopes.tryEmit(env)
+                        enqueueEnvelope(env)
                         return
                     }
 
                     else -> Unit
                 }
 
+                // Only advance lastSeenSeq and send AckSeq after reliable delivery into the unbounded channel.
+                if (!enqueueEnvelope(env)) {
+                    logWarn("Envelope channel unavailable; skipping seq ack for seq=${env.serverSeq}")
+                    return
+                }
                 if (env.payload is ServerPayload.Snapshot) {
                     lastSeenSeq = env.serverSeq
                     if (lastSeenSeq > 0L) {
@@ -359,7 +456,6 @@ class PokerWebSocketClient(
                     val rtt = (now - env.payload.pong.clientTsMs).coerceIn(0L, 9999L).toInt()
                     _rttMs.value = rtt
                 }
-                _envelopes.tryEmit(env)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -385,7 +481,7 @@ class PokerWebSocketClient(
                     handleTerminalTableNotFound(webSocket)
                     return
                 }
-                heartbeatJob?.cancel()
+                cancelJobs(heartbeat = true)
                 if (!receivedFrameSinceOpen || isAuthCloseReason(code, reason)) {
                     lastDisconnectMayBeAuth = true
                 }
@@ -416,7 +512,7 @@ class PokerWebSocketClient(
                     handleTerminalTableNotFound(webSocket)
                     return
                 }
-                heartbeatJob?.cancel()
+                cancelJobs(heartbeat = true)
                 if (response?.code == 401 || response?.code == 403) {
                     lastDisconnectMayBeAuth = true
                 }
@@ -449,10 +545,7 @@ class PokerWebSocketClient(
 
     private fun handleTerminalTableNotFound(webSocket: WebSocket) {
         closedByUser = true
-        heartbeatJob?.cancel()
-        reconnectJob?.cancel()
-        healthProbeJob?.cancel()
-        tokenResolveJob?.cancel()
+        cancelJobs(heartbeat = true, reconnect = true, healthProbe = true, tokenResolve = true, forwarder = true)
         synchronized(socketLock) {
             if (socket === webSocket) socket = null
         }
@@ -474,8 +567,7 @@ class PokerWebSocketClient(
     }
 
     private fun startHeartbeat(ws: WebSocket) {
-        heartbeatJob?.cancel()
-        heartbeatJob = scope.launch(Dispatchers.IO) {
+        startTrackedJob(JobSlot.HEARTBEAT) {
             while (isActive && isCurrentSocket(ws) && !closedByUser) {
                 val now = System.currentTimeMillis()
                 val staleLimitMs = wsConfig.staleTimeoutMs.coerceIn(8_000L, 60_000L)
@@ -485,7 +577,7 @@ class PokerWebSocketClient(
                     if (!closedByUser && isCurrentSocket(ws)) {
                         openSocket(isReconnect = true)
                     }
-                    return@launch
+                    return@startTrackedJob
                 }
                 val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), now)
                 if (!ws.send(ByteString.of(*ping))) {
@@ -493,7 +585,7 @@ class PokerWebSocketClient(
                     if (!closedByUser && isCurrentSocket(ws)) {
                         openSocket(isReconnect = true)
                     }
-                    return@launch
+                    return@startTrackedJob
                 }
                 delay(wsConfig.heartbeatIntervalMs.coerceIn(2_000L, 30_000L))
             }
@@ -502,8 +594,7 @@ class PokerWebSocketClient(
 
     private fun scheduleReconnect() {
         _connectionState.value = WsConnectionState.RECONNECTING
-        reconnectJob?.cancel()
-        reconnectJob = scope.launch(Dispatchers.IO) {
+        startTrackedJob(JobSlot.RECONNECT) {
             val backoffMs = (1000L shl reconnectAttempts.coerceAtMost(3)).coerceAtMost(8_000L)
             reconnectAttempts++
             delay(backoffMs)
@@ -605,15 +696,12 @@ class PokerWebSocketClient(
     fun disconnect() {
         closedByUser = true
         openAttemptCounter.incrementAndGet()
-        tokenResolveJob?.cancel()
-        reconnectJob?.cancel()
-        heartbeatJob?.cancel()
+        cancelJobs(tokenResolve = true, reconnect = true, heartbeat = true, healthProbe = true, forwarder = true)
         val oldSocket = synchronized(socketLock) {
             val prev = socket
             socket = null
             prev
         }
-        healthProbeJob?.cancel()
         oldSocket?.close(1000, "User left table")
         _connectionState.value = WsConnectionState.DISCONNECTED
     }
@@ -625,8 +713,7 @@ class PokerWebSocketClient(
             return
         }
         lastHealthProbeMs = now
-        healthProbeJob?.cancel()
-        healthProbeJob = scope.launch(Dispatchers.IO) {
+        startTrackedJob(JobSlot.HEALTH_PROBE) {
             val probeClient = okHttp.newBuilder()
                 .callTimeout(2_500L, TimeUnit.MILLISECONDS)
                 .build()
@@ -635,15 +722,15 @@ class PokerWebSocketClient(
                 probeClient.newCall(req).execute().use { resp -> resp.code in 200..399 }
             }.getOrDefault(false)
 
-            if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@launch
-            if (healthOk) return@launch
+            if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@startTrackedJob
+            if (healthOk) return@startTrackedJob
 
             val internetUp = runCatching {
                 val netReq = Request.Builder().url(connectivityProbeUrl).get().build()
                 probeClient.newCall(netReq).execute().use { resp -> resp.code in 200..399 }
             }.getOrDefault(false)
 
-            if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@launch
+            if (closedByUser || _connectionState.value == WsConnectionState.CONNECTED) return@startTrackedJob
             val kind = if (internetUp) {
                 WsDisconnectKind.SERVER_OUTAGE
             } else {
@@ -700,7 +787,12 @@ class PokerWebSocketClient(
             return "$wsBase/ws?table_id=$encodedTableId"
         }
 
-        fun toTournamentObserverUrl(baseUrl: String, tournamentId: Long, authJwt: String): String {
+        fun toTournamentObserverUrl(
+            baseUrl: String,
+            tournamentId: Long,
+            authJwt: String,
+            inviteCode: String? = null,
+        ): String {
             val trimmed = baseUrl.trim().trimEnd('/')
             val wsBase = when {
                 trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.substring(8)
@@ -711,7 +803,10 @@ class PokerWebSocketClient(
             }
             val encodedToken = URLEncoder.encode(authJwt.trim(), Charsets.UTF_8.name())
                 .replace("+", "%20")
-            return "$wsBase/ws?tournament_id=$tournamentId&token=$encodedToken"
+            val invParam = inviteCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                "&invite_code=${URLEncoder.encode(it.uppercase(), Charsets.UTF_8.name())}"
+            }.orEmpty()
+            return "$wsBase/ws?tournament_id=$tournamentId&token=$encodedToken$invParam"
         }
     }
 }
@@ -737,13 +832,15 @@ class TournamentLobbyWsClient(
     private var baseUrl = ""
     private var tournamentId = 0L
     private var authJwt = ""
+    private var inviteCode: String? = null
     private var attempts = 0
 
-    fun connect(serverUrl: String, targetTournamentId: Long, jwt: String) {
+    fun connect(serverUrl: String, targetTournamentId: Long, jwt: String, inviteCode: String? = null) {
         closed = false
         baseUrl = serverUrl
         tournamentId = targetTournamentId
         authJwt = jwt
+        this.inviteCode = inviteCode
         attempts = 0
         open()
     }
@@ -752,7 +849,7 @@ class TournamentLobbyWsClient(
         reconnectJob?.cancel()
         socket?.close(1000, "Reopening")
         if (closed || baseUrl.isBlank() || tournamentId <= 0L || authJwt.isBlank()) return
-        val url = PokerWebSocketClient.toTournamentObserverUrl(baseUrl, tournamentId, authJwt)
+        val url = PokerWebSocketClient.toTournamentObserverUrl(baseUrl, tournamentId, authJwt, inviteCode)
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${authJwt.trim()}")

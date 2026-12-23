@@ -1,0 +1,63 @@
+appId: com.shekhardokania.clubpoker
+name: "04 - Background Reconnect Chaos"
+env:
+  E2E_SERVER_URL: "http://10.0.2.2:8443"
+  E2E_PLAYER_NAME: "QaHero"
+---
+# Verifies WebSocket recovery across Android background/foreground lifecycle transitions.
+# Note: To also test offline/online chaos in CI, wrap this flow with:
+#   adb shell cmd connectivity airplane-mode enable && sleep 3 && adb shell cmd connectivity airplane-mode disable
+- launchApp:
+    stopApp: false
+    arguments:
+      e2e_server_url: ${E2E_SERVER_URL}
+
+- runFlow:
+    when:
+      visible:
+        id: "auth_dev_name_input"
+    commands:
+      - tapOn:
+          id: "auth_dev_name_input"
+      - inputText: ${E2E_PLAYER_NAME}
+      - hideKeyboard
+      - tapOn:
+          id: "auth_dev_signin_btn"
+      - tapOn:
+          id: "auth_age_confirm_btn"
+          optional: true
+
+- extendedWaitUntil:
+    visible:
+      id: "lobby_quick_seat_btn"
+    timeout: 15000
+
+- tapOn:
+    id: "lobby_quick_seat_btn"
+- tapOn: "Play Now"
+  optional: true
+
+- extendedWaitUntil:
+    visible:
+      id: "table_seat_0"
+    timeout: 20000
+
+# Background the app, wait beyond routine socket keepalive, then resume in-place
+- pressKey: Home
+- extendedWaitUntil:
+    notVisible:
+      id: "table_seat_0"
+    timeout: 5000
+    optional: true
+
+- launchApp:
+    stopApp: false
+
+# Table should re-sync cleanly without showing a stuck disconnect banner
+- extendedWaitUntil:
+    visible:
+      id: "table_seat_0"
+    timeout: 15000
+
+- assertNotVisible:
+    id: "table_conn_banner"

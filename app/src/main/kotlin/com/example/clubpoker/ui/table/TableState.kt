@@ -359,6 +359,9 @@ data class TableUiState(
     val tournamentName: String? = null,
     val isTournamentMode: Boolean = false,
     val tournamentClubId: Long? = null,
+    val tournamentClubName: String? = null,
+    val tournamentClubMembershipStatus: String? = null,
+    val tournamentClubAutoApprove: Boolean = false,
     val tournamentIsDirector: Boolean = false,
     val tournamentStatus: TournamentStatus? = null,
     val tournamentHud: TournamentHudState? = null,
@@ -380,6 +383,7 @@ data class TableUiState(
     val tournamentHeroBountiesWonChips: Long = 0L,
     val tournamentHeroKnockouts: Int = 0,
     val tournamentActionBusy: Boolean = false,
+    val tableHud: com.example.clubpoker.data.TableHudResponse? = null,
 ) {
     val inTournamentMode: Boolean
         get() = isTournamentMode || tournamentHud != null || tournamentId != null
@@ -426,20 +430,24 @@ data class TableUiState(
             !tableTerminated &&
             !(isPaused && pausedZeroBalance)
 
-    val winningCardsBoardA: Set<Int>
-        get() = if (!isShowdownWithAwards) emptySet()
+    val winningCardsBoardA: Set<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (!isShowdownWithAwards) emptySet()
         else lastAwards.filter { it.boardIndex == 0 }.flatMap { it.winningCards }.map { it.raw }.toSet()
+    }
 
-    val winningCardsBoardB: Set<Int>
-        get() = if (!isShowdownWithAwards) emptySet()
+    val winningCardsBoardB: Set<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (!isShowdownWithAwards) emptySet()
         else lastAwards.filter { it.boardIndex == 1 }.flatMap { it.winningCards }.map { it.raw }.toSet()
+    }
 
-    val winningCardsAll: Set<Int>
-        get() = winningCardsBoardA + winningCardsBoardB
+    val winningCardsAll: Set<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        winningCardsBoardA + winningCardsBoardB
+    }
 
-    val winningSeatIndices: Set<Int>
-        get() = if (!isShowdownWithAwards) emptySet()
+    val winningSeatIndices: Set<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (!isShowdownWithAwards) emptySet()
         else lastAwards.flatMap { it.winnerSeats }.toSet()
+    }
 
     val winningHandSummary: String?
         get() {
@@ -1149,6 +1157,9 @@ object TableStateReducer {
             tournamentName = lobby.name,
             isTournamentMode = true,
             tournamentClubId = lobby.clubId,
+            tournamentClubName = lobby.clubName ?: state.tournamentClubName,
+            tournamentClubMembershipStatus = lobby.clubMembershipStatus ?: state.tournamentClubMembershipStatus,
+            tournamentClubAutoApprove = lobby.clubAutoApprove,
             tournamentIsDirector = lobby.isDirector,
             tournamentStatus = lobby.status,
             tournamentHud = hud,

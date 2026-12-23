@@ -68,8 +68,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -216,8 +219,9 @@ fun AuthScreen(
                             errorMessage = err.userFriendlyMessage(failurePrefix),
                         )
                     }
-            } catch (_: CancellationException) {
+            } catch (ce: CancellationException) {
                 gateState = gateState.copy(loading = false)
+                throw ce
             } finally {
                 activeAuthJob = null
             }
@@ -400,7 +404,8 @@ fun AuthScreen(
                                     enabled = !gateState.loading,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp),
+                                        .height(52.dp)
+                                        .testTag("auth_google_btn"),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color.White,
@@ -432,7 +437,8 @@ fun AuthScreen(
                                     enabled = !gateState.loading,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp),
+                                        .height(52.dp)
+                                        .testTag("auth_apple_btn"),
                                     shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
                                     colors = ButtonDefaults.buttonColors(
@@ -461,7 +467,8 @@ fun AuthScreen(
                                     enabled = !gateState.loading,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp),
+                                        .height(52.dp)
+                                        .testTag("auth_facebook_btn"),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFF1877F2),
@@ -541,7 +548,9 @@ fun AuthScreen(
                                     singleLine = true,
                                     isError = sandboxNameError != null,
                                     supportingText = sandboxNameError?.let { msg -> { Text(msg) } },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_dev_name_input"),
                                 )
                                 val displayNameTrimmed = sandboxName.trim()
                                 OutlinedButton(
@@ -563,7 +572,8 @@ fun AuthScreen(
                                     enabled = !gateState.loading,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp),
+                                        .height(48.dp)
+                                        .testTag("auth_dev_signin_btn"),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
                                     Text(
@@ -847,6 +857,7 @@ fun AuthScreen(
     if (ageTarget != null) {
         AlertDialog(
             onDismissRequest = {},
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             icon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = PokerColors.Gold) },
             title = { Text("18+ Age & Terms Confirmation") },
             text = {
@@ -930,6 +941,7 @@ fun AuthScreen(
                         }
                     },
                     enabled = !gateState.loading,
+                    modifier = Modifier.testTag("auth_age_confirm_btn"),
                 ) {
                     Text(if (gateState.loading) "Confirming..." else "I am 18 or older")
                 }

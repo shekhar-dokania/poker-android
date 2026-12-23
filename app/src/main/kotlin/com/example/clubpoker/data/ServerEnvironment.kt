@@ -12,7 +12,7 @@ enum class ServerPreset(val label: String, val url: String?) {
 
 object ServerEnvironment {
     const val LOCAL_URL = "http://127.0.0.1:8443"
-    const val MAC_LAN_URL = "http://192.168.1.169:8443"
+    const val MAC_LAN_URL = "http://192.168.1.158:8443"
     const val FLY_URL = "https://api.acekicker.app"
     const val FLY_SANDBOX_URL = "https://staging-api.acekicker.app"
     const val PUBLIC_WEB_URL = "https://acekicker.app"

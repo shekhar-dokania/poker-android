@@ -58,11 +58,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -83,9 +83,13 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,21 +104,25 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.clubpoker.billing.GooglePlayBillingManager
 import com.example.clubpoker.data.ActiveTableSession
+import com.example.clubpoker.data.ApiHttpException
 import com.example.clubpoker.data.AuthSessionManager
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.MiniJson
 import com.example.clubpoker.data.NotificationDeepLinkTarget
 import com.example.clubpoker.data.NotificationItem
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
 import com.example.clubpoker.data.extractTableRoomCode
+import com.example.clubpoker.data.extractTournamentInviteCode
 import com.example.clubpoker.data.optBool
 import com.example.clubpoker.data.optLongOrNull
 import com.example.clubpoker.data.optStringOrNull
 import com.example.clubpoker.data.resolveNotificationDeepLink
+import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.notifications.ClubPokerPushManager
 import com.example.clubpoker.ui.auth.AuthScreen
 import com.example.clubpoker.ui.auth.SocialAuthCallbackBus
@@ -128,6 +136,7 @@ import com.example.clubpoker.ui.history.HandHistoryScreen
 import com.example.clubpoker.ui.history.HandReplayScreen
 import com.example.clubpoker.ui.lobby.LobbyScreen
 import com.example.clubpoker.ui.notifications.NotificationsSheet
+import com.example.clubpoker.ui.stats.PlayerStatsScreen
 import com.example.clubpoker.ui.table.TableLedgerScreen
 import com.example.clubpoker.ui.table.TableScreen
 import com.example.clubpoker.ui.table.TableViewModel
@@ -157,6 +166,9 @@ internal sealed interface AppRoute {
         val clubName: String,
         val tournamentId: Long,
         val isAdminOrManager: Boolean = false,
+        val inviteCode: String? = null,
+        val initialOpenPlayers: Boolean = false,
+        val refreshNonce: Long = 0L,
     ) : AppRoute
     data class Table(
         val tableIdOrCode: String,
@@ -169,6 +181,7 @@ internal sealed interface AppRoute {
     data class TableLedger(val tableIdOrCode: String, val tableName: String) : AppRoute
     data class HandReplay(val handId: Long = 0L, val shareSlug: String? = null) : AppRoute
     data object BillingRunway : AppRoute
+    data object PlayerStats : AppRoute
     data class Grievance(val initialCategory: String = "Gameplay") : AppRoute
 }
 
@@ -194,13 +207,16 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     "clubName" to r.clubName,
                     "tableIds" to r.tableIds.joinToString(","),
                 )
-                is AppRoute.TournamentLobby -> MiniJson.objOf(
+                is AppRoute.TournamentLobby -> linkedMapOf<String, Any?>(
                     "type" to "TournamentLobby",
                     "clubId" to r.clubId,
                     "clubName" to r.clubName,
                     "tournamentId" to r.tournamentId,
                     "isAdminOrManager" to r.isAdminOrManager,
-                )
+                    "initialOpenPlayers" to r.initialOpenPlayers,
+                ).apply {
+                    if (!r.inviteCode.isNullOrBlank()) this["inviteCode"] = r.inviteCode
+                }
                 is AppRoute.Table -> linkedMapOf<String, Any?>(
                     "type" to "Table",
                     "tableIdOrCode" to r.tableIdOrCode,
@@ -227,6 +243,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     if (r.shareSlug != null) this["shareSlug"] = r.shareSlug
                 }
                 AppRoute.BillingRunway -> MiniJson.objOf("type" to "BillingRunway")
+                AppRoute.PlayerStats -> MiniJson.objOf("type" to "PlayerStats")
                 is AppRoute.Grievance -> MiniJson.objOf(
                     "type" to "Grievance",
                     "initialCategory" to r.initialCategory,
@@ -264,6 +281,8 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                         clubName = obj.optStringOrNull("clubName") ?: "Club",
                         tournamentId = obj.optLongOrNull("tournamentId") ?: return@mapNotNull null,
                         isAdminOrManager = obj.optBool("isAdminOrManager", false),
+                        inviteCode = obj.optStringOrNull("inviteCode"),
+                        initialOpenPlayers = obj.optBool("initialOpenPlayers", false),
                     )
                     "Table" -> AppRoute.Table(
                         tableIdOrCode = obj.optStringOrNull("tableIdOrCode") ?: return@mapNotNull null,
@@ -287,6 +306,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                         AppRoute.HandReplay(handId = hid, shareSlug = slug)
                     }
                     "BillingRunway" -> AppRoute.BillingRunway
+                    "PlayerStats" -> AppRoute.PlayerStats
                     "Grievance" -> AppRoute.Grievance(
                         initialCategory = obj.optStringOrNull("initialCategory") ?: "Gameplay",
                     )
@@ -300,9 +320,12 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
 class MainActivity : ComponentActivity() {
     private var pendingInviteCodeState = mutableStateOf<String?>(null)
     private var pendingTableCodeState = mutableStateOf<String?>(null)
+    private var pendingTournamentCodeState = mutableStateOf<String?>(null)
     private var pendingHandReplayIdState = mutableStateOf<Long?>(null)
     private var pendingHandShareSlugState = mutableStateOf<String?>(null)
     private var pendingNotifLinkState = mutableStateOf<NotificationDeepLinkTarget?>(null)
+    private var pendingNotifIdState = mutableStateOf<Long?>(null)
+    private var pendingE2eServerUrlState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -321,12 +344,18 @@ class MainActivity : ComponentActivity() {
                         onConsumeInviteCode = { pendingInviteCodeState.value = null },
                         pendingTableCode = pendingTableCodeState.value,
                         onConsumeTableCode = { pendingTableCodeState.value = null },
+                        pendingTournamentCode = pendingTournamentCodeState.value,
+                        onConsumeTournamentCode = { pendingTournamentCodeState.value = null },
                         pendingHandReplayId = pendingHandReplayIdState.value,
                         onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
                         pendingHandShareSlug = pendingHandShareSlugState.value,
                         onConsumeHandShareSlug = { pendingHandShareSlugState.value = null },
                         pendingNotifLink = pendingNotifLinkState.value,
                         onConsumeNotifLink = { pendingNotifLinkState.value = null },
+                        pendingNotifId = pendingNotifIdState.value,
+                        onConsumeNotifId = { pendingNotifIdState.value = null },
+                        pendingE2eServerUrl = pendingE2eServerUrlState.value,
+                        onConsumeE2eServerUrl = { pendingE2eServerUrlState.value = null },
                     )
                     if (showSplash) {
                         AnimatedSplashOverlay(onFinished = { showSplash = false })
@@ -341,23 +370,45 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun extractLongExtra(intent: Intent, primaryKey: String, fallbackKey: String): Long? = when {
+        intent.hasExtra(primaryKey) -> intent.getLongExtra(primaryKey, 0L).takeIf { it > 0L }
+        intent.hasExtra(fallbackKey) ->
+            intent.getStringExtra(fallbackKey)?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+                ?: intent.getLongExtra(fallbackKey, 0L).takeIf { it > 0L }
+        else -> null
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
-        val notifKind = intent?.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
+        val safeIntent = intent ?: return
+        if (BuildConfig.DEBUG) {
+            val e2eUrl = sanitizeE2eServerUrl(safeIntent.getStringExtra("e2e_server_url"))
+            if (e2eUrl != null) {
+                val store = SessionStore(applicationContext)
+                val existing = store.load()
+                if (existing.isSignedIn &&
+                    ServerEnvironment.normalizeKey(existing.serverUrl) != ServerEnvironment.normalizeKey(e2eUrl)
+                ) {
+                    store.clearAuth()
+                }
+                store.saveServerUrl(e2eUrl)
+                pendingE2eServerUrlState.value = e2eUrl
+            }
+        }
+        extractLongExtra(
+            safeIntent,
+            ClubPokerPushManager.EXTRA_NOTIF_NOTIFICATION_ID,
+            "notification_id",
+        )?.let { pendingNotifIdState.value = it }
+        val notifKind = safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
+            ?: safeIntent.getStringExtra("kind")
         if (!notifKind.isNullOrBlank()) {
-            val clubId = if (intent.hasExtra(ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID)) {
-                intent.getLongExtra(ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, 0L).takeIf { it > 0L }
-            } else {
-                null
-            }
-            val tableId = if (intent.hasExtra(ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID)) {
-                intent.getLongExtra(ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, 0L).takeIf { it > 0L }
-            } else {
-                null
-            }
-            pendingNotifLinkState.value = resolveNotificationDeepLink(notifKind, clubId, tableId)
+            val clubId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, "club_id")
+            val tableId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, "table_id")
+            val tournamentId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TOURNAMENT_ID, "tournament_id")
+            pendingNotifLinkState.value = resolveNotificationDeepLink(notifKind, clubId, tableId, tournamentId)
             return
         }
-        val dataUri = intent?.data ?: return
+        val dataUri = safeIntent.data ?: return
         val uriText = dataUri.toString()
         if (dataUri.scheme.equals("clubpoker", ignoreCase = true) &&
             dataUri.host.equals("auth", ignoreCase = true)
@@ -373,6 +424,11 @@ class MainActivity : ComponentActivity() {
         val handId = extractSharedHandId(uriText)
         if (handId != null) {
             pendingHandReplayIdState.value = handId
+            return
+        }
+        val tourneyCode = extractTournamentInviteCode(uriText)
+        if (!tourneyCode.isNullOrBlank()) {
+            pendingTournamentCodeState.value = tourneyCode
             return
         }
         val tableCode = extractTableRoomCode(uriText)
@@ -393,12 +449,18 @@ private fun ClubPokerRoot(
     onConsumeInviteCode: () -> Unit = {},
     pendingTableCode: String? = null,
     onConsumeTableCode: () -> Unit = {},
+    pendingTournamentCode: String? = null,
+    onConsumeTournamentCode: () -> Unit = {},
     pendingHandReplayId: Long? = null,
     onConsumeHandReplayId: () -> Unit = {},
     pendingHandShareSlug: String? = null,
     onConsumeHandShareSlug: () -> Unit = {},
     pendingNotifLink: NotificationDeepLinkTarget? = null,
     onConsumeNotifLink: () -> Unit = {},
+    pendingNotifId: Long? = null,
+    onConsumeNotifId: () -> Unit = {},
+    pendingE2eServerUrl: String? = null,
+    onConsumeE2eServerUrl: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
@@ -414,7 +476,7 @@ private fun ClubPokerRoot(
 
     var session by remember { mutableStateOf(authSessionManager.currentSession()) }
     remember(session.serverUrl) { remoteConfigStore.loadForServer(session.serverUrl) }
-    val remoteConfig by remoteConfigStore.config.collectAsState()
+    val remoteConfig by remoteConfigStore.config.collectAsStateWithLifecycle()
     var softUpdateDismissedBuild by remember { mutableStateOf(0) }
     var recentCodes by remember { mutableStateOf(sessionStore.recentRoomCodes(session.serverUrl)) }
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
@@ -422,11 +484,13 @@ private fun ClubPokerRoot(
     var showNotificationsSheet by remember { mutableStateOf(false) }
     var lobbyNotice by remember { mutableStateOf<String?>(null) }
     var tableMoveToast by remember { mutableStateOf<String?>(null) }
+    var globalErrorBanner by remember { mutableStateOf<String?>(null) }
     var notifClubs by remember { mutableStateOf<List<ClubSummary>>(emptyList()) }
     var notifPermissionRequested by remember { mutableStateOf(false) }
     val hasLaunchDeepLink = pendingNotifLink != null ||
         !pendingInviteCode.isNullOrBlank() ||
         !pendingTableCode.isNullOrBlank() ||
+        !pendingTournamentCode.isNullOrBlank() ||
         pendingHandReplayId != null ||
         !pendingHandShareSlug.isNullOrBlank()
     val initialResumableTable = remember {
@@ -769,14 +833,29 @@ private fun ClubPokerRoot(
             is NotificationDeepLinkTarget.OpenTournament -> {
                 val cached = notifClubs.firstOrNull { it.clubId == target.clubId }
                     ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == target.clubId }
-                pushRoute(
-                    AppRoute.TournamentLobby(
-                        clubId = target.clubId,
-                        clubName = cached?.name ?: "Club",
-                        tournamentId = target.tournamentId,
-                        isAdminOrManager = cached?.isAdminOrManager == true,
-                    ),
+                val nextRoute = AppRoute.TournamentLobby(
+                    clubId = target.clubId,
+                    clubName = cached?.name ?: "Club",
+                    tournamentId = target.tournamentId,
+                    isAdminOrManager = cached?.isAdminOrManager == true,
+                    initialOpenPlayers = target.openPlayers,
+                    refreshNonce = System.currentTimeMillis(),
                 )
+                val top = backStack.lastOrNull()
+                if (top is AppRoute.TournamentLobby &&
+                    top.clubId == target.clubId &&
+                    top.tournamentId == target.tournamentId
+                ) {
+                    setBackStack(
+                        backStack.dropLast(1) + top.copy(
+                            isAdminOrManager = top.isAdminOrManager || nextRoute.isAdminOrManager,
+                            initialOpenPlayers = target.openPlayers,
+                            refreshNonce = nextRoute.refreshNonce,
+                        ),
+                    )
+                } else {
+                    pushRoute(nextRoute)
+                }
             }
             is NotificationDeepLinkTarget.OpenClubMembers,
             is NotificationDeepLinkTarget.OpenClubDetail -> {
@@ -843,6 +922,73 @@ private fun ClubPokerRoot(
         }
     }
 
+    LaunchedEffect(pendingE2eServerUrl) {
+        if (!BuildConfig.DEBUG) return@LaunchedEffect
+        val targetUrl = pendingE2eServerUrl ?: return@LaunchedEffect
+        onConsumeE2eServerUrl()
+        val current = authSessionManager.currentSession()
+        if (ServerEnvironment.normalizeKey(current.serverUrl) != ServerEnvironment.normalizeKey(targetUrl)) {
+            if (current.isSignedIn) {
+                performSignOutAndSwitchServer(targetUrl)
+            } else {
+                authSessionManager.saveServerUrl(targetUrl)
+                session = authSessionManager.currentSession()
+                recentCodes = sessionStore.recentRoomCodes(targetUrl)
+                recentTables = sessionStore.recentTableIds(targetUrl)
+            }
+        } else {
+            session = current
+        }
+    }
+
+    LaunchedEffect(pendingNotifId, session.isSignedIn, session.ageVerified) {
+        val notifId = pendingNotifId
+        if (notifId != null && notifId > 0L && session.isSignedIn && session.ageVerified && session.accessToken.isNotBlank()) {
+            onConsumeNotifId()
+            api.markNotificationsRead(
+                serverUrl = session.serverUrl,
+                token = session.accessToken,
+                notificationIds = listOf(notifId),
+            ).onSuccess { unread ->
+                unreadNotificationsCount = unread
+            }
+            refreshNotificationsBadge()
+        }
+    }
+
+    LaunchedEffect(currentRoute, session.isSignedIn, session.ageVerified) {
+        if (!session.isSignedIn || !session.ageVerified || session.accessToken.isBlank()) return@LaunchedEffect
+        val route = currentRoute
+        when (route) {
+            is AppRoute.ClubDetail -> {
+                api.markNotificationContextRead(
+                    serverUrl = session.serverUrl,
+                    token = session.accessToken,
+                    clubId = route.clubId,
+                ).onSuccess { unread -> unreadNotificationsCount = unread }
+            }
+            is AppRoute.TournamentLobby -> {
+                api.markNotificationContextRead(
+                    serverUrl = session.serverUrl,
+                    token = session.accessToken,
+                    clubId = route.clubId,
+                    tournamentId = route.tournamentId,
+                ).onSuccess { unread -> unreadNotificationsCount = unread }
+            }
+            is AppRoute.Table -> {
+                val tid = route.numericTableId ?: route.tableIdOrCode.trim().toLongOrNull()
+                if (tid != null && tid > 0L) {
+                    api.markNotificationContextRead(
+                        serverUrl = session.serverUrl,
+                        token = session.accessToken,
+                        tableId = tid,
+                    ).onSuccess { unread -> unreadNotificationsCount = unread }
+                }
+            }
+            else -> Unit
+        }
+    }
+
     LaunchedEffect(pendingNotifLink, session.isSignedIn, session.ageVerified) {
         val target = pendingNotifLink
         if (target != null && session.isSignedIn && session.ageVerified) {
@@ -868,6 +1014,35 @@ private fun ClubPokerRoot(
                 roomCode = targetCode,
                 tableName = null,
             )
+        }
+    }
+
+    LaunchedEffect(pendingTournamentCode, session.isSignedIn, session.ageVerified) {
+        val targetCode = pendingTournamentCode
+        if (!targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+            onConsumeTournamentCode()
+            api.resolveTournamentInvite(session.serverUrl, session.accessToken, targetCode)
+                .onSuccess { lobby ->
+                    pushRoute(
+                        AppRoute.TournamentLobby(
+                            clubId = lobby.clubId,
+                            clubName = lobby.clubName ?: "Club",
+                            tournamentId = lobby.id,
+                            isAdminOrManager = lobby.isDirector,
+                            inviteCode = targetCode,
+                        ),
+                    )
+                }
+                .onFailure { err ->
+                    globalErrorBanner = if (err is ApiHttpException && err.statusCode in setOf(400, 403, 404, 410)) {
+                        "Tournament invite link is expired or disabled."
+                    } else {
+                        err.userFriendlyMessage("Tournament invite link is expired or disabled.")
+                    }
+                    if (backStack.lastOrNull() != AppRoute.Clubs) {
+                        pushRoute(AppRoute.Clubs)
+                    }
+                }
         }
     }
 
@@ -993,7 +1168,7 @@ private fun ClubPokerRoot(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
     AnimatedContent(
         targetState = currentRoute,
         transitionSpec = {
@@ -1053,7 +1228,19 @@ private fun ClubPokerRoot(
                     ),
                 )
             },
+            onOpenTournament = { clubId, clubName, tournamentId, inviteCode ->
+                pushRoute(
+                    AppRoute.TournamentLobby(
+                        clubId = clubId,
+                        clubName = clubName,
+                        tournamentId = tournamentId,
+                        isAdminOrManager = false,
+                        inviteCode = inviteCode,
+                    ),
+                )
+            },
             onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
+            onOpenStats = { pushRoute(AppRoute.PlayerStats) },
             onOpenGrievance = { pushRoute(AppRoute.Grievance("Gameplay")) },
             onOpenHandHistory = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
@@ -1168,6 +1355,9 @@ private fun ClubPokerRoot(
             clubName = r.clubName,
             tournamentId = r.tournamentId,
             isAdminOrManager = r.isAdminOrManager,
+            inviteCode = r.inviteCode,
+            initialOpenPlayers = r.initialOpenPlayers,
+            refreshNonce = r.refreshNonce,
             onOpenTable = { tableId, tableName ->
                 openTable(tableId.toString(), null, tableName, tableId)
             },
@@ -1261,6 +1451,9 @@ private fun ClubPokerRoot(
                     onOpenGrievance = {
                         pushRoute(AppRoute.Grievance("Gameplay"))
                     },
+                    onOpenBilling = {
+                        pushRoute(AppRoute.BillingRunway)
+                    },
                     onOpenTournamentLobby = { clubId, tournamentId, isDirector ->
                         val cached = notifClubs.firstOrNull { it.clubId == clubId }
                             ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == clubId }
@@ -1335,6 +1528,14 @@ private fun ClubPokerRoot(
             remoteConfig = remoteConfig,
         )
 
+        AppRoute.PlayerStats -> PlayerStatsScreen(
+            api = api,
+            session = session,
+            remoteConfig = remoteConfig,
+            onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
+            onBack = { popRoute() },
+        )
+
         is AppRoute.Grievance -> GrievanceScreen(
             api = api,
             session = session,
@@ -1374,21 +1575,40 @@ private fun ClubPokerRoot(
         }
     }
 
+    LaunchedEffect(globalErrorBanner) {
+        if (globalErrorBanner != null) {
+            delay(6_000L)
+            globalErrorBanner = null
+        }
+    }
+
     AnimatedVisibility(
-        visible = tableMoveToast != null,
+        visible = tableMoveToast != null || globalErrorBanner != null,
         enter = slideInVertically { -it } + fadeIn(),
         exit = slideOutVertically { -it } + fadeOut(),
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = 56.dp, start = 16.dp, end = 16.dp),
     ) {
-        com.example.clubpoker.ui.common.TopMessageBanner(
-            message = tableMoveToast,
-            tone = com.example.clubpoker.ui.common.TopBannerTone.NOTICE,
-            opaqueBackground = true,
-            maxWidth = 460.dp,
-            onDismiss = { tableMoveToast = null },
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            com.example.clubpoker.ui.common.TopMessageBanner(
+                message = globalErrorBanner,
+                tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                opaqueBackground = true,
+                maxWidth = 460.dp,
+                onDismiss = { globalErrorBanner = null },
+            )
+            com.example.clubpoker.ui.common.TopMessageBanner(
+                message = tableMoveToast,
+                tone = com.example.clubpoker.ui.common.TopBannerTone.NOTICE,
+                opaqueBackground = true,
+                maxWidth = 460.dp,
+                onDismiss = { tableMoveToast = null },
+            )
+        }
     }
 
     LaunchedEffect(activeSeatedBanner, currentRoute) {
@@ -1422,20 +1642,41 @@ private fun ClubPokerRoot(
     }
 
     if (showNotificationsSheet && session.isSignedIn && session.ageVerified) {
+        fun closeNotificationsSheetAndMarkFyi() {
+            showNotificationsSheet = false
+            val s = authSessionManager.currentSession()
+            if (s.isSignedIn && s.ageVerified && s.accessToken.isNotBlank()) {
+                appScope.launch {
+                    api.markFyiNotificationsRead(s.serverUrl, s.accessToken)
+                        .onSuccess { unread -> unreadNotificationsCount = unread }
+                }
+            }
+        }
         NotificationsSheet(
             api = api,
             session = session,
             clubs = notifClubs.ifEmpty { sessionStore.savedClubs(session.serverUrl) },
             onUnreadCountChanged = { unreadNotificationsCount = it },
             onOpenNotification = { item ->
-                showNotificationsSheet = false
+                closeNotificationsSheetAndMarkFyi()
                 handleNotificationTarget(
-                    resolveNotificationDeepLink(item.kind, item.clubId, item.tableId),
+                    resolveNotificationDeepLink(item.kind, item.clubId, item.tableId, item.tournamentId),
                 )
             },
-            onDismiss = { showNotificationsSheet = false },
+            onDismiss = { closeNotificationsSheetAndMarkFyi() },
         )
     }
+}
+
+internal fun sanitizeE2eServerUrl(raw: String?): String? {
+    val clean = raw?.trim()?.trimEnd('/').orEmpty()
+    if (clean.isEmpty() || clean.any { it.isWhitespace() }) return null
+    val hasHttpScheme = clean.startsWith("http://", ignoreCase = true) ||
+        clean.startsWith("https://", ignoreCase = true)
+    if (!hasHttpScheme) return null
+    val parsed = runCatching { java.net.URI(clean) }.getOrNull() ?: return null
+    if (parsed.host.isNullOrBlank()) return null
+    return clean
 }
 
 internal fun resolveInitialBackStack(
@@ -1526,8 +1767,11 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .scale(dismissScale.value)
-            .alpha(dismissAlpha.value)
+            .graphicsLayer {
+                scaleX = dismissScale.value
+                scaleY = dismissScale.value
+                alpha = dismissAlpha.value
+            }
             .background(Color(0xFF071610)),
         contentAlignment = Alignment.Center,
     ) {
@@ -1535,8 +1779,11 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(460.dp)
-                .scale(glowScale.value)
-                .alpha(glowAlpha.value)
+                .graphicsLayer {
+                    scaleX = glowScale.value
+                    scaleY = glowScale.value
+                    alpha = glowAlpha.value
+                }
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
@@ -1553,15 +1800,21 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(132.dp)
-                .scale(ring1Scale.value)
-                .alpha(ring1Alpha.value)
+                .graphicsLayer {
+                    scaleX = ring1Scale.value
+                    scaleY = ring1Scale.value
+                    alpha = ring1Alpha.value
+                }
                 .border(2.dp, PokerColors.Gold.copy(alpha = 0.55f), CircleShape),
         )
         Box(
             modifier = Modifier
                 .size(132.dp)
-                .scale(ring2Scale.value)
-                .alpha(ring2Alpha.value)
+                .graphicsLayer {
+                    scaleX = ring2Scale.value
+                    scaleY = ring2Scale.value
+                    alpha = ring2Alpha.value
+                }
                 .border(1.5.dp, PokerColors.Gold.copy(alpha = 0.32f), CircleShape),
         )
 
@@ -1573,7 +1826,10 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(120.dp)
-                .scale(logoScale.value)
+                .graphicsLayer {
+                    scaleX = logoScale.value
+                    scaleY = logoScale.value
+                }
                 .shadow(elevation = 16.dp, shape = iconShape, clip = false)
                 .clip(iconShape)
                 .border(
@@ -1591,8 +1847,8 @@ private fun AnimatedSplashOverlay(onFinished: () -> Unit) {
         // Title & suit pips positioned below the centered logo
         Column(
             modifier = Modifier
-                .offset(y = (118f + textOffsetY.value).dp)
-                .alpha(textAlpha.value),
+                .offset { IntOffset(0, (118f + textOffsetY.value).dp.roundToPx()) }
+                .graphicsLayer { alpha = textAlpha.value },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

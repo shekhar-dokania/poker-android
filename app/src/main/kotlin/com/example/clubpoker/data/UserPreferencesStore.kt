@@ -75,6 +75,7 @@ data class GameplayDisplayPrefs(
     val chatFabOnLeft: Boolean = false,
     val chatMuted: Boolean = false,
     val hasSeenRealFeltGuide: Boolean = false,
+    val showTableHud: Boolean = true,
 )
 
 class UserPreferencesStore(private val prefs: SharedPreferences) {
@@ -95,6 +96,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         chatFabOnLeft = prefs.getBoolean(KEY_CHAT_FAB_ON_LEFT, false),
         chatMuted = prefs.getBoolean(KEY_CHAT_MUTED, false),
         hasSeenRealFeltGuide = prefs.getBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, false),
+        showTableHud = prefs.getBoolean(KEY_SHOW_TABLE_HUD, true),
     )
 
     fun setFourColorDeck(enabled: Boolean) {
@@ -151,6 +153,10 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
 
     fun setHasSeenRealFeltGuide(seen: Boolean) {
         prefs.edit().putBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, seen).apply()
+    }
+
+    fun setShowTableHud(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_TABLE_HUD, enabled).apply()
     }
 
     fun markRealFeltGuideSeen() {
@@ -237,6 +243,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_CHAT_MUTED = "chat_muted"
         private const val KEY_RECENT_CHAT_EMOJIS = "recent_chat_emojis"
         private const val KEY_HAS_SEEN_REAL_FELT_GUIDE = "has_seen_real_felt_guide"
+        private const val KEY_SHOW_TABLE_HUD = "show_table_hud"
         private const val KEY_BUYIN_PREF = "buyin_pref"
 
         private const val KEY_TBL_VARIANT = "tbl_variant"
