@@ -354,32 +354,34 @@ fun ClubLedgerScreen(
                                     }
 
                                     // KPI Summary Card
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(14.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                    if (data.showSummaryTotals) {
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            ClubLedgerStat("Players", data.rows.size.toString())
-                                            ClubLedgerStat("Tables", data.tableCount.toString())
-                                            ClubLedgerStat("Buy-In", nf.format(data.totalBuyIn))
-                                            ClubLedgerStat(
-                                                if (data.hasLiveTables) "Out / Stack" else "Out",
-                                                nf.format(data.totalChipsOut),
-                                            )
-                                            val poolChips = data.totalClubPoolChips ?: 0L
-                                            if (poolChips > 0L) {
-                                                ClubLedgerStat("Club Pool", nf.format(poolChips))
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(14.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                ClubLedgerStat("Players", data.rows.size.toString())
+                                                ClubLedgerStat("Tables", data.tableCount.toString())
+                                                ClubLedgerStat("Buy-In", nf.format(data.totalBuyIn))
+                                                ClubLedgerStat(
+                                                    if (data.hasLiveTables) "Out / Stack" else "Out",
+                                                    nf.format(data.totalChipsOut),
+                                                )
+                                                val poolChips = data.totalClubPoolChips ?: 0L
+                                                if (poolChips > 0L) {
+                                                    ClubLedgerStat("Club Pool", nf.format(poolChips))
+                                                }
                                             }
                                         }
                                     }
 
-                                    if (data.netCheck != 0L) {
+                                    if (data.showSummaryTotals && data.netCheck != 0L) {
                                         val diff = if (data.netCheck > 0L) "+${nf.format(data.netCheck)}" else nf.format(data.netCheck)
                                         Card(
                                             colors = CardDefaults.cardColors(containerColor = Color(0x33FBBF24)),
@@ -568,6 +570,7 @@ fun ClubLedgerScreen(
                                                                             totalIn = data.totalBuyIn,
                                                                             totalOut = data.totalChipsOut,
                                                                             clubPoolChips = data.totalClubPoolChips ?: 0L,
+                                                                            showSummaryTotals = data.showSummaryTotals,
                                                                             rows = data.rows,
                                                                         )
                                                                         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -610,6 +613,7 @@ fun ClubLedgerScreen(
                                                     totalIn = data.totalBuyIn,
                                                     totalOut = data.totalChipsOut,
                                                     clubPoolChips = data.totalClubPoolChips ?: 0L,
+                                                    showSummaryTotals = data.showSummaryTotals,
                                                     rows = data.rows,
                                                 )
                                             }
@@ -742,6 +746,7 @@ private fun ClubScorecardCard(
     totalIn: Long,
     totalOut: Long,
     clubPoolChips: Long = 0L,
+    showSummaryTotals: Boolean = true,
     rows: List<CombinedLedgerPlayerRow>,
 ) {
     val initial = clubName.trim().firstOrNull()?.uppercase() ?: "C"
@@ -786,23 +791,25 @@ private fun ClubScorecardCard(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(PokerColors.SurfaceElevated.copy(alpha = 0.6f))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            if (clubPoolChips > 0L) {
-                ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
-                ScorecardKpi("Buy-In", totalIn.toString(), PokerColors.TextPrimary)
-                ScorecardKpi("Out", totalOut.toString(), PokerColors.TextPrimary)
-                ScorecardKpi("Club Pool", clubPoolChips.toString(), PokerColors.Gold)
-            } else {
-                ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
-                ScorecardKpi("Total Buy-In", totalIn.toString(), PokerColors.TextPrimary)
-                ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
+        if (showSummaryTotals) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PokerColors.SurfaceElevated.copy(alpha = 0.6f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (clubPoolChips > 0L) {
+                    ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
+                    ScorecardKpi("Buy-In", totalIn.toString(), PokerColors.TextPrimary)
+                    ScorecardKpi("Out", totalOut.toString(), PokerColors.TextPrimary)
+                    ScorecardKpi("Club Pool", clubPoolChips.toString(), PokerColors.Gold)
+                } else {
+                    ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
+                    ScorecardKpi("Total Buy-In", totalIn.toString(), PokerColors.TextPrimary)
+                    ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
+                }
             }
         }
 
@@ -882,12 +889,13 @@ private fun renderClubScorecardPng(
     totalIn: Long,
     totalOut: Long,
     clubPoolChips: Long = 0L,
+    showSummaryTotals: Boolean = true,
     rows: List<CombinedLedgerPlayerRow>,
 ): ByteArray {
     val width = 1080
     val pad = 54f
     val rowHeight = 86f
-    val headerHeight = 290f
+    val headerHeight = if (showSummaryTotals) 290f else 170f
     val tableHeaderHeight = 64f
     val footerHeight = 76f
     val totalHeight = (headerHeight + tableHeaderHeight + rows.size * rowHeight + footerHeight + pad).toInt().coerceAtLeast(460)
@@ -937,43 +945,45 @@ private fun renderClubScorecardPng(
     }
     canvas.drawText(subtitle.take(44), pad + 104f, pad + 78f, subGoldPaint)
 
-    val kpiRect = RectF(pad, 152f, width - pad, 260f)
-    val kpiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x9917372B.toInt() }
-    canvas.drawRoundRect(kpiRect, 20f, 20f, kpiPaint)
+    if (showSummaryTotals) {
+        val kpiRect = RectF(pad, 152f, width - pad, 260f)
+        val kpiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x9917372B.toInt() }
+        canvas.drawRoundRect(kpiRect, 20f, 20f, kpiPaint)
 
-    val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF9EB3A9.toInt()
-        textSize = 24f
+        val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF9EB3A9.toInt()
+            textSize = 24f
+        }
+        val kpiValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF3F6F4.toInt()
+            textSize = 34f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        if (clubPoolChips > 0L) {
+            canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
+            canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
+
+            canvas.drawText("Buy-In", pad + 240f, 194f, mutedPaint)
+            canvas.drawText(totalIn.toString(), pad + 240f, 236f, kpiValPaint)
+
+            canvas.drawText("Total Out", pad + 500f, 194f, mutedPaint)
+            canvas.drawText(totalOut.toString(), pad + 500f, 236f, kpiValPaint)
+
+            canvas.drawText("Club Pool", pad + 760f, 194f, mutedPaint)
+            canvas.drawText(clubPoolChips.toString(), pad + 760f, 236f, kpiValPaint)
+        } else {
+            canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
+            canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
+
+            canvas.drawText("Total Buy-In", pad + 340f, 194f, mutedPaint)
+            canvas.drawText(totalIn.toString(), pad + 340f, 236f, kpiValPaint)
+
+            canvas.drawText("Total Out", pad + 700f, 194f, mutedPaint)
+            canvas.drawText(totalOut.toString(), pad + 700f, 236f, kpiValPaint)
+        }
     }
-    val kpiValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF3F6F4.toInt()
-        textSize = 34f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-    if (clubPoolChips > 0L) {
-        canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
-        canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
 
-        canvas.drawText("Buy-In", pad + 240f, 194f, mutedPaint)
-        canvas.drawText(totalIn.toString(), pad + 240f, 236f, kpiValPaint)
-
-        canvas.drawText("Total Out", pad + 500f, 194f, mutedPaint)
-        canvas.drawText(totalOut.toString(), pad + 500f, 236f, kpiValPaint)
-
-        canvas.drawText("Club Pool", pad + 760f, 194f, mutedPaint)
-        canvas.drawText(clubPoolChips.toString(), pad + 760f, 236f, kpiValPaint)
-    } else {
-        canvas.drawText("Players", pad + 28f, 194f, mutedPaint)
-        canvas.drawText(rows.size.toString(), pad + 28f, 236f, kpiValPaint)
-
-        canvas.drawText("Total Buy-In", pad + 340f, 194f, mutedPaint)
-        canvas.drawText(totalIn.toString(), pad + 340f, 236f, kpiValPaint)
-
-        canvas.drawText("Total Out", pad + 700f, 194f, mutedPaint)
-        canvas.drawText(totalOut.toString(), pad + 700f, 236f, kpiValPaint)
-    }
-
-    val headerY = 324f
+    val headerY = if (showSummaryTotals) 324f else 204f
     val colHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFD4AF37.toInt()
         textSize = 26f

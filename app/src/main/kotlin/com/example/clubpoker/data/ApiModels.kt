@@ -536,6 +536,7 @@ data class CombinedLedgerResponse(
     val totalChipsOut: Long,
     val netCheck: Long,
     val totalClubPoolChips: Long? = null,
+    val showSummaryTotals: Boolean = true,
     val tables: List<CombinedLedgerTableItem>,
     val rows: List<CombinedLedgerPlayerRow>,
 )
@@ -550,9 +551,11 @@ fun formatCombinedLedgerShareText(data: CombinedLedgerResponse): String = buildS
     val meta = buildList {
         add("${data.tableCount} table${if (data.tableCount == 1) "" else "s"}")
         add("${sorted.size} player${if (sorted.size == 1) "" else "s"}")
-        add("Total ${fmt(data.totalBuyIn)}")
-        val poolChips = data.totalClubPoolChips ?: 0L
-        if (poolChips > 0L) add("Club Pool ${fmt(poolChips)}")
+        if (data.showSummaryTotals) {
+            add("Total ${fmt(data.totalBuyIn)}")
+            val poolChips = data.totalClubPoolChips ?: 0L
+            if (poolChips > 0L) add("Club Pool ${fmt(poolChips)}")
+        }
         if (data.hasLiveTables) add("Includes live stacks")
     }
     appendLine(meta.joinToString(" • "))
@@ -569,7 +572,7 @@ fun formatCombinedLedgerShareText(data: CombinedLedgerResponse): String = buildS
         val handsSuffix = if (r.handsPlayed > 0L) " • ${r.handsPlayed}h" else ""
         appendLine("   In ${fmt(r.chipsIn)} → Out ${fmt(r.chipsOut)}$tableSuffix$handsSuffix")
     }
-    if (data.netCheck != 0L) {
+    if (data.showSummaryTotals && data.netCheck != 0L) {
         val diff = if (data.netCheck > 0L) "+${fmt(data.netCheck)}" else fmt(data.netCheck)
         appendLine()
         appendLine("⚠️ Unbalanced: $diff")
@@ -675,6 +678,7 @@ data class TableLedgerResponse(
     val totalChipsOut: Long,
     val netCheck: Long,
     val totalClubPoolChips: Long? = null,
+    val showSummaryTotals: Boolean = true,
     val rows: List<TableLedgerPlayerRow>,
 )
 

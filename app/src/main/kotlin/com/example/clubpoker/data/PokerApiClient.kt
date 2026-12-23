@@ -2052,6 +2052,7 @@ class PokerApiClient(
                 totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
                 netCheck = obj.optLongOrNull("net_check") ?: 0L,
                 totalClubPoolChips = obj.optLongOrNull("total_club_pool_chips"),
+                showSummaryTotals = obj.optBool("show_summary_totals", true),
                 rows = rows,
             )
         },
@@ -2549,6 +2550,7 @@ class PokerApiClient(
                 totalChipsOut = obj.optLongOrNull("total_chips_out") ?: 0L,
                 netCheck = obj.optLongOrNull("net_check") ?: 0L,
                 totalClubPoolChips = obj.optLongOrNull("total_club_pool_chips"),
+                showSummaryTotals = obj.optBool("show_summary_totals", true),
                 tables = tables,
                 rows = rows,
             )

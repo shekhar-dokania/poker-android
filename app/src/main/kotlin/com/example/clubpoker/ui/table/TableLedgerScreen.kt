@@ -285,26 +285,28 @@ fun TableLedgerScreen(
                     }
 
                     // Summary KPI card
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                    if (data.showSummaryTotals) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            LedgerStat("Players", data.rows.size.toString())
-                            LedgerStat("Total Buy-In", data.totalBuyIn.toString())
-                            LedgerStat(
-                                if (data.status.equals("Terminated", ignoreCase = true)) "Total Out" else "Total Stack",
-                                data.totalChipsOut.toString(),
-                            )
-                            val poolChips = data.totalClubPoolChips ?: 0L
-                            if (poolChips > 0L) {
-                                LedgerStat("Club Pool", poolChips.toString())
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                LedgerStat("Players", data.rows.size.toString())
+                                LedgerStat("Total Buy-In", data.totalBuyIn.toString())
+                                LedgerStat(
+                                    if (data.status.equals("Terminated", ignoreCase = true)) "Total Out" else "Total Stack",
+                                    data.totalChipsOut.toString(),
+                                )
+                                val poolChips = data.totalClubPoolChips ?: 0L
+                                if (poolChips > 0L) {
+                                    LedgerStat("Club Pool", poolChips.toString())
+                                }
                             }
                         }
                     }
@@ -478,9 +480,11 @@ internal fun formatTableLedgerShareText(data: TableLedgerResponse): String = bui
     val metaParts = buildList {
         data.clubName?.takeIf { it.isNotBlank() }?.let { add(it) }
         add("${sorted.size} player${if (sorted.size == 1) "" else "s"}")
-        add("Total ${fmt(data.totalBuyIn)}")
-        val poolChips = data.totalClubPoolChips ?: 0L
-        if (poolChips > 0L) add("Club Pool ${fmt(poolChips)}")
+        if (data.showSummaryTotals) {
+            add("Total ${fmt(data.totalBuyIn)}")
+            val poolChips = data.totalClubPoolChips ?: 0L
+            if (poolChips > 0L) add("Club Pool ${fmt(poolChips)}")
+        }
     }
     appendLine(metaParts.joinToString(" • "))
     appendLine()
@@ -497,7 +501,7 @@ internal fun formatTableLedgerShareText(data: TableLedgerResponse): String = bui
         appendLine("   In ${fmt(r.chipsIn)} → $outLabel ${fmt(r.chipsOut)}$handsSuffix")
     }
 
-    if (data.netCheck != 0L) {
+    if (data.showSummaryTotals && data.netCheck != 0L) {
         val diff = if (data.netCheck > 0L) "+${fmt(data.netCheck)}" else fmt(data.netCheck)
         appendLine()
         appendLine("⚠️ Unbalanced: $diff")
