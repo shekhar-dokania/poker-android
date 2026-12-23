@@ -98,14 +98,10 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class TournamentPreset(val label: String, val startMode: TournamentStartMode) {
-    SNG_6MAX("6-Max SNG", TournamentStartMode.SNG),
-    HEADS_UP("Heads-Up", TournamentStartMode.SNG),
-    SNG_9MAX("9-Max SNG", TournamentStartMode.SNG),
-    PKO_SNG("PKO SNG", TournamentStartMode.SNG),
-    CLUB_MTT("Club MTT", TournamentStartMode.SCHEDULED),
-    TURBO_REENTRY("Turbo Re-entry", TournamentStartMode.SCHEDULED),
-    BOUNTY_PKO("Bounty PKO", TournamentStartMode.SCHEDULED),
+private enum class TournamentPreset(val label: String) {
+    CLUB_MTT("Club MTT"),
+    TURBO_REENTRY("Turbo Re-entry"),
+    BOUNTY_PKO("Bounty PKO"),
 }
 
 private fun eligiblePayoutKinds(maxPlayers: Int): List<String> = when {
@@ -155,7 +151,7 @@ fun CreateTournamentSheet(
     fun capForTableSize(sz: Int): Int = minOf(maxCap, sz * maxTablesCap).coerceAtLeast(2)
 
     var startMode by remember { mutableStateOf(TournamentStartMode.SNG) }
-    var activePreset by remember { mutableStateOf<TournamentPreset?>(TournamentPreset.SNG_6MAX) }
+    var activePreset by remember { mutableStateOf<TournamentPreset?>(null) }
     var name by remember { mutableStateOf("${club.name.take(20).trim()} 6-Max SNG") }
     var nameEditedByUser by remember { mutableStateOf(false) }
     var variant by remember { mutableStateOf("Nlh") }
@@ -234,81 +230,36 @@ fun CreateTournamentSheet(
         }
     }
 
+    fun applySngDefaults() {
+        startMode = TournamentStartMode.SNG
+        activePreset = null
+        errorMessage = null
+        blindScheduleEdited = false
+        val clubShort = club.name.take(18).trim()
+        if (!nameEditedByUser) name = "$clubShort 6-Max SNG"
+        tableSize = 6
+        multiTableSng = false
+        minPlayersText = "2"
+        maxPlayersText = minOf(6, capForTableSize(6)).toString()
+        startingStackText = "5000"
+        buyinText = "1000"
+        blindSpeed = BlindSpeed.REGULAR
+        entryMode = TournamentEntryMode.FREEZEOUT
+        maxReentriesText = "0"
+        lateRegLevelsText = "0"
+        bountyMode = BountyMode.NONE
+        bountyChipsText = "0"
+        selectedPayoutKind = "Top2"
+        blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
+    }
+
     fun applyPreset(preset: TournamentPreset) {
         activePreset = preset
-        startMode = preset.startMode
+        startMode = TournamentStartMode.SCHEDULED
         errorMessage = null
         blindScheduleEdited = false
         val clubShort = club.name.take(18).trim()
         when (preset) {
-            TournamentPreset.SNG_6MAX -> {
-                if (!nameEditedByUser) name = "$clubShort 6-Max SNG"
-                tableSize = 6
-                multiTableSng = false
-                minPlayersText = "2"
-                maxPlayersText = minOf(6, capForTableSize(6)).toString()
-                startingStackText = "5000"
-                buyinText = "1000"
-                blindSpeed = BlindSpeed.REGULAR
-                entryMode = TournamentEntryMode.FREEZEOUT
-                maxReentriesText = "0"
-                lateRegLevelsText = "0"
-                bountyMode = BountyMode.NONE
-                bountyChipsText = "0"
-                selectedPayoutKind = "Top2"
-                blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
-            }
-            TournamentPreset.HEADS_UP -> {
-                if (!nameEditedByUser) name = "$clubShort Heads-Up"
-                tableSize = 2
-                multiTableSng = false
-                minPlayersText = "2"
-                maxPlayersText = "2"
-                startingStackText = "5000"
-                buyinText = "1000"
-                blindSpeed = BlindSpeed.TURBO
-                entryMode = TournamentEntryMode.FREEZEOUT
-                maxReentriesText = "0"
-                lateRegLevelsText = "0"
-                bountyMode = BountyMode.NONE
-                bountyChipsText = "0"
-                selectedPayoutKind = "WinnerTakeAll"
-                blindLevels = generatePreviewBlindLevels(BlindSpeed.TURBO, 5_000L, bigBlindAnte)
-            }
-            TournamentPreset.SNG_9MAX -> {
-                if (!nameEditedByUser) name = "$clubShort 9-Max SNG"
-                tableSize = 9
-                multiTableSng = false
-                minPlayersText = "2"
-                maxPlayersText = minOf(9, capForTableSize(9)).toString()
-                startingStackText = "5000"
-                buyinText = "1000"
-                blindSpeed = BlindSpeed.REGULAR
-                entryMode = TournamentEntryMode.FREEZEOUT
-                maxReentriesText = "0"
-                lateRegLevelsText = "0"
-                bountyMode = BountyMode.NONE
-                bountyChipsText = "0"
-                selectedPayoutKind = "Top3"
-                blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
-            }
-            TournamentPreset.PKO_SNG -> {
-                if (!nameEditedByUser) name = "$clubShort PKO SNG"
-                tableSize = 6
-                multiTableSng = false
-                minPlayersText = "2"
-                maxPlayersText = minOf(6, capForTableSize(6)).toString()
-                startingStackText = "5000"
-                buyinText = "1000"
-                blindSpeed = BlindSpeed.REGULAR
-                entryMode = TournamentEntryMode.FREEZEOUT
-                maxReentriesText = "0"
-                lateRegLevelsText = "0"
-                bountyMode = BountyMode.PROGRESSIVE
-                bountyChipsText = "400"
-                selectedPayoutKind = "Top2"
-                blindLevels = generatePreviewBlindLevels(BlindSpeed.REGULAR, 5_000L, bigBlindAnte)
-            }
             TournamentPreset.CLUB_MTT -> {
                 if (!nameEditedByUser) name = "$clubShort Club MTT"
                 scheduledStartMs = System.currentTimeMillis() + 60L * 60_000L
@@ -627,7 +578,7 @@ fun CreateTournamentSheet(
                         selected = startMode == TournamentStartMode.SNG,
                         onClick = {
                             if (startMode != TournamentStartMode.SNG) {
-                                applyPreset(TournamentPreset.SNG_6MAX)
+                                applySngDefaults()
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -653,15 +604,14 @@ fun CreateTournamentSheet(
                     fontSize = 11.5.sp,
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TournamentPreset.entries
-                        .filter { it.startMode == startMode }
-                        .forEach { preset ->
+                AnimatedVisibility(visible = startMode == TournamentStartMode.SCHEDULED) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TournamentPreset.entries.forEach { preset ->
                             FilterChip(
                                 selected = activePreset == preset,
                                 onClick = { applyPreset(preset) },
@@ -674,6 +624,7 @@ fun CreateTournamentSheet(
                                 ),
                             )
                         }
+                    }
                 }
 
                 // 2. Basics (Name, Variant, optional Scheduled Start Time)
@@ -757,10 +708,16 @@ fun CreateTournamentSheet(
                                     }
                                     if (!multiTableSng) {
                                         minPlayersText = "2"
-                                        maxPlayersText = minOf(sz, nextCap).toString()
+                                        val nextMax = minOf(sz, nextCap)
+                                        maxPlayersText = nextMax.toString()
+                                        selectedPayoutKind = defaultPayoutKind(nextMax)
                                     } else {
                                         val curMax = maxPlayersText.toIntOrNull() ?: minOf(sz * 2, nextCap)
                                         maxPlayersText = curMax.coerceIn(2, nextCap).toString()
+                                    }
+                                    if (!nameEditedByUser) {
+                                        val clubShort = club.name.take(18).trim()
+                                        name = if (sz == 2) "$clubShort Heads-Up" else "$clubShort ${sz}-Max SNG"
                                     }
                                 } else {
                                     val curMax = maxPlayersText.toIntOrNull() ?: minOf(27, nextCap)
