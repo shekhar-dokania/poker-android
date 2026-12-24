@@ -220,7 +220,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.PLO4,
         )
         assertEquals(HandRank.THREE_OF_A_KIND, notQuads!!.rank)
-        assertEquals("Board Sevens • A-K", notQuads.label)
+        assertEquals("Ace-K Kickers • Board Sevens", notQuads.label)
 
         // Pocket Aces + quads on board -> Full House (AA + 777), still NOT quads.
         val fullHouseNotQuads = PokerHandEvaluator.evaluate(
@@ -298,7 +298,7 @@ class PokerHandEvaluatorTest {
     fun kickerAndBoardPairEdgeLabels() {
         // User's PLO4 scenario: pair of sixes on board, hero holds Q-J
         assertEquals(
-            "Board Sixes • Q-J",
+            "Queen-J Kickers • Board Sixes",
             PokerHandEvaluator.evaluateLabel(
                 holeCards = cards("Qs", "Jh", "8s", "4c"),
                 boardA = cards("6c", "6d", "2h"),
@@ -307,7 +307,7 @@ class PokerHandEvaluatorTest {
         )
         // PLO4 paired board with stronger vs weaker hero kickers
         assertEquals(
-            "Board Sixes • A-Q",
+            "Ace-Q Kickers • Board Sixes",
             PokerHandEvaluator.evaluateLabel(
                 holeCards = cards("As", "Qd", "5h", "4c"),
                 boardA = cards("6c", "6d", "Kh", "8s", "2c"),
@@ -315,7 +315,7 @@ class PokerHandEvaluatorTest {
             ),
         )
         assertEquals(
-            "Board Sixes • 5-4",
+            "Five-4 Kickers • Board Sixes",
             PokerHandEvaluator.evaluateLabel(
                 holeCards = cards("3s", "2d", "5h", "4c"),
                 boardA = cards("6c", "6d", "Kh", "9s", "8c"),
@@ -324,7 +324,7 @@ class PokerHandEvaluatorTest {
         )
         // PLO4 board trips trap (quads on board) shows hero's kickers
         assertEquals(
-            "Board Aces • 9-8",
+            "Nine-8 Kickers • Board Aces",
             PokerHandEvaluator.evaluateLabel(
                 holeCards = cards("9d", "8d", "7h", "6h"),
                 boardA = cards("Ac", "Ad", "Ah", "As", "2c"),
@@ -333,7 +333,7 @@ class PokerHandEvaluatorTest {
         )
         // NLH paired board vs trips vs pocket pair
         assertEquals(
-            "Trips • Sixes • A",
+            "Trips • Sixes • Ace Kicker",
             PokerHandEvaluator.evaluateLabel(
                 holeCards = cards("6s", "Ad"),
                 boardA = cards("6c", "6d", "Kh"),
@@ -350,13 +350,89 @@ class PokerHandEvaluatorTest {
         )
         // NLH playing the board has zero hero kickers
         assertEquals(
-            "Ace-High",
+            "Playing the Board • Ace-High",
             PokerHandEvaluator.evaluateLabel(
                 holeCards = cards("3s", "2h"),
                 boardA = cards("As", "Kd", "Qc", "9h", "7d"),
                 variant = GameVariant.NLH,
             ),
         )
+    }
+
+    @Test
+    fun aceKickerFirstAndPlayingTheBoardEdgeCases() {
+        val aceKickerBoardPair = PokerHandEvaluator.evaluate(
+            holeCards = cards("As", "3d"),
+            board = cards("7c", "7d", "Kh", "8s", "2c"),
+            variant = GameVariant.NLH,
+        )!!
+        assertEquals("Ace Kicker • Board Sevens", aceKickerBoardPair.label)
+        assertEquals("Ace Kicker", aceKickerBoardPair.shortLabel)
+
+        val queenKickerBoardPair = PokerHandEvaluator.evaluate(
+            holeCards = cards("Qs", "4d"),
+            board = cards("7c", "7d", "Kh", "8s", "2c"),
+            variant = GameVariant.NLH,
+        )!!
+        assertEquals("Queen Kicker • Board Sevens", queenKickerBoardPair.label)
+        assertEquals("Queen Kicker", queenKickerBoardPair.shortLabel)
+
+        val boardPairPlayingBoard = PokerHandEvaluator.evaluate(
+            holeCards = cards("3s", "2d"),
+            board = cards("7c", "7d", "Kh", "Qs", "9c"),
+            variant = GameVariant.NLH,
+        )!!
+        assertEquals("Playing the Board • Sevens", boardPairPlayingBoard.label)
+        assertEquals("Board", boardPairPlayingBoard.shortLabel)
+
+        assertEquals(
+            "Ace Kicker • Board Two Pair",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("As", "2d"),
+                boardA = cards("Kd", "Kc", "Qh", "Qs", "3c"),
+                variant = GameVariant.NLH,
+            ),
+        )
+        assertEquals(
+            "Playing the Board • Two Pair",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("4s", "2d"),
+                boardA = cards("Kd", "Kc", "Qh", "Qs", "9c"),
+                variant = GameVariant.NLH,
+            ),
+        )
+        assertEquals(
+            "Ace Kicker • Board Quads",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("As", "2d"),
+                boardA = cards("7c", "7d", "7h", "7s", "3c"),
+                variant = GameVariant.NLH,
+            ),
+        )
+        assertEquals(
+            "Playing the Board • Quads",
+            PokerHandEvaluator.evaluateLabel(
+                holeCards = cards("3s", "2d"),
+                boardA = cards("7c", "7d", "7h", "7s", "Kc"),
+                variant = GameVariant.NLH,
+            ),
+        )
+        val boardStraight = PokerHandEvaluator.evaluate(
+            holeCards = cards("3s", "2d"),
+            board = cards("5c", "6d", "7h", "8s", "9c"),
+            variant = GameVariant.NLH,
+        )!!
+        assertEquals("Playing the Board • Straight", boardStraight.label)
+        assertEquals("Board", boardStraight.shortLabel)
+
+        // Tie-break prefers hero's hole card over playing the board with identical score.
+        val heroStraightTieBreak = PokerHandEvaluator.evaluate(
+            holeCards = cards("8d", "2c"),
+            board = cards("5c", "6d", "7h", "8s", "9c"),
+            variant = GameVariant.NLH,
+        )!!
+        assertEquals("Nine-High Straight", heroStraightTieBreak.label)
+        assertEquals("Straight", heroStraightTieBreak.shortLabel)
     }
 
     @Test
@@ -372,7 +448,7 @@ class PokerHandEvaluatorTest {
             variant = GameVariant.NLH,
         )!!
         assertTrue(aceKicker > queenKicker)
-        assertEquals("Pair of Kings • A", aceKicker.label)
+        assertEquals("Pair of Kings • Ace Kicker", aceKicker.label)
         assertEquals("Pair of Kings • Q", queenKicker.label)
     }
 }

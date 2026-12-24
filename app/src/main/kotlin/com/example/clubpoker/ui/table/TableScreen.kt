@@ -3435,6 +3435,8 @@ private fun PortraitPokerFelt(
                     handId = state.handId,
                     awards = state.lastAwards,
                     seats = state.seats,
+                    boardA = state.boardA,
+                    boardB = state.boardB,
                     variant = state.variant,
                     isDoubleBoard = state.isDoubleBoard,
                     bigBlind = state.bigBlind.coerceAtLeast(1L),
@@ -4513,6 +4515,8 @@ private fun ShowdownResultCard(
     handId: Long,
     awards: List<com.example.clubpoker.proto.BoardPotAward>,
     seats: List<SeatView>,
+    boardA: List<com.example.clubpoker.proto.PokerCard>,
+    boardB: List<com.example.clubpoker.proto.PokerCard>,
     variant: com.example.clubpoker.proto.GameVariant,
     isDoubleBoard: Boolean,
     bigBlind: Long,
@@ -4537,7 +4541,23 @@ private fun ShowdownResultCard(
     ) {
         val names = winnerNames(award.winnerSeats)
         val amt = formatChipAmount(award.amountEach, bigBlind, displayInBigBlinds)
-        val desc = award.handDescription.trim()
+        val targetBoard = if (award.boardIndex == 1) boardB else boardA
+        val winnerHoleCards = award.winnerSeats.firstOrNull()
+            ?.let { idx -> seats.firstOrNull { it.seat == idx }?.holeCards }
+            ?.filter { it.raw in 0..51 }
+            .orEmpty()
+        val evaluatedDesc = remember(winnerHoleCards, targetBoard, variant) {
+            if (winnerHoleCards.size >= 2 && targetBoard.size >= 3) {
+                PokerHandEvaluator.evaluateLabel(
+                    holeCards = winnerHoleCards,
+                    boardA = targetBoard,
+                    variant = variant,
+                )
+            } else {
+                null
+            }
+        }
+        val desc = evaluatedDesc?.takeIf { it.isNotBlank() } ?: award.handDescription.trim()
         Row(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,

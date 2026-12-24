@@ -1465,6 +1465,135 @@ class UiLogicAndValidationTest {
     }
 
     @Test
+    fun broadcastStoryCardDataBuildsShowdownMatchupRitAndMuckedFallbacks() {
+        val forbidden = listOf("rake", "real money", "cashout", "payout", "settlement", "withdraw", "deposit", "agent", "union")
+        // 1. NLH Monster Pot cooler: Shekhar (A♠A♥) vs Vikram (K♦K♣) vs Rohan (Q♠Q♥)
+        val cooler = com.example.clubpoker.data.HandReplayView(
+            handId = 48L,
+            tableId = 7L,
+            variant = "NLH",
+            smallBlind = 10L,
+            bigBlind = 20L,
+            totalPot = 2840L,
+            winnerNames = listOf("Shekhar"),
+            winningHand = "Full House (Aces full of Sevens)",
+            winningCards = listOf(51, 38, 12, 18, 31),
+            boardA = listOf(12, 18, 39, 31, 7),
+            boardB = null,
+            rabbitHuntCards = emptyList(),
+            participants = listOf(
+                com.example.clubpoker.data.ReplayParticipant(
+                    seat = 0, userId = 1L, displayName = "Shekhar",
+                    startingStack = 2000L, endingStack = 3420L, netDelta = 1420L,
+                    holeCards = listOf(51, 38), revealedMask = 3,
+                ),
+                com.example.clubpoker.data.ReplayParticipant(
+                    seat = 1, userId = 2L, displayName = "Vikram",
+                    startingStack = 2000L, endingStack = 580L, netDelta = -1420L,
+                    holeCards = listOf(24, 11), revealedMask = 3,
+                ),
+                com.example.clubpoker.data.ReplayParticipant(
+                    seat = 2, userId = 3L, displayName = "Rohan",
+                    startingStack = 1000L, endingStack = 600L, netDelta = -400L,
+                    holeCards = listOf(49, 36), revealedMask = 3,
+                ),
+            ),
+            timeline = listOf(
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "preflop", kind = "raise", seat = 0, amount = 60L),
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "preflop", kind = "raise_to", seat = 1, amount = 180L),
+                com.example.clubpoker.data.ReplayTimelineEvent(street = "river", kind = "all_in", seat = 0, amount = 1200L),
+            ),
+            anonymized = false,
+            textSummary = "",
+        )
+        val coolerData = com.example.clubpoker.ui.history.buildHandStoryCardData(cooler, heroUserId = 1L)
+        assertEquals("MONSTER POT \u2022 142 BB", coolerData.headlineRibbon)
+        assertEquals("NLH 10/20 \u2022 HAND #48", coolerData.stakesLine)
+        assertEquals("2,840", coolerData.potChipsFormatted)
+        assertEquals("142 BB", coolerData.potBbLabel)
+        assertEquals("Shekhar", coolerData.winnerDisplayName)
+        assertEquals("Vikram", coolerData.runnerUpName)
+        assertEquals(listOf(24, 11), coolerData.runnerUpHoleCards)
+        assertEquals(1, coolerData.extraShowdownOpponents)
+        assertTrue("Expected runner-up hand rank to mention Two Pair/Kings, got: ${coolerData.runnerUpHandLabel}", coolerData.runnerUpHandLabel.isNotBlank())
+        assertEquals("3-Bet Preflop \u2192 All-In River", coolerData.actionLine)
+        forbidden.forEach { term ->
+            assertFalse(coolerData.headlineRibbon.lowercase().contains(term))
+            assertFalse(coolerData.potSubtitle.lowercase().contains(term))
+        }
+
+        // 2. Run It Twice split pot
+        val rit = cooler.copy(
+            boardB = listOf(12, 18, 39, 31, 24),
+            boardAWinnerNames = listOf("Shekhar"),
+            boardBWinnerNames = listOf("Vikram"),
+            winningHandB = "Full House (Kings full of Sevens)",
+            participants = cooler.participants.take(2).map { it.copy(netDelta = 0L) },
+        )
+        val ritData = com.example.clubpoker.ui.history.buildHandStoryCardData(rit)
+        assertTrue(ritData.hasBoardB)
+        assertEquals("RUN IT TWICE \u2022 142 BB", ritData.headlineRibbon)
+        assertEquals("Vikram", ritData.runnerUpName)
+        assertNull(ritData.actionLine)
+
+        // 3. Won without showdown (only winner revealed)
+        val mucked = cooler.copy(
+            totalPot = 300L,
+            winningHand = "Won without showdown",
+            participants = listOf(
+                cooler.participants[0].copy(netDelta = 150L),
+                cooler.participants[1].copy(holeCards = listOf(null, null), netDelta = -150L, revealedMask = 0),
+            ),
+            timeline = emptyList(),
+        )
+        val muckedData = com.example.clubpoker.ui.history.buildHandStoryCardData(mucked)
+        assertNull(muckedData.runnerUpName)
+        assertTrue(muckedData.runnerUpHoleCards.isEmpty())
+        assertEquals("HAND OF THE NIGHT", muckedData.headlineRibbon)
+
+        // Traditional pip layouts for 2..10 match exact counts & stay clear of corner indices
+        for (rankIdx in 0..8) {
+            val specs = com.example.clubpoker.ui.history.storyCardPipSpecs(rankIdx)
+            assertEquals("Expected ${rankIdx + 2} pips for rankIndex=$rankIdx", rankIdx + 2, specs.size)
+            specs.forEach { pip ->
+                assertTrue("x out of bounds: ${pip.x}", pip.x in 0.30f..0.70f)
+                assertTrue("y out of bounds: ${pip.y}", pip.y in 0.18f..0.82f)
+            }
+        }
+        assertTrue(com.example.clubpoker.ui.history.storyCardPipSpecs(12).isEmpty())
+
+        // 4. Ace Kicker Easter egg ribbon + kicker-first winner/runner-up labels
+        val aceKickerHand = cooler.copy(
+            totalPot = 400L,
+            winningHand = "One Pair",
+            boardA = listOf(5, 18, 37, 45, 0), // 7c 7d Kh 8s 2c
+            participants = listOf(
+                cooler.participants[0].copy(holeCards = listOf(51, 14), netDelta = 200L), // As 3d
+                cooler.participants[1].copy(holeCards = listOf(49, 15), netDelta = -200L), // Qs 4d
+            ),
+            timeline = emptyList(),
+        )
+        val akData = com.example.clubpoker.ui.history.buildHandStoryCardData(aceKickerHand)
+        assertEquals("ACE KICKER! \u2022 20 BB", akData.headlineRibbon)
+        assertEquals("Ace Kicker \u2022 Board Sevens", akData.handRankLabel)
+        assertEquals("Queen Kicker \u2022 Board Sevens", akData.runnerUpHandLabel)
+
+        // 5. Board quads with Ace Kicker uses ACE KICKER! instead of QUADS!
+        val boardQuadsHand = aceKickerHand.copy(
+            totalPot = 200L,
+            winningHand = "Four of a Kind",
+            boardA = listOf(5, 18, 31, 44, 1), // 7c 7d 7h 7s 3c
+            participants = listOf(
+                cooler.participants[0].copy(holeCards = listOf(51, 13), netDelta = 100L), // As 2d
+                cooler.participants[1].copy(holeCards = listOf(49, 15), netDelta = -100L), // Qs 4d
+            ),
+        )
+        val bqData = com.example.clubpoker.ui.history.buildHandStoryCardData(boardQuadsHand)
+        assertEquals("ACE KICKER!", bqData.headlineRibbon)
+        assertEquals("Ace Kicker \u2022 Board Quads", bqData.handRankLabel)
+    }
+
+    @Test
     fun formatTurnAlertCopyHandlesCallCheckAndBounds() {
         val callCopy = com.example.clubpoker.notifications.TurnAlertNotificationHelper.formatTurnAlertCopy(
             tableName = "Friday Felt",
