@@ -14,8 +14,10 @@ object PokerColors {
     val RailWood = Color(0xFF2B1D14)
     val Gold = Color(0xFFD9B25F)
     val GoldSoft = Color(0x44D9B25F)
-    val EmeraldAction = Color(0xFF1D8A5E)
+    val OnGold = Color(0xFF1B1405)
+    val EmeraldAction = Color(0xFF167A52)
     val CrimsonFold = Color(0xFFB22A30)
+    val ErrorTint = Color(0xFFFFB4AB)
     val CallSlate = Color(0xFF2C5E8A)
     val TextPrimary = Color(0xFFF3F8F5)
     val TextMuted = Color(0xFF9BB8AC)
@@ -29,7 +31,7 @@ object PokerColors {
 
 private val ClubPokerDarkScheme = darkColorScheme(
     primary = PokerColors.Gold,
-    onPrimary = Color(0xFF1B1405),
+    onPrimary = PokerColors.OnGold,
     secondary = PokerColors.EmeraldAction,
     onSecondary = Color.White,
     background = PokerColors.DeepBg,

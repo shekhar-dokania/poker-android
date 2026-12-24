@@ -79,6 +79,8 @@ import com.example.clubpoker.data.formatStatsTierLabel
 import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerStateCard
+import com.example.clubpoker.ui.common.ScreenStateKind
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
@@ -436,7 +438,27 @@ fun PlayerStatsScreen(
                                     DelayedLoadingSpinner(visible = true)
                                 }
                             }
-                        } else if (data != null) {
+                        } else if (data == null && !errorMsg.isNullOrBlank()) {
+                            item {
+                                PokerStateCard(
+                                    kind = ScreenStateKind.ERROR,
+                                    title = "Couldn't Load Stats",
+                                    message = errorMsg!!,
+                                    retryLabel = "Retry",
+                                    onRetry = { scope.launch { loadData(userPull = false, reloadClubs = true) } },
+                                )
+                            }
+                        } else if (data == null) {
+                            item {
+                                PokerStateCard(
+                                    kind = ScreenStateKind.EMPTY,
+                                    title = "No Stats Yet",
+                                    message = "Play a few hands at a club table to unlock your Play Chips career overview, archetype, and leak insights.",
+                                    ctaLabel = "Play a Hand",
+                                    onCta = { (onPlayHand ?: onBack)() },
+                                )
+                            }
+                        } else {
                             val selectedClubName = selectedClubId?.let { id ->
                                 availableClubs.firstOrNull { it.clubId == id }?.name
                             }

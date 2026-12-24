@@ -72,6 +72,8 @@ import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.common.PokerStateCard
+import com.example.clubpoker.ui.common.ScreenStateKind
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -421,29 +423,23 @@ fun HandHistoryScreen(
                             DelayedLoadingSpinner(visible = true)
                         }
                     }
+                } else if (hands.isEmpty() && !errorMessage.isNullOrBlank()) {
+                    item {
+                        PokerStateCard(
+                            kind = ScreenStateKind.ERROR,
+                            title = "Couldn't Load Hand History",
+                            message = errorMessage!!,
+                            retryLabel = "Retry",
+                            onRetry = { loadFirstPage() },
+                        )
+                    }
                 } else if (hands.isEmpty()) {
                     item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "No Hands Recorded Yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = "Completed hands at this table will appear here with pot totals, chip results, and full street-by-street replays.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PokerColors.TextMuted,
-                                )
-                            }
-                        }
+                        PokerStateCard(
+                            kind = ScreenStateKind.EMPTY,
+                            title = "No Hands Recorded Yet",
+                            message = "Completed hands at this table will appear here with pot totals, chip results, and full street-by-street replays.",
+                        )
                     }
                 } else {
                     items(hands, key = { it.handId }) { item ->

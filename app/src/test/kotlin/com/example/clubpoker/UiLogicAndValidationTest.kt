@@ -934,4 +934,133 @@ class UiLogicAndValidationTest {
             },
         )
     }
+
+    @Test
+    fun pokerColorsMeetWcag22AaContrastRatios() {
+        fun linearize(channel: Float): Double =
+            if (channel <= 0.04045f) channel / 12.92 else Math.pow((channel + 0.055) / 1.055, 2.4)
+
+        fun relativeLuminance(color: androidx.compose.ui.graphics.Color): Double =
+            0.2126 * linearize(color.red) + 0.7152 * linearize(color.green) + 0.0722 * linearize(color.blue)
+
+        fun contrastRatio(fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color): Double {
+            val l1 = relativeLuminance(fg)
+            val l2 = relativeLuminance(bg)
+            return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+        }
+
+        val colors = com.example.clubpoker.ui.theme.PokerColors
+        assertEquals(0xFF167A52L, colors.EmeraldAction.value.shr(32).toLong() and 0xFFFFFFFFL)
+
+        val pairs = listOf(
+            "White on EmeraldAction" to (androidx.compose.ui.graphics.Color.White to colors.EmeraldAction),
+            "TextPrimary on EmeraldAction" to (colors.TextPrimary to colors.EmeraldAction),
+            "OnGold on Gold" to (colors.OnGold to colors.Gold),
+            "TextPrimary on DeepBg" to (colors.TextPrimary to colors.DeepBg),
+            "TextPrimary on SurfaceDark" to (colors.TextPrimary to colors.SurfaceDark),
+            "TextPrimary on SurfaceElevated" to (colors.TextPrimary to colors.SurfaceElevated),
+            "TextMuted on DeepBg" to (colors.TextMuted to colors.DeepBg),
+            "TextMuted on SurfaceDark" to (colors.TextMuted to colors.SurfaceDark),
+            "TextMuted on SurfaceElevated" to (colors.TextMuted to colors.SurfaceElevated),
+            "ErrorTint on SurfaceDark" to (colors.ErrorTint to colors.SurfaceDark),
+            "ErrorTint on DeepBg" to (colors.ErrorTint to colors.DeepBg),
+            "White on CrimsonFold" to (androidx.compose.ui.graphics.Color.White to colors.CrimsonFold),
+            "White on CallSlate" to (androidx.compose.ui.graphics.Color.White to colors.CallSlate),
+            "SignalGood on SurfaceDark" to (colors.SignalGood to colors.SurfaceDark),
+            "SignalFair on SurfaceDark" to (colors.SignalFair to colors.SurfaceDark),
+            "SignalPoor on SurfaceDark" to (colors.SignalPoor to colors.SurfaceDark),
+        )
+
+        for ((label, pair) in pairs) {
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue(
+                "$label contrast ratio ${"%.2f".format(ratio)}:1 must be >= 4.5:1 (WCAG 2.2 AA)",
+                ratio >= 4.5,
+            )
+        }
+    }
+
+    @Test
+    fun screenStateKindAndResolverCoverAllSixCanonicalStates() {
+        val kinds = com.example.clubpoker.ui.common.ScreenStateKind.entries
+        assertEquals(6, kinds.size)
+        val tags = kinds.map { it.testTag }
+        assertEquals(6, tags.toSet().size)
+        assertTrue(tags.all { it.startsWith("state_") })
+        assertEquals(
+            setOf("state_loading", "state_empty", "state_error", "state_offline", "state_disabled", "state_content"),
+            tags.toSet(),
+        )
+
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.DISABLED,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = true,
+                isOffline = true,
+                isDisabled = true,
+                errorMessage = "err",
+                hasContent = true,
+            ),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.CONTENT,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = true,
+                isOffline = true,
+                isDisabled = false,
+                errorMessage = "err",
+                hasContent = true,
+            ),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.LOADING,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = true,
+                isOffline = true,
+                isDisabled = false,
+                errorMessage = "err",
+                hasContent = false,
+            ),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.OFFLINE,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = false,
+                isOffline = true,
+                isDisabled = false,
+                errorMessage = "err",
+                hasContent = false,
+            ),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.ERROR,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = false,
+                isOffline = false,
+                isDisabled = false,
+                errorMessage = "Network error",
+                hasContent = false,
+            ),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.EMPTY,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = false,
+                isOffline = false,
+                isDisabled = false,
+                errorMessage = null,
+                hasContent = false,
+            ),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.common.ScreenStateKind.EMPTY,
+            com.example.clubpoker.ui.common.resolveScreenStateKind(
+                isLoading = false,
+                isOffline = false,
+                isDisabled = false,
+                errorMessage = "   ",
+                hasContent = false,
+            ),
+        )
+    }
 }

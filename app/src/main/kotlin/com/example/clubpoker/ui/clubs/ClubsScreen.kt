@@ -111,6 +111,8 @@ import com.example.clubpoker.data.disambiguateTableName
 import com.example.clubpoker.data.formatAutoTableName
 import com.example.clubpoker.ui.common.ActiveServerTag
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerStateCard
+import com.example.clubpoker.ui.common.ScreenStateKind
 import com.example.clubpoker.ui.notifications.NotificationBellButton
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.async
@@ -365,29 +367,26 @@ fun ClubsScreen(
                         DelayedLoadingSpinner(visible = true)
                     }
                 }
+            } else if (clubs.isEmpty() && !errorMessage.isNullOrBlank()) {
+                item {
+                    PokerStateCard(
+                        kind = ScreenStateKind.ERROR,
+                        title = "Couldn't Load Clubs",
+                        message = errorMessage!!,
+                        retryLabel = "Retry",
+                        onRetry = { refreshClubs() },
+                    )
+                }
             } else if (clubs.isEmpty()) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "No Clubs Yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Create your own private poker club or join an existing club using an invite link or code.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokerColors.TextMuted,
-                            )
-                        }
-                    }
+                    PokerStateCard(
+                        kind = ScreenStateKind.EMPTY,
+                        title = "No Clubs Yet",
+                        message = "Create your own private poker club or join an existing club using an invite link or code.",
+                        icon = Icons.Default.Group,
+                        ctaLabel = "Create Club",
+                        onCta = { showCreateDialog = true },
+                    )
                 }
             } else {
                 if (clubs.size > 5) {

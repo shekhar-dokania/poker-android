@@ -23,7 +23,8 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 | Tournament | 6 | 5 | 1 |
 | Stats & Billing | 5 | 5 | 0 |
 | Notifications | 4 | 4 | 0 |
-| **Total** | **60** | **55** | **5** |
+| Screen States | 8 | 8 | 0 |
+| **Total** | **68** | **63** | **5** |
 
 ## Auth
 
@@ -98,3 +99,16 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 | `notif_chip_action` | Implemented | `ui/notifications/NotificationsSheet.kt` (`FilterChip` "Action Needed") | Shown when notifications list is non-empty. |
 | `notif_chip_unread` | Implemented | `ui/notifications/NotificationsSheet.kt` (`FilterChip` "Unread") | Shown when notifications list is non-empty. |
 | `notif_mark_all_read_btn` | Implemented | `ui/notifications/NotificationsSheet.kt` (`TextButton` "Mark all read") | Shown when there are unread FYI notifications. |
+
+## Screen States
+
+| Test ID | Android Status | File & Control | Notes |
+| --- | --- | --- | --- |
+| `state_loading` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerScreenStateHost` loading container) | Rendered while initial content loads (`DelayedLoadingSpinner`). |
+| `state_empty` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerStateCard` for `ScreenStateKind.EMPTY`) | Adopted in `ClubsScreen`, `HandHistoryScreen`, `PlayerStatsScreen`. |
+| `state_error` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerStateCard` for `ScreenStateKind.ERROR`) | Adopted in `ClubsScreen`, `HandHistoryScreen`, `PlayerStatsScreen`. |
+| `state_offline` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerStateCard` for `ScreenStateKind.OFFLINE`) | Canonical offline card with Retry button. |
+| `state_disabled` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerStateCard` for `ScreenStateKind.DISABLED`) | Canonical disabled / feature-gated card with optional badge. |
+| `state_content` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerScreenStateHost` content wrapper) | Rendered when screen has content to display. |
+| `state_retry_btn` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerStateCard` Retry `OutlinedButton`) | `>= 48dp` height; shown on `ERROR` and `OFFLINE` states. |
+| `state_cta_btn` | Implemented | `ui/common/ScreenStatePrimitives.kt` (`PokerStateCard` CTA `Button`) | `>= 48dp` height; shown when optional CTA label/handler is provided. |
