@@ -267,13 +267,18 @@ fun TableScreen(
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel, context, alertTableId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> isAppBackgrounded = true
+                Lifecycle.Event.ON_PAUSE -> {
+                    isAppBackgrounded = true
+                    feedback.setForegroundActive(false)
+                }
                 Lifecycle.Event.ON_STOP -> {
                     wasBackgrounded = true
                     isAppBackgrounded = true
+                    feedback.setForegroundActive(false)
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     isAppBackgrounded = false
+                    feedback.setForegroundActive(true)
                     if (alertTableId > 0L) {
                         TurnAlertNotificationHelper.cancelTurnAlert(context, alertTableId)
                     }

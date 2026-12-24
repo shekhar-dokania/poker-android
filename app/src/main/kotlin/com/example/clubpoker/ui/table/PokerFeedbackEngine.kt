@@ -11,10 +11,50 @@ import android.os.VibratorManager
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+class PokerFeedbackPlaybackGate(
+    private val resumeQuietWindowMs: Long = 850L,
+    private val minInterCueIntervalMs: Long = 60L,
+    private val sameCueCooldownMs: Long = 140L,
+) {
+    private var isForegroundActive: Boolean = true
+    private var suppressNonUrgentUntilMs: Long = Long.MIN_VALUE
+    private var lastAnySoundMs: Long = -10_000L
+    private val lastCueMs = HashMap<PokerCue, Long>()
+
+    @Synchronized
+    fun setForegroundActive(active: Boolean, nowMs: Long) {
+        if (!active) {
+            isForegroundActive = false
+            return
+        }
+        val wasInactive = !isForegroundActive
+        isForegroundActive = true
+        if (wasInactive) {
+            suppressNonUrgentUntilMs = nowMs + resumeQuietWindowMs
+        }
+    }
+
+    @Synchronized
+    fun isForeground(): Boolean = isForegroundActive
+
+    @Synchronized
+    fun shouldPlaySound(cue: PokerCue, nowMs: Long): Boolean {
+        if (!isForegroundActive) return false
+        if (nowMs < suppressNonUrgentUntilMs && cue != PokerCue.YOUR_TURN) return false
+        val prevCueMs = lastCueMs[cue] ?: -10_000L
+        if (nowMs - prevCueMs < sameCueCooldownMs) return false
+        if (cue != PokerCue.YOUR_TURN && nowMs - lastAnySoundMs < minInterCueIntervalMs) return false
+        lastCueMs[cue] = nowMs
+        lastAnySoundMs = nowMs
+        return true
+    }
+}
 
 enum class PokerCue {
     CHECK_KNOCK,
@@ -411,6 +451,8 @@ class PokerFeedbackEngine(context: Context) {
     private val executor = Executors.newSingleThreadExecutor()
     private val clips = ConcurrentHashMap<PokerCue, ShortArray>()
     private val released = AtomicBoolean(false)
+    private val generation = AtomicLong(0L)
+    private val playbackGate = PokerFeedbackPlaybackGate()
 
     private val vibrator: Vibrator? = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -433,17 +475,24 @@ class PokerFeedbackEngine(context: Context) {
         }
     }
 
+    fun setForegroundActive(active: Boolean) {
+        playbackGate.setForegroundActive(active, android.os.SystemClock.uptimeMillis())
+        generation.incrementAndGet()
+    }
+
     fun play(
         cue: PokerCue,
         playSound: Boolean,
         playHaptic: Boolean,
     ) {
         if (released.get()) return
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        if (!playbackGate.isForeground()) return
         if (playHaptic) {
             triggerHaptic(cue)
         }
-        if (playSound) {
-            playSoundClip(cue)
+        if (playSound && playbackGate.shouldPlaySound(cue, nowMs)) {
+            playSoundClip(cue, generation.get())
         }
     }
 
@@ -466,9 +515,11 @@ class PokerFeedbackEngine(context: Context) {
         }
     }
 
-    private fun playSoundClip(cue: PokerCue) {
+    private fun playSoundClip(cue: PokerCue, expectedGeneration: Long) {
         executor.execute {
-            if (released.get()) return@execute
+            if (released.get() || generation.get() != expectedGeneration || !playbackGate.isForeground()) {
+                return@execute
+            }
             val pcm = clips.getOrPut(cue) { PokerSoundSynth.synthesize(cue) }
             if (pcm.isEmpty()) return@execute
             runCatching {
@@ -490,6 +541,10 @@ class PokerFeedbackEngine(context: Context) {
                     .setBufferSizeInBytes(byteLen.coerceAtLeast(1024))
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
+                if (released.get() || generation.get() != expectedGeneration || !playbackGate.isForeground()) {
+                    track.release()
+                    return@execute
+                }
                 track.write(pcm, 0, pcm.size)
                 track.play()
                 val durationMs = ((pcm.size.toLong() * 1000L) / PokerSoundSynth.SAMPLE_RATE) + 35L

@@ -1510,4 +1510,22 @@ class UiLogicAndValidationTest {
         assertEquals("Table paused \u2022 Stack 3200", paused.contentText)
         assertEquals("PAUSED", paused.shortCriticalText)
     }
+
+    @Test
+    fun feedbackPlaybackGateSuppressesBackgroundAndResumeBurst() {
+        val gate = com.example.clubpoker.ui.table.PokerFeedbackPlaybackGate()
+        gate.setForegroundActive(false, nowMs = 1_000L)
+        assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_BET, nowMs = 1_100L))
+        assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.YOUR_TURN, nowMs = 1_200L))
+
+        gate.setForegroundActive(true, nowMs = 2_000L)
+        assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_BET, nowMs = 2_100L))
+        assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.FOLD_MUCK, nowMs = 2_400L))
+        assertTrue(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.YOUR_TURN, nowMs = 2_420L))
+        assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.YOUR_TURN, nowMs = 2_460L))
+
+        assertTrue(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_CALL, nowMs = 2_900L))
+        assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_BET, nowMs = 2_920L))
+        assertTrue(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_BET, nowMs = 2_980L))
+    }
 }
