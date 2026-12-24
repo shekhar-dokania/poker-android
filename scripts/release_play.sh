@@ -9,11 +9,19 @@ set -euo pipefail
 #   REQUIRE_SENTRY_UPLOAD=1 BUILD_TYPE=release TRACK=production ./scripts/release_play.sh
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PATH="/opt/homebrew/bin:${PATH}"
 BUILD_TYPE="${BUILD_TYPE:-sandbox}"
 TRACK="${TRACK:-alpha}"
 STATUS="${STATUS:-completed}"
+SENTRY_ENV_FILE="${HOME}/.sentry/clubpoker_sentry.env"
+if [[ -f "${SENTRY_ENV_FILE}" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "${SENTRY_ENV_FILE}"
+  set +a
+fi
 SENTRY_ORG="${SENTRY_ORG:-ace-kicker}"
-SENTRY_PROJECT="${SENTRY_PROJECT:-ace-kicker-android}"
+SENTRY_PROJECT="${SENTRY_PROJECT:-poker-android}"
 REQUIRE_SENTRY_UPLOAD="${REQUIRE_SENTRY_UPLOAD:-0}"
 
 if [[ "${BUILD_TYPE}" == "release" ]]; then
@@ -31,7 +39,12 @@ MAPPING_PATH="${ROOT_DIR}/app/build/outputs/mapping/${MAPPING_VARIANT}/mapping.t
 echo "==> Building ${TASK}..."
 (cd "${ROOT_DIR}" && ./gradlew "${TASK}")
 
-if [[ -n "${SENTRY_AUTH_TOKEN:-}" ]] && command -v sentry-cli >/dev/null 2>&1; then
+HAS_SENTRY_AUTH=0
+if [[ -n "${SENTRY_AUTH_TOKEN:-}" ]] || [[ -f "${HOME}/.sentryclirc" ]]; then
+  HAS_SENTRY_AUTH=1
+fi
+
+if [[ "${HAS_SENTRY_AUTH}" == "1" ]] && command -v sentry-cli >/dev/null 2>&1; then
   if [[ -f "${MAPPING_PATH}" ]]; then
     echo "==> Uploading R8/ProGuard mapping (${MAPPING_PATH}) to Sentry (${SENTRY_ORG}/${SENTRY_PROJECT})..."
     sentry-cli upload-proguard \
@@ -46,8 +59,8 @@ if [[ -n "${SENTRY_AUTH_TOKEN:-}" ]] && command -v sentry-cli >/dev/null 2>&1; t
   fi
 else
   missing_items=()
-  if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
-    missing_items+=("SENTRY_AUTH_TOKEN")
+  if [[ "${HAS_SENTRY_AUTH}" != "1" ]]; then
+    missing_items+=("SENTRY_AUTH_TOKEN or ~/.sentryclirc")
   fi
   if ! command -v sentry-cli >/dev/null 2>&1; then
     missing_items+=("sentry-cli")
@@ -57,7 +70,7 @@ else
     echo "ERROR: Sentry R8 mapping upload required (REQUIRE_SENTRY_UPLOAD=1), but missing: ${missing_summary}." >&2
     exit 1
   else
-    echo "WARN: Skipping Sentry R8 mapping upload (missing: ${missing_summary}). Set SENTRY_AUTH_TOKEN and install sentry-cli to symbolicate release stack traces." >&2
+    echo "WARN: Skipping Sentry R8 mapping upload (missing: ${missing_summary}). Configure SENTRY_AUTH_TOKEN (~/.sentry/clubpoker_sentry.env) or run 'sentry-cli login'." >&2
   fi
 fi
 
