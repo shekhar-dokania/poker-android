@@ -804,7 +804,7 @@ class UiLogicAndValidationTest {
             connectionState = WsConnectionState.CONNECTED,
             rttMs = 45,
         ).connectivityBadge
-        assertEquals("Live · 45ms", goodWithRtt.label)
+        assertEquals("Live", goodWithRtt.label)
         assertEquals(3, goodWithRtt.activeBars)
         assertEquals(ConnectivityTone.GOOD, goodWithRtt.tone)
         assertEquals("Connected, good signal, 45 milliseconds", goodWithRtt.accessibilityLabel)
@@ -822,7 +822,7 @@ class UiLogicAndValidationTest {
             connectionState = WsConnectionState.CONNECTED,
             rttMs = 180,
         ).connectivityBadge
-        assertEquals("Fair · 180ms", fair.label)
+        assertEquals("Fair", fair.label)
         assertEquals(2, fair.activeBars)
         assertEquals(ConnectivityTone.FAIR, fair.tone)
         assertEquals("Connected, fair signal, 180 milliseconds", fair.accessibilityLabel)
@@ -831,7 +831,7 @@ class UiLogicAndValidationTest {
             connectionState = WsConnectionState.CONNECTED,
             rttMs = 420,
         ).connectivityBadge
-        assertEquals("Weak · 420ms", weak.label)
+        assertEquals("Weak", weak.label)
         assertEquals(1, weak.activeBars)
         assertEquals(ConnectivityTone.POOR, weak.tone)
         assertEquals("Connected, weak signal, 420 milliseconds", weak.accessibilityLabel)
@@ -1062,5 +1062,149 @@ class UiLogicAndValidationTest {
                 hasContent = false,
             ),
         )
+    }
+
+    @Test
+    fun explainShowdownWinCoversAllRulePriorities() {
+        val nlh = com.example.clubpoker.proto.GameVariant.NLH
+        val plo4 = com.example.clubpoker.proto.GameVariant.PLO4
+        fun award(
+            boardIndex: Int = 0,
+            winnerSeats: List<Int> = listOf(0),
+            handDescription: String = "Flush",
+        ) = com.example.clubpoker.proto.BoardPotAward(
+            boardIndex = boardIndex,
+            potIndex = 0,
+            winnerSeats = winnerSeats,
+            amountEach = 200L,
+            handDescription = handDescription,
+            winningCards = emptyList(),
+        )
+
+        // Empty
+        assertNull(com.example.clubpoker.ui.table.explainShowdownWin(emptyList(), nlh, false))
+
+        // Split pot takes highest precedence even on double board / PLO4
+        assertEquals(
+            "Exact 5-card tie — pot split evenly.",
+            com.example.clubpoker.ui.table.explainShowdownWin(
+                listOf(award(winnerSeats = listOf(0, 2), handDescription = "Straight")),
+                plo4,
+                isDoubleBoard = true,
+            ),
+        )
+
+        // Double-board NLH (flag and inferred from boardIndex 0 & 1)
+        assertEquals(
+            "Double-board pot: each board awards half the pot to its best 5-card hand.",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(boardIndex = 0)), nlh, true),
+        )
+        assertEquals(
+            "Double-board pot: each board awards half the pot to its best 5-card hand.",
+            com.example.clubpoker.ui.table.explainShowdownWin(
+                listOf(award(boardIndex = 0), award(boardIndex = 1, winnerSeats = listOf(1))),
+                nlh,
+                false,
+            ),
+        )
+
+        // Double-board PLO4
+        assertEquals(
+            "Double-board PLO4: each board awards half the pot using exactly 2 hole + 3 board cards.",
+            com.example.clubpoker.ui.table.explainShowdownWin(
+                listOf(award(boardIndex = 0), award(boardIndex = 1, winnerSeats = listOf(1))),
+                plo4,
+                false,
+            ),
+        )
+
+        // Single-board PLO4
+        assertEquals(
+            "PLO4 rule: every player must use exactly 2 hole cards + 3 board cards (highlighted in gold).",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(handDescription = "Two Pair")), plo4, false),
+        )
+
+        // Kicker-decided NLH hands (case-insensitive)
+        assertEquals(
+            "Best 5-card combo wins — remaining highlighted cards play as kickers.",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(handDescription = "Pair of Aces")), nlh, false),
+        )
+        assertEquals(
+            "Best 5-card combo wins — remaining highlighted cards play as kickers.",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(handDescription = "High Card King")), nlh, false),
+        )
+        assertEquals(
+            "Best 5-card combo wins — remaining highlighted cards play as kickers.",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(handDescription = "Three of a Kind")), nlh, false),
+        )
+
+        // Made hands
+        assertEquals(
+            "Best 5-card hand (highlighted in gold) takes the pot.",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(handDescription = "Flush")), nlh, false),
+        )
+        assertEquals(
+            "Best 5-card hand (highlighted in gold) takes the pot.",
+            com.example.clubpoker.ui.table.explainShowdownWin(listOf(award(handDescription = "Straight")), nlh, false),
+        )
+    }
+
+    @Test
+    fun selectSessionTopSwingsHandlesEmptyDistinctAndNoLossFallback() {
+        fun hand(id: Long, delta: Long?, pot: Long) = com.example.clubpoker.data.HandSummaryItem(
+            handId = id,
+            handNumber = id,
+            timestampMs = 1_000L * id,
+            totalPot = pot,
+            viewerNetDelta = delta,
+            wentToShowdown = true,
+            hasRabbitHunt = false,
+            bookmarked = false,
+        )
+
+        // Fewer than 3 hands -> empty
+        assertTrue(com.example.clubpoker.ui.history.selectSessionTopSwings(emptyList()).isEmpty())
+        assertTrue(
+            com.example.clubpoker.ui.history.selectSessionTopSwings(
+                listOf(hand(1L, 100L, 200L), hand(2L, -50L, 150L)),
+            ).isEmpty(),
+        )
+
+        // Distinct 3 selections: win / loss / pot
+        val mixed = listOf(
+            hand(10L, 450L, 900L), // Biggest win AND biggest pot -> pot must pick another distinct hand
+            hand(11L, -220L, 600L), // Biggest swing
+            hand(12L, 80L, 750L), // Remaining biggest pot
+            hand(13L, 20L, 100L),
+        )
+        val picks = com.example.clubpoker.ui.history.selectSessionTopSwings(mixed)
+        assertEquals(3, picks.size)
+        assertEquals(3, picks.map { it.hand.handId }.toSet().size)
+        assertEquals("Biggest Win", picks[0].tag)
+        assertEquals("win", picks[0].toneKey)
+        assertEquals("+450 chips", picks[0].statLabel)
+        assertEquals(10L, picks[0].hand.handId)
+        assertEquals("Biggest Swing", picks[1].tag)
+        assertEquals("loss", picks[1].toneKey)
+        assertEquals("-220 chips", picks[1].statLabel)
+        assertEquals(11L, picks[1].hand.handId)
+        assertEquals("Biggest Pot", picks[2].tag)
+        assertEquals("pot", picks[2].toneKey)
+        assertEquals("Pot 750", picks[2].statLabel)
+        assertEquals(12L, picks[2].hand.handId)
+
+        // All-positive / no-loss fallback -> win + distinct pot (no loss card)
+        val allPositive = listOf(
+            hand(20L, 300L, 800L),
+            hand(21L, 100L, 600L),
+            hand(22L, 50L, 200L),
+        )
+        val positivePicks = com.example.clubpoker.ui.history.selectSessionTopSwings(allPositive)
+        assertEquals(2, positivePicks.size)
+        assertEquals(2, positivePicks.map { it.hand.handId }.toSet().size)
+        assertEquals("Biggest Win", positivePicks[0].tag)
+        assertEquals(20L, positivePicks[0].hand.handId)
+        assertEquals("Biggest Pot", positivePicks[1].tag)
+        assertEquals(21L, positivePicks[1].hand.handId)
     }
 }

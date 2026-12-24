@@ -76,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -125,6 +126,7 @@ fun HandReplayScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showShareSheet by remember { mutableStateOf(false) }
     var showTextLog by remember { mutableStateOf(false) }
+    var sharingStoryCard by remember { mutableStateOf(false) }
 
     var stepIndex by remember(handId, shareSlug) { mutableIntStateOf(0) }
     var isPlaying by remember(handId, shareSlug) {
@@ -381,6 +383,7 @@ fun HandReplayScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -419,7 +422,56 @@ fun HandReplayScreen(
                                         text = "${r.variant.uppercase()} • ${r.smallBlind}/${r.bigBlind}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = PokerColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0x22D9B25F))
+                                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                                            .clickable(enabled = !sharingStoryCard) {
+                                                scope.launch {
+                                                    sharingStoryCard = true
+                                                    runCatching {
+                                                        val uri = renderHandStoryCardUri(
+                                                            context = context,
+                                                            replay = r,
+                                                            fourColorDeck = fourColorDeck,
+                                                            heroUserId = session.userId,
+                                                            handNumber = r.handId,
+                                                        )
+                                                        shareHandStoryCardIntent(
+                                                            context = context,
+                                                            uri = uri,
+                                                            handLabel = "Hand #${r.handId}",
+                                                        )
+                                                    }.onFailure { err ->
+                                                        errorMessage = err.userFriendlyMessage("Unable to create story card")
+                                                    }
+                                                    sharingStoryCard = false
+                                                }
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            .testTag("replay_share_story_btn"),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = null,
+                                            tint = PokerColors.Gold,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = if (sharingStoryCard) "Creating..." else "Story Card",
+                                            color = PokerColors.Gold,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
 

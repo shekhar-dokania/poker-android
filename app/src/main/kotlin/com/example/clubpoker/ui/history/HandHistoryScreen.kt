@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +85,68 @@ internal const val HAND_HISTORY_PAGE_SIZE = 50
 
 internal fun hasMoreHandHistoryPages(returnedCount: Int, pageSize: Int = HAND_HISTORY_PAGE_SIZE): Boolean =
     returnedCount >= pageSize
+
+data class SessionSwingHighlight(
+    val tag: String,
+    val hand: HandSummaryItem,
+    val statLabel: String,
+    val toneKey: String, // "win" | "loss" | "pot"
+)
+
+internal fun selectSessionTopSwings(hands: List<HandSummaryItem>): List<SessionSwingHighlight> {
+    if (hands.size < 3) return emptyList()
+    val pickedIds = mutableSetOf<Long>()
+    val result = mutableListOf<SessionSwingHighlight>()
+
+    val biggestWin = hands
+        .filter { (it.viewerNetDelta ?: 0L) > 0L }
+        .maxByOrNull { it.viewerNetDelta ?: 0L }
+    if (biggestWin != null) {
+        val delta = biggestWin.viewerNetDelta ?: 0L
+        pickedIds.add(biggestWin.handId)
+        result.add(
+            SessionSwingHighlight(
+                tag = "Biggest Win",
+                hand = biggestWin,
+                statLabel = "+${delta} chips",
+                toneKey = "win",
+            ),
+        )
+    }
+
+    val biggestLoss = hands
+        .filter { it.handId !in pickedIds && (it.viewerNetDelta ?: 0L) < 0L }
+        .minByOrNull { it.viewerNetDelta ?: 0L }
+    if (biggestLoss != null) {
+        val delta = biggestLoss.viewerNetDelta ?: 0L
+        pickedIds.add(biggestLoss.handId)
+        result.add(
+            SessionSwingHighlight(
+                tag = "Biggest Swing",
+                hand = biggestLoss,
+                statLabel = "${delta} chips",
+                toneKey = "loss",
+            ),
+        )
+    }
+
+    val biggestPot = hands
+        .filter { it.handId !in pickedIds && it.totalPot > 0L }
+        .maxByOrNull { it.totalPot }
+    if (biggestPot != null) {
+        pickedIds.add(biggestPot.handId)
+        result.add(
+            SessionSwingHighlight(
+                tag = "Biggest Pot",
+                hand = biggestPot,
+                statLabel = "Pot ${biggestPot.totalPot}",
+                toneKey = "pot",
+            ),
+        )
+    }
+
+    return result
+}
 
 internal enum class ReplayPreviewStreet(val label: String) {
     PRE("Pre"),
@@ -442,6 +505,16 @@ fun HandHistoryScreen(
                         )
                     }
                 } else {
+                    val topSwings = selectSessionTopSwings(hands)
+                    if (topSwings.isNotEmpty()) {
+                        item(key = "session_top_swings") {
+                            SessionTopSwingsStrip(
+                                highlights = topSwings,
+                                onOpenReplay = onOpenReplay,
+                            )
+                        }
+                    }
+
                     items(hands, key = { it.handId }) { item ->
                         HandSummaryCard(
                             item = item,
@@ -701,6 +774,82 @@ private fun HandSummaryCard(
                     if (item.bookmarked) {
                         HistoryBadge("Bookmarked", PokerColors.GoldSoft, textColor = PokerColors.Gold)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionTopSwingsStrip(
+    highlights: List<SessionSwingHighlight>,
+    onOpenReplay: (handId: Long) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "Key Hands",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = PokerColors.Gold,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("history_top_swings_strip"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            highlights.forEach { item ->
+                val accent = when (item.toneKey) {
+                    "win" -> PokerColors.SignalGood
+                    "loss" -> PokerColors.SignalPoor
+                    else -> PokerColors.Gold
+                }
+                val displayNum = if (item.hand.handNumber > 0L) item.hand.handNumber else item.hand.handId
+                val handCaption = buildString {
+                    if (displayNum > 0L) append("Hand #$displayNum")
+                    if (item.hand.winningHand.isNotBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append(item.hand.winningHand)
+                    }
+                }.ifBlank { "Tap to replay" }
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 148.dp, max = 186.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PokerColors.SurfaceDark)
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .clickable { onOpenReplay(item.hand.handId) }
+                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                        .testTag("history_swing_card_${item.hand.handId}"),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = item.tag.uppercase(Locale.US),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = item.statLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = PokerColors.TextPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = handCaption,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

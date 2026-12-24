@@ -86,6 +86,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -3228,8 +3229,11 @@ private fun PortraitPokerFelt(
             // Compact Showdown Result Card (replaces duplicate winner + hand description rows)
             if (state.street == Street.SHOWDOWN) {
                 ShowdownResultCard(
+                    handId = state.handId,
                     awards = state.lastAwards,
                     seats = state.seats,
+                    variant = state.variant,
+                    isDoubleBoard = state.isDoubleBoard,
                     bigBlind = state.bigBlind.coerceAtLeast(1L),
                     displayInBigBlinds = displayPrefs.displayInBigBlinds,
                     fallbackBanner = state.lastActionBanner,
@@ -4303,19 +4307,31 @@ internal fun actingSeatAlpha(
 
 @Composable
 private fun ShowdownResultCard(
+    handId: Long,
     awards: List<com.example.clubpoker.proto.BoardPotAward>,
     seats: List<SeatView>,
+    variant: com.example.clubpoker.proto.GameVariant,
+    isDoubleBoard: Boolean,
     bigBlind: Long,
     displayInBigBlinds: Boolean,
     fallbackBanner: String?,
 ) {
+    var expanded by remember(handId) { mutableStateOf(false) }
+    val explanation = remember(awards, variant, isDoubleBoard) {
+        explainShowdownWin(awards, variant, isDoubleBoard)
+    }
+
     fun winnerNames(seatIndices: List<Int>): String = seatIndices.joinToString(", ") { idx ->
         val raw = seats.firstOrNull { it.seat == idx }?.displayName?.trim().orEmpty()
         if (raw.isEmpty()) "Seat ${idx + 1}" else raw.substringBefore(' ')
     }
 
     @Composable
-    fun ShowdownRow(runTag: String?, award: com.example.clubpoker.proto.BoardPotAward) {
+    fun ShowdownRow(
+        runTag: String?,
+        award: com.example.clubpoker.proto.BoardPotAward,
+        showInfoCue: Boolean,
+    ) {
         val names = winnerNames(award.winnerSeats)
         val amt = formatChipAmount(award.amountEach, bigBlind, displayInBigBlinds)
         val desc = award.handDescription.trim()
@@ -4349,6 +4365,14 @@ private fun ShowdownResultCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (showInfoCue && explanation != null) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = "Explain winning hand",
+                    tint = PokerColors.Gold.copy(alpha = 0.85f),
+                    modifier = Modifier.size(12.dp),
+                )
+            }
         }
     }
 
@@ -4358,25 +4382,50 @@ private fun ShowdownResultCard(
         board0 != null && board1 != null -> {
             Column(
                 modifier = Modifier
+                    .widthIn(max = 240.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xB8000000))
                     .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .clickable(enabled = explanation != null) { expanded = !expanded }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("table_showdown_explain_card"),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                ShowdownRow(runTag = "R1", award = board0)
-                ShowdownRow(runTag = "R2", award = board1)
+                ShowdownRow(runTag = "R1", award = board0, showInfoCue = true)
+                ShowdownRow(runTag = "R2", award = board1, showInfoCue = false)
+                if (expanded && explanation != null) {
+                    Text(
+                        text = explanation,
+                        color = Color(0xFFDDE7E2),
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                    )
+                }
             }
         }
         awards.isNotEmpty() -> {
-            Box(
+            val shape = RoundedCornerShape(if (expanded) 12.dp else 999.dp)
+            Column(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .widthIn(max = 240.dp)
+                    .clip(shape)
                     .background(Color(0xB8000000))
-                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .border(1.dp, PokerColors.GoldSoft, shape)
+                    .clickable(enabled = explanation != null) { expanded = !expanded }
+                    .padding(horizontal = 10.dp, vertical = if (expanded) 6.dp else 4.dp)
+                    .testTag("table_showdown_explain_card"),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ShowdownRow(runTag = null, award = awards.first())
+                ShowdownRow(runTag = null, award = awards.first(), showInfoCue = true)
+                if (expanded && explanation != null) {
+                    Text(
+                        text = explanation,
+                        color = Color(0xFFDDE7E2),
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                    )
+                }
             }
         }
         !fallbackBanner.isNullOrBlank() -> {

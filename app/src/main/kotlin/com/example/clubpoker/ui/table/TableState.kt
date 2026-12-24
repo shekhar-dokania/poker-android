@@ -490,7 +490,7 @@ data class TableUiState(
         get() = when (connectionState) {
             WsConnectionState.CONNECTED -> when (signalQuality) {
                 SignalQuality.GOOD -> ConnectivityBadgeState(
-                    label = if (rttMs > 0) "Live · ${rttMs}ms" else "Live",
+                    label = "Live",
                     activeBars = 3,
                     tone = ConnectivityTone.GOOD,
                     accessibilityLabel = if (rttMs > 0) {
@@ -500,7 +500,7 @@ data class TableUiState(
                     },
                 )
                 SignalQuality.FAIR -> ConnectivityBadgeState(
-                    label = if (rttMs > 0) "Fair · ${rttMs}ms" else "Fair",
+                    label = "Fair",
                     activeBars = 2,
                     tone = ConnectivityTone.FAIR,
                     accessibilityLabel = if (rttMs > 0) {
@@ -510,7 +510,7 @@ data class TableUiState(
                     },
                 )
                 SignalQuality.POOR -> ConnectivityBadgeState(
-                    label = if (rttMs > 0) "Weak · ${rttMs}ms" else "Weak",
+                    label = "Weak",
                     activeBars = 1,
                     tone = ConnectivityTone.POOR,
                     accessibilityLabel = if (rttMs > 0) {
@@ -1513,4 +1513,30 @@ object TableStateReducer {
             )
         }
     }
+}
+
+fun explainShowdownWin(
+    awards: List<com.example.clubpoker.proto.BoardPotAward>,
+    variant: GameVariant,
+    isDoubleBoard: Boolean,
+): String? {
+    if (awards.isEmpty()) return null
+    if (awards.any { it.winnerSeats.size > 1 }) {
+        return "Exact 5-card tie — pot split evenly."
+    }
+    if (isDoubleBoard || (awards.any { it.boardIndex == 0 } && awards.any { it.boardIndex == 1 })) {
+        return if (variant == GameVariant.PLO4) {
+            "Double-board PLO4: each board awards half the pot using exactly 2 hole + 3 board cards."
+        } else {
+            "Double-board pot: each board awards half the pot to its best 5-card hand."
+        }
+    }
+    if (variant == GameVariant.PLO4) {
+        return "PLO4 rule: every player must use exactly 2 hole cards + 3 board cards (highlighted in gold)."
+    }
+    val desc = awards.first().handDescription.lowercase()
+    if ("high card" in desc || "pair" in desc || "three of a kind" in desc) {
+        return "Best 5-card combo wins — remaining highlighted cards play as kickers."
+    }
+    return "Best 5-card hand (highlighted in gold) takes the pot."
 }
