@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.clubpoker.MainActivity
 import com.example.clubpoker.R
+import com.example.clubpoker.proto.PokerCard
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -27,10 +28,8 @@ object TableLiveUpdateHelper {
     private data class Snapshot(
         val isHeroTurn: Boolean,
         val isPaused: Boolean,
-        val title: String,
-        val contentText: String,
-        val subText: String,
-        val shortCriticalText: String,
+        val privateCopy: LiveTableNotificationCopy,
+        val publicCopy: LiveTableNotificationCopy,
         val deadlineBucket: Long?,
     )
 
@@ -48,6 +47,11 @@ object TableLiveUpdateHelper {
         }
     }
 
+    fun formatUnicodeCard(card: PokerCard): String = "${card.rankText}${card.suitSymbol}"
+
+    fun formatCardStrip(cards: List<PokerCard>, maxCount: Int = 5): String =
+        cards.take(maxCount).joinToString(" ") { formatUnicodeCard(it) }
+
     fun buildLiveTableNotificationCopy(
         tableName: String,
         blindsLabel: String,
@@ -57,6 +61,9 @@ object TableLiveUpdateHelper {
         potChips: Long,
         heroStack: Long,
         handNumber: Long,
+        holeCards: List<String> = emptyList(),
+        boardCards: List<String> = emptyList(),
+        isDoubleBoard: Boolean = false,
     ): LiveTableNotificationCopy {
         val cleanName = tableName.trim().ifEmpty { "Ace Kicker Table" }
         val safeBlinds = blindsLabel.trim().ifEmpty { "Play Chips" }
@@ -64,6 +71,7 @@ object TableLiveUpdateHelper {
         val safeStack = formatCompactLiveChips(heroStack.coerceAtLeast(0L))
         val safeHand = handNumber.coerceAtLeast(0L)
 
+        // Never place hole cards in shortCriticalText (visible on AOD / locked status bar).
         val shortCriticalText = when {
             isPaused -> "PAUSED"
             isHeroTurn -> "TURN"
@@ -79,13 +87,40 @@ object TableLiveUpdateHelper {
             "$cleanName \u2022 $safeBlinds"
         }
 
+        val handSegment = holeCards.take(4).filter { it.isNotBlank() }.joinToString(" ")
+        val boardJoin = boardCards.take(5).filter { it.isNotBlank() }.joinToString(" ")
+        val boardSegment = if (boardJoin.isNotEmpty()) {
+            if (isDoubleBoard) "Board $boardJoin (2x)" else "Board $boardJoin"
+        } else {
+            ""
+        }
+        val cardsSegments = listOf(handSegment, boardSegment).filter { it.isNotEmpty() }
+
         val contentText = when {
             isPaused -> "Table paused \u2022 Stack $safeStack"
             isHeroTurn -> {
                 val prompt = if (toCall > 0L) "Call $toCall" else "Check or Bet"
-                "$prompt \u2022 Pot $safePot \u2022 Stack $safeStack"
+                buildList {
+                    add(prompt)
+                    addAll(cardsSegments)
+                    if (cardsSegments.isEmpty()) {
+                        add("Pot $safePot")
+                        add("Stack $safeStack")
+                    } else {
+                        add("Pot $safePot")
+                    }
+                }.joinToString(" \u2022 ")
             }
-            else -> "Pot $safePot \u2022 Stack $safeStack \u2022 Play Chips"
+            else -> {
+                buildList {
+                    addAll(cardsSegments)
+                    add("Pot $safePot")
+                    add("Stack $safeStack")
+                    if (cardsSegments.isEmpty()) {
+                        add("Play Chips")
+                    }
+                }.joinToString(" \u2022 ")
+            }
         }
 
         val subText = if (safeHand > 0L) "$safeBlinds \u2022 Hand #$safeHand" else safeBlinds
@@ -110,6 +145,9 @@ object TableLiveUpdateHelper {
         heroStack: Long,
         remainingSeconds: Int,
         handNumber: Long,
+        holeCards: List<PokerCard> = emptyList(),
+        boardCards: List<PokerCard> = emptyList(),
+        isDoubleBoard: Boolean = false,
     ) {
         if (tableId <= 0L) return
         val appCtx = context.applicationContext
@@ -122,7 +160,10 @@ object TableLiveUpdateHelper {
         }
         ClubPokerPushManager.ensureNotificationChannels(appCtx)
 
-        val copy = buildLiveTableNotificationCopy(
+        val holeTokens = holeCards.take(4).map { formatUnicodeCard(it) }
+        val boardTokens = boardCards.take(5).map { formatUnicodeCard(it) }
+
+        val privateCopy = buildLiveTableNotificationCopy(
             tableName = tableName,
             blindsLabel = blindsLabel,
             isHeroTurn = isHeroTurn,
@@ -131,7 +172,25 @@ object TableLiveUpdateHelper {
             potChips = potChips,
             heroStack = heroStack,
             handNumber = handNumber,
+            holeCards = holeTokens,
+            boardCards = boardTokens,
+            isDoubleBoard = isDoubleBoard,
         )
+        // Lock-screen / AOD public version NEVER contains hero's hole cards.
+        val publicCopy = buildLiveTableNotificationCopy(
+            tableName = tableName,
+            blindsLabel = blindsLabel,
+            isHeroTurn = isHeroTurn,
+            isPaused = isPaused,
+            toCall = toCall,
+            potChips = potChips,
+            heroStack = heroStack,
+            handNumber = handNumber,
+            holeCards = emptyList(),
+            boardCards = boardTokens,
+            isDoubleBoard = isDoubleBoard,
+        )
+
         val hasCountdown = isHeroTurn && !isPaused && remainingSeconds > 0
         val deadlineMs = if (hasCountdown) System.currentTimeMillis() + remainingSeconds * 1000L else null
         val deadlineBucket = deadlineMs?.let { it / 3_000L }
@@ -139,10 +198,8 @@ object TableLiveUpdateHelper {
         val snapshot = Snapshot(
             isHeroTurn = isHeroTurn && !isPaused,
             isPaused = isPaused,
-            title = copy.title,
-            contentText = copy.contentText,
-            subText = copy.subText,
-            shortCriticalText = copy.shortCriticalText,
+            privateCopy = privateCopy,
+            publicCopy = publicCopy,
             deadlineBucket = deadlineBucket,
         )
         if (lastSnapshotByTableId[tableId] == snapshot) return
@@ -162,32 +219,42 @@ object TableLiveUpdateHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(appCtx, ClubPokerPushManager.CHANNEL_LIVE_TABLE).apply {
-            setSmallIcon(R.drawable.ic_stat_ace_kicker)
-            setContentTitle(copy.title)
-            setContentText(copy.contentText)
-            setSubText(copy.subText)
-            setOngoing(true)
-            setRequestPromotedOngoing(true)
-            setShortCriticalText(copy.shortCriticalText)
-            setOnlyAlertOnce(true)
-            setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            setCategory(NotificationCompat.CATEGORY_STATUS)
-            setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            setContentIntent(pendingIntent)
-            if (deadlineMs != null) {
-                setWhen(deadlineMs)
-                setShowWhen(true)
-                setUsesChronometer(true)
-                setChronometerCountDown(true)
-            } else {
-                setShowWhen(false)
-                setUsesChronometer(false)
+        fun buildBase(copy: LiveTableNotificationCopy, visibility: Int): NotificationCompat.Builder =
+            NotificationCompat.Builder(appCtx, ClubPokerPushManager.CHANNEL_LIVE_TABLE).apply {
+                setSmallIcon(R.drawable.ic_stat_ace_kicker)
+                setContentTitle(copy.title)
+                setContentText(copy.contentText)
+                setSubText(copy.subText)
+                setOngoing(true)
+                setRequestPromotedOngoing(true)
+                setShortCriticalText(copy.shortCriticalText)
+                setOnlyAlertOnce(true)
+                setVisibility(visibility)
+                setCategory(NotificationCompat.CATEGORY_STATUS)
+                setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                setContentIntent(pendingIntent)
+                if (deadlineMs != null) {
+                    setWhen(deadlineMs)
+                    setShowWhen(true)
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                } else {
+                    setShowWhen(false)
+                    setUsesChronometer(false)
+                }
             }
-        }.build()
+
+        val publicNotification = buildBase(publicCopy, NotificationCompat.VISIBILITY_PUBLIC).build()
+        val mainNotification = if (holeTokens.isNotEmpty()) {
+            buildBase(privateCopy, NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicNotification)
+                .build()
+        } else {
+            publicNotification
+        }
 
         val mgr = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        runCatching { mgr.notify(notifId, notification) }
+        runCatching { mgr.notify(notifId, mainNotification) }
     }
 
     fun cancelLiveTableUpdate(context: Context, tableId: Long) {

@@ -1509,6 +1509,41 @@ class UiLogicAndValidationTest {
         assertEquals("PLO4 Night \u2022 25/50", paused.title)
         assertEquals("Table paused \u2022 Stack 3200", paused.contentText)
         assertEquals("PAUSED", paused.shortCriticalText)
+
+        // Private unlocked copy includes hole + board cards; shortCriticalText never leaks cards.
+        val withCards = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "Friday NLH",
+            blindsLabel = "10/20",
+            isHeroTurn = true,
+            isPaused = false,
+            toCall = 40L,
+            potChips = 180L,
+            heroStack = 2_000L,
+            handNumber = 15L,
+            holeCards = listOf("A\u2660", "K\u2665"),
+            boardCards = listOf("Q\u2666", "J\u2663", "10\u2660"),
+            isDoubleBoard = true,
+        )
+        assertEquals("Call 40 \u2022 A\u2660 K\u2665 \u2022 Board Q\u2666 J\u2663 10\u2660 (2x) \u2022 Pot 180", withCards.contentText)
+        assertEquals("TURN", withCards.shortCriticalText)
+
+        // Public locked-screen copy excludes hole cards while keeping community board.
+        val publicLocked = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "Friday NLH",
+            blindsLabel = "10/20",
+            isHeroTurn = false,
+            isPaused = false,
+            toCall = 0L,
+            potChips = 180L,
+            heroStack = 2_000L,
+            handNumber = 15L,
+            holeCards = emptyList(),
+            boardCards = listOf("Q\u2666", "J\u2663", "10\u2660"),
+            isDoubleBoard = false,
+        )
+        assertEquals("Board Q\u2666 J\u2663 10\u2660 \u2022 Pot 180 \u2022 Stack 2000", publicLocked.contentText)
+        assertFalse(publicLocked.contentText.contains("A\u2660"))
+        assertEquals("Pot 180", publicLocked.shortCriticalText)
     }
 
     @Test

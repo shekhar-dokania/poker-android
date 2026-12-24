@@ -333,6 +333,8 @@ fun TableScreen(
         }
     }
 
+    var displayPrefs by remember { mutableStateOf(effectivePrefs.loadDisplayPrefs()) }
+
     // Android 16 Live Update (status bar pill, Samsung Now Bar, and Lock Screen card)
     val liveHeroSeat = state.heroSeat
     val liveHeroToCall = if (liveHeroSeat != null) {
@@ -341,6 +343,10 @@ fun TableScreen(
         0L
     }
     val liveHeroStack = liveHeroSeat?.stack ?: 0L
+    val liveHeroCards = if (displayPrefs.showLiveActivityCards) liveHeroSeat?.holeCards.orEmpty() else emptyList()
+    val liveBoardCards = state.boardA
+    val liveCardsKey = liveHeroCards.joinToString(",") { it.canonicalCode } + "|" +
+        liveBoardCards.joinToString(",") { it.canonicalCode } + "|" + state.isDoubleBoard
     androidx.compose.runtime.LaunchedEffect(
         alertTableId,
         liveHeroSeat != null,
@@ -351,6 +357,7 @@ fun TableScreen(
         state.potTotal,
         liveHeroToCall,
         liveHeroStack,
+        liveCardsKey,
     ) {
         if (alertTableId <= 0L) return@LaunchedEffect
         if (liveHeroSeat != null && !state.tableTerminated) {
@@ -367,13 +374,15 @@ fun TableScreen(
                 heroStack = liveHeroStack,
                 remainingSeconds = remainingSeconds,
                 handNumber = state.handId,
+                holeCards = liveHeroCards,
+                boardCards = liveBoardCards,
+                isDoubleBoard = state.isDoubleBoard,
             )
         } else {
             TableLiveUpdateHelper.cancelLiveTableUpdate(context, alertTableId)
         }
     }
 
-    var displayPrefs by remember { mutableStateOf(effectivePrefs.loadDisplayPrefs()) }
     androidx.compose.runtime.DisposableEffect(activity, displayPrefs.tableScreenPrivacy) {
         val window = activity?.window
         if (displayPrefs.tableScreenPrivacy) {
@@ -1351,6 +1360,10 @@ fun TableScreen(
             onToggleScreenPrivacy = { next ->
                 effectivePrefs.setTableScreenPrivacy(next)
                 displayPrefs = displayPrefs.copy(tableScreenPrivacy = next)
+            },
+            onToggleLiveActivityCards = { next ->
+                effectivePrefs.setShowLiveActivityCards(next)
+                displayPrefs = displayPrefs.copy(showLiveActivityCards = next)
             },
             statsEnabled = remoteConfig.stats.enabled,
             onToggleTableHud = { next ->
@@ -5821,6 +5834,7 @@ private fun TableSettingsBottomSheet(
     onToggleBigBlinds: (Boolean) -> Unit,
     onToggleHandStrength: (Boolean) -> Unit = {},
     onToggleScreenPrivacy: (Boolean) -> Unit = {},
+    onToggleLiveActivityCards: (Boolean) -> Unit = {},
     statsEnabled: Boolean = false,
     onToggleTableHud: (Boolean) -> Unit = {},
     onToggleSound: (Boolean) -> Unit,
@@ -6027,6 +6041,12 @@ private fun TableSettingsBottomSheet(
                 subtitle = "Block screenshots and screen recording at live tables",
                 checked = displayPrefs.tableScreenPrivacy,
                 onCheckedChange = onToggleScreenPrivacy,
+            )
+            TableSettingSwitchRow(
+                title = "Live Update Hole Cards",
+                subtitle = "Show your hole cards when unlocked (community cards always show)",
+                checked = displayPrefs.showLiveActivityCards,
+                onCheckedChange = onToggleLiveActivityCards,
             )
             if (statsEnabled) {
                 TableSettingSwitchRow(
