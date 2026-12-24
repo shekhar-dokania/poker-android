@@ -1332,4 +1332,121 @@ class UiLogicAndValidationTest {
         assertEquals(2, summary.activePlayerCount)
         assertTrue(summary.isFinalTable)
     }
+
+    @Test
+    fun clubSchedulesAndRsvpParsing() {
+        val listJson = """
+            {
+              "schedules": [
+                {
+                  "id": 77,
+                  "club_id": 12,
+                  "title": "Friday Night Hold'em",
+                  "variant": "nlh",
+                  "small_blind": 2,
+                  "big_blind": 5,
+                  "max_seats": 6,
+                  "scheduled_start_ms": 1767301200000,
+                  "recurrence": "weekly",
+                  "in_count": 4,
+                  "maybe_count": 2,
+                  "out_count": 1,
+                  "viewer_rsvp": "in",
+                  "can_manage": true
+                },
+                {
+                  "id": 78,
+                  "club_id": 12,
+                  "title": "Sunday PLO4",
+                  "variant": "PLO4",
+                  "small_blind": 1,
+                  "big_blind": 2,
+                  "max_seats": 9,
+                  "scheduled_start_ms": 1767474000000,
+                  "recurrence": "once",
+                  "in_count": 1,
+                  "maybe_count": 0,
+                  "out_count": 0,
+                  "viewer_rsvp": null,
+                  "can_manage": false
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.example.clubpoker.data.parseClubSchedulesResponse(listJson)
+        assertEquals(2, parsed.schedules.size)
+        val first = parsed.schedules[0]
+        assertEquals(77L, first.id)
+        assertEquals(12L, first.clubId)
+        assertEquals("NLH", first.variant)
+        assertEquals(2L, first.smallBlind)
+        assertEquals(5L, first.bigBlind)
+        assertEquals(6, first.maxSeats)
+        assertTrue(first.isWeekly)
+        assertEquals(4L, first.inCount)
+        assertEquals(2L, first.maybeCount)
+        assertEquals(1L, first.outCount)
+        assertEquals("in", first.viewerRsvp)
+        assertTrue(first.canManage)
+        assertEquals("NLH · 2/5 Play Chips · 6-max", com.example.clubpoker.data.formatScheduleSubtitle(first))
+
+        val second = parsed.schedules[1]
+        assertFalse(second.isWeekly)
+        assertNull(second.viewerRsvp)
+        assertFalse(second.canManage)
+
+        val singleJson = """
+            {"schedule":{"id":77,"club_id":12,"title":"Friday Night Hold'em","variant":"NLH","small_blind":2,"big_blind":5,"max_seats":6,"scheduled_start_ms":1767301200000,"recurrence":"weekly","in_count":3,"maybe_count":3,"out_count":1,"viewer_rsvp":"maybe","can_manage":true}}
+        """.trimIndent()
+        val updated = com.example.clubpoker.data.parseCreateClubScheduleResponse(singleJson).schedule
+        assertEquals("maybe", updated.viewerRsvp)
+        assertEquals(3L, updated.inCount)
+        assertEquals(3L, updated.maybeCount)
+
+        val cancelParsed = com.example.clubpoker.data.parseCancelClubScheduleResponse("""{"cancelled":true}""")
+        assertTrue(cancelParsed.cancelled)
+    }
+
+    @Test
+    fun formatTurnAlertCopyHandlesCallCheckAndBounds() {
+        val callCopy = com.example.clubpoker.notifications.TurnAlertNotificationHelper.formatTurnAlertCopy(
+            tableName = "Friday Felt",
+            toCall = 40L,
+            remainingSeconds = 18,
+        )
+        assertEquals("Your Turn \u2022 Friday Felt", callCopy.first)
+        assertEquals("Call 40 \u2022 18s left", callCopy.second)
+
+        val checkCopy = com.example.clubpoker.notifications.TurnAlertNotificationHelper.formatTurnAlertCopy(
+            tableName = "  ",
+            toCall = 0L,
+            remainingSeconds = -5,
+        )
+        assertEquals("Your Turn \u2022 Table", checkCopy.first)
+        assertEquals("Check or Bet \u2022 0s left", checkCopy.second)
+    }
+
+    @Test
+    fun wave3NotificationDeepLinkRouting() {
+        assertEquals(
+            com.example.clubpoker.data.NotificationDeepLinkTarget.OpenTable(42L),
+            com.example.clubpoker.data.resolveNotificationDeepLink("YOUR_TURN", clubId = 7L, tableId = 42L),
+        )
+        assertEquals(
+            com.example.clubpoker.data.NotificationDeepLinkTarget.OpenLobby,
+            com.example.clubpoker.data.resolveNotificationDeepLink("YOUR_TURN", clubId = 7L, tableId = null),
+        )
+        assertEquals(
+            com.example.clubpoker.data.NotificationDeepLinkTarget.OpenClubDetail(9L),
+            com.example.clubpoker.data.resolveNotificationDeepLink("CLUB_GAME_SCHEDULED", clubId = 9L, tableId = null),
+        )
+        assertEquals(
+            com.example.clubpoker.data.NotificationDeepLinkTarget.OpenClubDetail(9L),
+            com.example.clubpoker.data.resolveNotificationDeepLink("CLUB_GAME_REMINDER", clubId = 9L, tableId = null),
+        )
+        assertEquals(
+            com.example.clubpoker.data.NotificationDeepLinkTarget.OpenClubs,
+            com.example.clubpoker.data.resolveNotificationDeepLink("CLUB_GAME_REMINDER", clubId = 0L, tableId = null),
+        )
+    }
 }

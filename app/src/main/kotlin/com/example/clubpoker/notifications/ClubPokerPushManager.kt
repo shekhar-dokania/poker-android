@@ -20,6 +20,7 @@ object ClubPokerPushManager {
     const val CHANNEL_CLUB_GAMES = "club_games"
     const val CHANNEL_CLUB_REQUESTS = "club_requests"
     const val CHANNEL_CLUB_UPDATES = "club_updates"
+    const val CHANNEL_YOUR_TURN = "ace_kicker_your_turn"
 
     const val EXTRA_NOTIF_KIND = "notif_kind"
     const val EXTRA_NOTIF_CLUB_ID = "notif_club_id"
@@ -75,6 +76,13 @@ object ClubPokerPushManager {
             ).apply {
                 description = "Manager role updates, ledger summaries, and hosting credit warnings"
             },
+            NotificationChannel(
+                CHANNEL_YOUR_TURN,
+                "Your Turn Alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "High-priority reminders when it is your turn to act while in the background"
+            },
         )
         channels.forEach { mgr.createNotificationChannel(it) }
     }
@@ -128,7 +136,10 @@ object ClubPokerPushManager {
     }
 
     fun channelIdForKind(kind: String?): String = when (kind) {
+        "YOUR_TURN" -> CHANNEL_YOUR_TURN
         "CLUB_TABLE_STARTED",
+        "CLUB_GAME_SCHEDULED",
+        "CLUB_GAME_REMINDER",
         "TABLE_RESUMED",
         "TABLE_RECOVERED",
         "TOURNAMENT_CREATED",

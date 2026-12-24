@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.NumberFormat
 import java.util.Locale
+import com.example.clubpoker.data.ClubGameSchedule
 import com.example.clubpoker.data.ClubInviteResponse
 import com.example.clubpoker.data.ClubLeaderboardEntry
 import com.example.clubpoker.data.ClubLeaderboardResponse
@@ -137,6 +138,12 @@ fun ClubDetailScreen(
     var clubTables by remember(session.userId, session.serverUrl, club.clubId) {
         mutableStateOf(cachedTables.orEmpty())
     }
+    var clubSchedules by remember(session.userId, session.serverUrl, club.clubId) {
+        mutableStateOf<List<ClubGameSchedule>>(emptyList())
+    }
+    var busyScheduleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showCreateScheduleSheet by remember { mutableStateOf(false) }
+    var creatingSchedule by remember { mutableStateOf(false) }
     var tournamentList by remember(session.userId, session.serverUrl, club.clubId) {
         mutableStateOf(cachedTournaments)
     }
@@ -210,8 +217,10 @@ fun ClubDetailScreen(
             coroutineScope {
                 val tablesDef = async { api.listClubTables(session.serverUrl, session.accessToken, club.clubId) }
                 val settingsDef = async { api.getClubSettings(session.serverUrl, session.accessToken, club.clubId) }
+                val schedulesDef = async { api.getClubSchedules(session.serverUrl, session.accessToken, club.clubId) }
                 val tablesRes = tablesDef.await()
                 val settingsRes = settingsDef.await()
+                val schedulesRes = schedulesDef.await()
 
                 tablesRes
                     .onSuccess { list ->
@@ -226,6 +235,9 @@ fun ClubDetailScreen(
                     clubSettingsLoaded = true
                     ScreenDataCache.putClubSettings(session.serverUrl, session.userId, club.clubId, loaded)
                     loaded.name?.trim()?.takeIf { it.isNotEmpty() }?.let { clubName = it }
+                }
+                schedulesRes.onSuccess { list ->
+                    clubSchedules = list
                 }
             }
             refreshing = false
@@ -676,7 +688,67 @@ fun ClubDetailScreen(
                         }
                     }
 
-            // Filter row OR Multi-select toolbar
+                    if (!selectionMode && club.isActive && (clubSchedules.isNotEmpty() || club.isAdminOrManager)) {
+                        item(key = "upcoming_games_section") {
+                            UpcomingGamesSection(
+                                schedules = clubSchedules,
+                                canManage = club.isAdminOrManager,
+                                busyScheduleIds = busyScheduleIds,
+                                onScheduleGame = { showCreateScheduleSheet = true },
+                                onRsvp = { scheduleId, rsvpStatus ->
+                                    if (scheduleId in busyScheduleIds) return@UpcomingGamesSection
+                                    val previous = clubSchedules
+                                    // Optimistic update for instant feedback
+                                    clubSchedules = clubSchedules.map { item ->
+                                        if (item.id != scheduleId) item else {
+                                            val old = item.viewerRsvp
+                                            item.copy(
+                                                viewerRsvp = rsvpStatus,
+                                                inCount = (item.inCount - (if (old == "in") 1L else 0L) + (if (rsvpStatus == "in") 1L else 0L)).coerceAtLeast(0L),
+                                                maybeCount = (item.maybeCount - (if (old == "maybe") 1L else 0L) + (if (rsvpStatus == "maybe") 1L else 0L)).coerceAtLeast(0L),
+                                                outCount = (item.outCount - (if (old == "out") 1L else 0L) + (if (rsvpStatus == "out") 1L else 0L)).coerceAtLeast(0L),
+                                            )
+                                        }
+                                    }
+                                    busyScheduleIds = busyScheduleIds + scheduleId
+                                    scope.launch {
+                                        api.rsvpClubSchedule(
+                                            serverUrl = session.serverUrl,
+                                            token = session.accessToken,
+                                            clubId = club.clubId,
+                                            scheduleId = scheduleId,
+                                            status = rsvpStatus,
+                                        ).onSuccess { updated ->
+                                            clubSchedules = clubSchedules.map { if (it.id == updated.id) updated else it }
+                                        }.onFailure { err ->
+                                            clubSchedules = previous
+                                            errorMessage = err.userFriendlyMessage("Failed to update RSVP")
+                                        }
+                                        busyScheduleIds = busyScheduleIds - scheduleId
+                                    }
+                                },
+                                onCancel = { scheduleId ->
+                                    if (scheduleId in busyScheduleIds) return@UpcomingGamesSection
+                                    busyScheduleIds = busyScheduleIds + scheduleId
+                                    scope.launch {
+                                        api.deleteClubSchedule(
+                                            serverUrl = session.serverUrl,
+                                            token = session.accessToken,
+                                            clubId = club.clubId,
+                                            scheduleId = scheduleId,
+                                        ).onSuccess {
+                                            clubSchedules = clubSchedules.filterNot { it.id == scheduleId }
+                                        }.onFailure { err ->
+                                            errorMessage = err.userFriendlyMessage("Failed to cancel scheduled game")
+                                        }
+                                        busyScheduleIds = busyScheduleIds - scheduleId
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    // Filter row OR Multi-select toolbar
             item {
                 if (selectionMode) {
                     Column(
@@ -1127,6 +1199,32 @@ fun ClubDetailScreen(
                 showLaunchSheet = false
                 onOpenTable(tableId, tableName)
             },
+        )
+    }
+
+    if (showCreateScheduleSheet && club.isAdminOrManager) {
+        CreateClubScheduleSheet(
+            clubName = clubName,
+            isSubmitting = creatingSchedule,
+            onSubmit = { req ->
+                creatingSchedule = true
+                errorMessage = null
+                scope.launch {
+                    api.createClubSchedule(
+                        serverUrl = session.serverUrl,
+                        token = session.accessToken,
+                        clubId = club.clubId,
+                        request = req,
+                    ).onSuccess { created ->
+                        clubSchedules = (listOf(created) + clubSchedules).sortedBy { it.scheduledStartMs }
+                        showCreateScheduleSheet = false
+                    }.onFailure { err ->
+                        errorMessage = err.userFriendlyMessage("Failed to schedule game")
+                    }
+                    creatingSchedule = false
+                }
+            },
+            onDismiss = { if (!creatingSchedule) showCreateScheduleSheet = false },
         )
     }
 

@@ -978,7 +978,8 @@ private fun PrefToggleRow(
 
 private fun iconForNotificationKind(kind: String): ImageVector = when {
     kind.startsWith("TOURNAMENT_") -> Icons.Default.EmojiEvents
-    kind == "CLUB_TABLE_STARTED" || kind == "TABLE_RESUMED" || kind == "TABLE_RECOVERED" -> Icons.Default.Casino
+    kind == "CLUB_TABLE_STARTED" || kind == "TABLE_RESUMED" || kind == "TABLE_RECOVERED" ||
+        kind == "YOUR_TURN" || kind == "CLUB_GAME_SCHEDULED" || kind == "CLUB_GAME_REMINDER" -> Icons.Default.Casino
     kind == "CLUB_JOIN_REQUEST" || kind == "CLUB_JOIN_DECISION" ||
         kind == "TABLE_BUYIN_REQUEST" || kind == "TABLE_BUYIN_DECISION" -> Icons.Default.GroupAdd
     kind == "CLUB_ROLE_CHANGED" -> Icons.Default.ManageAccounts

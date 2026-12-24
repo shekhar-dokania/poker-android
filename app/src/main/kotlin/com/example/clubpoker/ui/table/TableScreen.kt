@@ -182,6 +182,7 @@ import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.WsDisconnectKind
 import com.example.clubpoker.domain.PokerHandEvaluator
+import com.example.clubpoker.notifications.TurnAlertNotificationHelper
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.FloorCommand
 import com.example.clubpoker.proto.SeatStatus
@@ -259,11 +260,22 @@ fun TableScreen(
     // Reconnect / resync WebSocket immediately when returning from background or screen lock
     val lifecycleOwner = LocalLifecycleOwner.current
     var wasBackgrounded by remember { mutableStateOf(false) }
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel) {
+    var isAppBackgrounded by remember { mutableStateOf(false) }
+    var lastAlertedTurnKey by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    val alertTableId = state.numericTableId ?: state.tableIdOrCode.toLongOrNull() ?: 0L
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel, context, alertTableId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> wasBackgrounded = true
+                Lifecycle.Event.ON_PAUSE -> isAppBackgrounded = true
+                Lifecycle.Event.ON_STOP -> {
+                    wasBackgrounded = true
+                    isAppBackgrounded = true
+                }
                 Lifecycle.Event.ON_RESUME -> {
+                    isAppBackgrounded = false
+                    if (alertTableId > 0L) {
+                        TurnAlertNotificationHelper.cancelTurnAlert(context, alertTableId)
+                    }
                     if (wasBackgrounded) {
                         wasBackgrounded = false
                         viewModel.onAppResumed()
@@ -275,6 +287,42 @@ fun TableScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            if (alertTableId > 0L) {
+                TurnAlertNotificationHelper.cancelTurnAlert(context, alertTableId)
+            }
+        }
+    }
+
+    // Background "Your Turn" high-priority local alert (fires once per turnToken)
+    androidx.compose.runtime.LaunchedEffect(
+        isAppBackgrounded,
+        state.isHeroTurn,
+        state.turnToken,
+        state.tableTerminated,
+        state.isPaused,
+        alertTableId,
+    ) {
+        if (alertTableId <= 0L) return@LaunchedEffect
+        val turnKey = alertTableId to state.turnToken
+        if (isAppBackgrounded && state.isHeroTurn && !state.tableTerminated && !state.isPaused) {
+            if (lastAlertedTurnKey != turnKey) {
+                lastAlertedTurnKey = turnKey
+                val heroStreetBet = state.heroSeat?.streetBet ?: 0L
+                val toCall = (state.currentBet - heroStreetBet).coerceAtLeast(0L)
+                val remainingSeconds = ((state.turnRemainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                TurnAlertNotificationHelper.showTurnAlert(
+                    context = context,
+                    tableId = alertTableId,
+                    tableName = state.tableName,
+                    toCall = toCall,
+                    remainingSeconds = remainingSeconds,
+                )
+            }
+        } else {
+            TurnAlertNotificationHelper.cancelTurnAlert(context, alertTableId)
+            if (!state.isHeroTurn || state.tableTerminated) {
+                lastAlertedTurnKey = null
+            }
         }
     }
 

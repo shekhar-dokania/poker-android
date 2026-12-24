@@ -268,6 +268,17 @@ fun resolveNotificationDeepLink(
     } else {
         NotificationDeepLinkTarget.OpenClubs
     }
+    "YOUR_TURN" -> if (tableId != null && tableId > 0L) {
+        NotificationDeepLinkTarget.OpenTable(tableId)
+    } else {
+        NotificationDeepLinkTarget.OpenLobby
+    }
+    "CLUB_GAME_SCHEDULED",
+    "CLUB_GAME_REMINDER", -> if (clubId != null && clubId > 0L) {
+        NotificationDeepLinkTarget.OpenClubDetail(clubId)
+    } else {
+        NotificationDeepLinkTarget.OpenClubs
+    }
     "LOW_HOSTING_CREDITS" -> NotificationDeepLinkTarget.OpenBilling
     "CLUB_MEMBER_REMOVED" -> NotificationDeepLinkTarget.OpenClubs
     else -> NotificationDeepLinkTarget.OpenLobby
@@ -3643,3 +3654,97 @@ fun formatStatsTierLabel(tier: String): String = when (tier.lowercase(Locale.US)
     "google_sub" -> "Google Play Pro"
     else -> "Free"
 }
+
+// ---------------------------------------------------------------------------
+// UX Delight Wave 3: Club Upcoming Games & RSVP Models
+// ---------------------------------------------------------------------------
+
+data class ClubGameSchedule(
+    val id: Long,
+    val clubId: Long,
+    val title: String,
+    val variant: String = "NLH",
+    val smallBlind: Long = 1L,
+    val bigBlind: Long = 2L,
+    val maxSeats: Int = 9,
+    val scheduledStartMs: Long = 0L,
+    val recurrence: String = "once",
+    val inCount: Long = 0L,
+    val maybeCount: Long = 0L,
+    val outCount: Long = 0L,
+    val viewerRsvp: String? = null,
+    val canManage: Boolean = false,
+) {
+    val isWeekly: Boolean get() = recurrence.equals("weekly", ignoreCase = true)
+}
+
+data class ClubSchedulesResponse(
+    val schedules: List<ClubGameSchedule> = emptyList(),
+)
+
+data class CreateClubScheduleRequest(
+    val title: String,
+    val variant: String,
+    val smallBlind: Long,
+    val bigBlind: Long,
+    val maxSeats: Int,
+    val scheduledStartMs: Long,
+    val recurrence: String = "once",
+)
+
+data class CreateClubScheduleResponse(
+    val schedule: ClubGameSchedule,
+)
+
+data class ClubScheduleRsvpRequest(
+    val status: String,
+)
+
+data class CancelClubScheduleResponse(
+    val cancelled: Boolean = false,
+)
+
+fun parseClubGameSchedule(obj: Map<String, Any?>): ClubGameSchedule = ClubGameSchedule(
+    id = obj.optLongOrNull("id") ?: 0L,
+    clubId = obj.optLongOrNull("club_id") ?: 0L,
+    title = obj.optString("title", "Club Game"),
+    variant = obj.optString("variant", "NLH").uppercase(Locale.US),
+    smallBlind = obj.optLongOrNull("small_blind") ?: 1L,
+    bigBlind = obj.optLongOrNull("big_blind") ?: 2L,
+    maxSeats = (obj.optIntOrNull("max_seats") ?: 9).coerceIn(2, 10),
+    scheduledStartMs = obj.optLongOrNull("scheduled_start_ms") ?: 0L,
+    recurrence = obj.optString("recurrence", "once").lowercase(Locale.US),
+    inCount = (obj.optLongOrNull("in_count") ?: 0L).coerceAtLeast(0L),
+    maybeCount = (obj.optLongOrNull("maybe_count") ?: 0L).coerceAtLeast(0L),
+    outCount = (obj.optLongOrNull("out_count") ?: 0L).coerceAtLeast(0L),
+    viewerRsvp = obj.optStringOrNull("viewer_rsvp")?.lowercase(Locale.US)?.takeIf {
+        it == "in" || it == "maybe" || it == "out"
+    },
+    canManage = obj.optBool("can_manage", false),
+)
+
+fun parseClubSchedulesResponse(json: String): ClubSchedulesResponse {
+    val obj = MiniJson.parseObject(json)
+    return ClubSchedulesResponse(
+        schedules = obj.optObjList("schedules").map(::parseClubGameSchedule),
+    )
+}
+
+fun parseCreateClubScheduleResponse(json: String): CreateClubScheduleResponse {
+    val obj = MiniJson.parseObject(json)
+    val schedObj = obj.optObjOrNull("schedule") ?: obj
+    return CreateClubScheduleResponse(schedule = parseClubGameSchedule(schedObj))
+}
+
+fun parseCancelClubScheduleResponse(json: String): CancelClubScheduleResponse {
+    val obj = MiniJson.parseObject(json)
+    return CancelClubScheduleResponse(cancelled = obj.optBool("cancelled", false))
+}
+
+fun formatScheduleTime(scheduledStartMs: Long, locale: Locale = Locale.getDefault()): String {
+    if (scheduledStartMs <= 0L) return "TBD"
+    return SimpleDateFormat("EEE h:mm a", locale).format(Date(scheduledStartMs))
+}
+
+fun formatScheduleSubtitle(schedule: ClubGameSchedule): String =
+    "${schedule.variant} · ${schedule.smallBlind}/${schedule.bigBlind} Play Chips · ${schedule.maxSeats}-max"

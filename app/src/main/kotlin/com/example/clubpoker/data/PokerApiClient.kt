@@ -3345,4 +3345,97 @@ class PokerApiClient(
         },
         parseResponse = { _, body -> parseUpsertNoteResponse(MiniJson.parseObject(body)) },
     )
+
+    // ---------------------------------------------------------------------------
+    // UX Delight Wave 3: Club Upcoming Games & RSVP APIs
+    // ---------------------------------------------------------------------------
+
+    suspend fun getClubSchedules(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+    ): Result<List<ClubGameSchedule>> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/schedules")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseClubSchedulesResponse(body).schedules },
+    ).recoverCatching { err ->
+        if (err is ApiHttpException && err.statusCode == 404) {
+            emptyList()
+        } else {
+            throw err
+        }
+    }
+
+    suspend fun createClubSchedule(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        request: CreateClubScheduleRequest,
+    ): Result<ClubGameSchedule> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val fields = linkedMapOf<String, Any?>(
+                "title" to request.title.trim(),
+                "variant" to request.variant.trim().uppercase(Locale.US),
+                "small_blind" to request.smallBlind,
+                "big_blind" to request.bigBlind,
+                "max_seats" to request.maxSeats,
+                "scheduled_start_ms" to request.scheduledStartMs,
+                "recurrence" to request.recurrence.trim().lowercase(Locale.US),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/schedules")
+                .header("Authorization", "Bearer $jwt")
+                .post(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseCreateClubScheduleResponse(body).schedule },
+    )
+
+    suspend fun rsvpClubSchedule(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        scheduleId: Long,
+        status: String,
+    ): Result<ClubGameSchedule> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val req = ClubScheduleRsvpRequest(status = status.trim().lowercase(Locale.US))
+            val fields = linkedMapOf<String, Any?>("status" to req.status)
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/schedules/$scheduleId/rsvp")
+                .header("Authorization", "Bearer $jwt")
+                .post(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseCreateClubScheduleResponse(body).schedule },
+    )
+
+    suspend fun deleteClubSchedule(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        scheduleId: Long,
+    ): Result<Boolean> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/schedules/$scheduleId")
+                .header("Authorization", "Bearer $jwt")
+                .delete()
+                .build()
+        },
+        parseResponse = { _, body -> parseCancelClubScheduleResponse(body).cancelled },
+    )
 }
