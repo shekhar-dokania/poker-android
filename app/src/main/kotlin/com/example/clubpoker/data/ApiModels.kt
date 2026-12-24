@@ -3872,6 +3872,30 @@ val CURATED_POKER_TIMEZONES: List<PokerTimeZoneOption> = listOf(
     PokerTimeZoneOption("UTC", "UTC", "Coordinated Universal Time"),
 )
 
+private val TZ_REGION_ALIASES: Map<String, String> = mapOf(
+    "US" to "usa america us",
+    "GB" to "uk britain england",
+    "AE" to "uae emirates",
+    "KR" to "korea",
+    "NL" to "holland",
+    "HK" to "hong kong",
+)
+
+private val timeZoneCountryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+/** Lowercased country name + aliases for [tzId] (e.g. "india" for Asia/Kolkata) so country search works. */
+fun timeZoneCountryKeywords(tzId: String): String = timeZoneCountryCache.getOrPut(tzId) {
+    runCatching {
+        val region = android.icu.util.TimeZone.getRegion(tzId)
+        if (region.isNullOrBlank() || region == "001" || region == "ZZ") {
+            ""
+        } else {
+            val country = Locale("", region).getDisplayCountry(Locale.ENGLISH)
+            "${country.lowercase(Locale.US)} ${TZ_REGION_ALIASES[region].orEmpty()}".trim()
+        }
+    }.getOrDefault("")
+}
+
 data class SmartEventTime(
     val primaryLocalLabel: String,
     val countdownLabel: String?,

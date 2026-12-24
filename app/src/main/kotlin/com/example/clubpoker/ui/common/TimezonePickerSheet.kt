@@ -49,6 +49,7 @@ import com.example.clubpoker.data.PokerTimeZoneOption
 import com.example.clubpoker.data.formatShortTzAbbrev
 import com.example.clubpoker.data.formatUtcOffset
 import com.example.clubpoker.data.friendlyTimeZoneCityLabel
+import com.example.clubpoker.data.timeZoneCountryKeywords
 import com.example.clubpoker.ui.theme.PokerColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -121,6 +122,7 @@ fun TimezonePickerSheet(
                 val offset = formatUtcOffset(tz, referenceTimeMs).lowercase(Locale.US)
                 val abbrev = formatShortTzAbbrev(tz, referenceTimeMs).lowercase(Locale.US)
                 opt.id.lowercase(Locale.US).contains(trimmed) ||
+                    timeZoneCountryKeywords(opt.id).contains(trimmed) ||
                     opt.cityLabel.lowercase(Locale.US).contains(trimmed) ||
                     opt.regionHint.lowercase(Locale.US).contains(trimmed) ||
                     offset.contains(trimmed) ||
@@ -161,7 +163,7 @@ fun TimezonePickerSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it.take(48) },
-                placeholder = { Text("Search city, PST, IST, UTC+7...") },
+                placeholder = { Text("Search country, city, IST, UTC+5...") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Search,
