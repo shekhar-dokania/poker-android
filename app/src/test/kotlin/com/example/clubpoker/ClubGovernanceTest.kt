@@ -163,6 +163,10 @@ class ClubGovernanceTest {
             resolveNotificationDeepLink("TABLE_RESUMED", 7L, 99L),
         )
         assertEquals(
+            NotificationDeepLinkTarget.OpenTable(1234L),
+            resolveNotificationDeepLink("TABLE_RESUMED", null, 1234L),
+        )
+        assertEquals(
             NotificationDeepLinkTarget.OpenTable(99L),
             resolveNotificationDeepLink("TABLE_BUYIN_REQUEST", 7L, 99L),
         )

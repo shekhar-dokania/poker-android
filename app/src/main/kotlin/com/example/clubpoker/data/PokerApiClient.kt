@@ -37,6 +37,7 @@ class ApiHttpException(
     val statusCode: Int,
     val errorCode: String?,
     message: String,
+    val suggestions: List<String> = emptyList(),
 ) : IllegalStateException(message)
 
 private val HTTP_PREFIX_REGEX = Regex("""^HTTP\s+\d+(?:\s*\([^)]*\))?:?\s*""", RegexOption.IGNORE_CASE)
@@ -83,6 +84,10 @@ fun formatUserFriendlyError(
             "account_suspended" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Your account has been suspended."
             "tournaments_disabled" -> return "Club tournaments are not currently enabled."
             "stats_disabled" -> return "Table Intel & Smart HUD is currently disabled."
+            "display_name_taken" -> return "That player name is already taken. Try one of the suggestions below."
+            "display_name_reserved" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "That player name is reserved. Please pick another name."
+            "display_name_cooldown" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "You can change your player name once every 30 days."
+            "seated_at_active_table" -> return "Stand up from your active table before changing your player name."
             "pro_required" -> return "Upgrade to Table Intel Pro to unlock this feature."
             "not_found" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped) && !stripped.equals("not found", ignoreCase = true)) stripped else "This item could not be found."
         }
@@ -335,7 +340,9 @@ class PokerApiClient(
     private fun parseHttpError(code: Int, body: String): ApiHttpException {
         val trimmed = body.trim()
         val parsed = runCatching { MiniJson.parseObject(trimmed) }.getOrNull()
-        val errCode = parsed?.optStringOrNull("error")?.trim()
+        val errCode = parsed?.optStringOrNull("code")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsed?.optStringOrNull("error")?.trim()
+        val suggestions = parsed?.optStringList("suggestions").orEmpty()
         val msg = if (parsed != null) {
             val message = parsed.optStringOrNull("message")?.trim()
             if (!message.isNullOrBlank()) {
@@ -348,7 +355,12 @@ class PokerApiClient(
         } else {
             if (trimmed.isNotBlank()) "HTTP $code: $trimmed" else "HTTP $code"
         }
-        return ApiHttpException(statusCode = code, errorCode = errCode, message = msg)
+        return ApiHttpException(
+            statusCode = code,
+            errorCode = errCode,
+            message = msg,
+            suggestions = suggestions,
+        )
     }
 
     private suspend inline fun <T> executeAuthenticated(
@@ -1978,11 +1990,59 @@ class PokerApiClient(
                 potTotal = obj.optLongOrNull("pot_total") ?: 0L,
                 seatedPlayers = obj.optIntOrNull("seated_players") ?: 0,
                 canTerminate = obj.optBool("can_terminate", false),
+                canManageFloor = if (obj.containsKey("can_manage_floor") && obj["can_manage_floor"] != null) {
+                    obj.optBool("can_manage_floor", false)
+                } else {
+                    null
+                },
+                canManageCoHosts = obj.optBool("can_manage_co_hosts", false),
+                coHostUserIds = obj.optLongList("co_host_user_ids"),
                 isQuickSeat = obj.optBool("is_quick_seat", false),
                 tournamentId = obj.optLongOrNull("tournament_id"),
                 tournamentName = obj.optStringOrNull("tournament_name"),
                 isTournamentMode = obj.optBool("is_tournament_mode", false),
             )
+        },
+    )
+
+    suspend fun addTableCoHost(
+        baseUrl: String,
+        authJwt: String,
+        tableIdOrCode: String,
+        userId: Long,
+    ): Result<List<Long>> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(MiniJson.objOf("user_id" to userId))
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/co-hosts")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            MiniJson.parseObject(body).optLongList("co_host_user_ids")
+        },
+    )
+
+    suspend fun removeTableCoHost(
+        baseUrl: String,
+        authJwt: String,
+        tableIdOrCode: String,
+        userId: Long,
+    ): Result<List<Long>> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/co-hosts/$userId")
+                .header("Authorization", "Bearer $jwt")
+                .delete()
+                .build()
+        },
+        parseResponse = { _, body ->
+            MiniJson.parseObject(body).optLongList("co_host_user_ids")
         },
     )
 
@@ -2384,6 +2444,34 @@ class PokerApiClient(
             parseResponse = { _, _ -> Unit },
         )
 
+    private fun parseHandSummaryItem(
+        h: Map<String, Any?>,
+        tableCreatedAtMs: Long? = null,
+        tableTerminatedAtMs: Long? = null,
+    ): HandSummaryItem = HandSummaryItem(
+        handId = h.reqLong("hand_id"),
+        handNumber = h.optLongOrNull("hand_number") ?: 0L,
+        timestampMs = h.optLongOrNull("timestamp_ms") ?: 0L,
+        totalPot = h.optLongOrNull("total_pot") ?: 0L,
+        viewerNetDelta = h.optLongOrNull("viewer_net_delta"),
+        wentToShowdown = h.optBool("went_to_showdown", false),
+        hasRabbitHunt = h.optBool("has_rabbit_hunt", false),
+        bookmarked = h.optBool("bookmarked", false),
+        variant = h.optStringOrNull("variant").orEmpty(),
+        smallBlind = h.optLongOrNull("small_blind") ?: 0L,
+        bigBlind = h.optLongOrNull("big_blind") ?: 0L,
+        winnerNames = h.optStringList("winner_names").map { formatPlayerDisplayName(it) },
+        winningHand = h.optStringOrNull("winning_hand").orEmpty(),
+        boardA = h.optIntList("board_a"),
+        viewerHoleCards = h.optNullableIntList("viewer_hole_cards"),
+        tableCreatedAtMs = tableCreatedAtMs,
+        tableTerminatedAtMs = tableTerminatedAtMs,
+        tableId = h.optLongOrNull("table_id") ?: 0L,
+        clubId = h.optLongOrNull("club_id")?.takeIf { it > 0L },
+        tableName = h.optStringOrNull("table_name").orEmpty(),
+        clubName = h.optStringOrNull("club_name").orEmpty(),
+    )
+
     suspend fun listTableHands(
         serverUrl: String,
         token: String,
@@ -2405,26 +2493,72 @@ class PokerApiClient(
             val tableCreatedAtMs = obj.optLongOrNull("table_created_at_ms")
             val tableTerminatedAtMs = obj.optLongOrNull("table_terminated_at_ms")
             obj.optObjList("hands").map { h ->
-                HandSummaryItem(
-                    handId = h.reqLong("hand_id"),
-                    handNumber = h.optLongOrNull("hand_number") ?: 0L,
-                    timestampMs = h.optLongOrNull("timestamp_ms") ?: 0L,
-                    totalPot = h.optLongOrNull("total_pot") ?: 0L,
-                    viewerNetDelta = h.optLongOrNull("viewer_net_delta"),
-                    wentToShowdown = h.optBool("went_to_showdown", false),
-                    hasRabbitHunt = h.optBool("has_rabbit_hunt", false),
-                    bookmarked = h.optBool("bookmarked", false),
-                    variant = h.optStringOrNull("variant").orEmpty(),
-                    smallBlind = h.optLongOrNull("small_blind") ?: 0L,
-                    bigBlind = h.optLongOrNull("big_blind") ?: 0L,
-                    winnerNames = h.optStringList("winner_names").map { formatPlayerDisplayName(it) },
-                    winningHand = h.optStringOrNull("winning_hand").orEmpty(),
-                    boardA = h.optIntList("board_a"),
-                    viewerHoleCards = h.optNullableIntList("viewer_hole_cards"),
+                parseHandSummaryItem(
+                    h = h,
                     tableCreatedAtMs = tableCreatedAtMs,
                     tableTerminatedAtMs = tableTerminatedAtMs,
                 )
             }
+        },
+    )
+
+    suspend fun listBookmarkedHands(
+        serverUrl: String,
+        token: String,
+    ): Result<BookmarkedHandsResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/hands/bookmarks")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            BookmarkedHandsResponse(
+                hands = obj.optObjList("hands").map { h -> parseHandSummaryItem(h) },
+                limit = obj.optIntOrNull("limit") ?: 50,
+            )
+        },
+    )
+
+    suspend fun bookmarkHand(
+        serverUrl: String,
+        token: String,
+        handId: Long,
+    ): Result<Boolean> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/hands/$handId/bookmark")
+                .header("Authorization", "Bearer $jwt")
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            if (body.isBlank()) true else MiniJson.parseObject(body).optBool("bookmarked", true)
+        },
+    )
+
+    suspend fun unbookmarkHand(
+        serverUrl: String,
+        token: String,
+        handId: Long,
+    ): Result<Boolean> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/hands/$handId/bookmark")
+                .header("Authorization", "Bearer $jwt")
+                .delete()
+                .build()
+        },
+        parseResponse = { _, body ->
+            if (body.isBlank()) false else MiniJson.parseObject(body).optBool("bookmarked", false)
         },
     )
 
@@ -2521,6 +2655,7 @@ class PokerApiClient(
                     null
                 }
             },
+            bookmarked = obj.optBool("bookmarked", false),
         )
     }
 
@@ -3437,5 +3572,92 @@ class PokerApiClient(
                 .build()
         },
         parseResponse = { _, body -> parseCancelClubScheduleResponse(body).cancelled },
+    )
+
+    suspend fun checkDisplayNameAvailability(
+        serverUrl: String,
+        token: String,
+        name: String,
+    ): Result<DisplayNameCheckResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val encoded = encodeSegment(name)
+            Request.Builder()
+                .url("$root/v1/users/me/display-name/check?name=$encoded")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            DisplayNameCheckResponse(
+                available = obj.optBool("available", false),
+                normalized = obj.optString("normalized", ""),
+                reason = obj.optStringOrNull("reason")?.takeIf { it.isNotBlank() },
+                suggestions = obj.optStringList("suggestions"),
+            )
+        },
+    )
+
+    suspend fun getScheduleByInvite(
+        serverUrl: String,
+        token: String,
+        inviteCode: String,
+    ): Result<ScheduleInviteDetailResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val code = encodeSegment(inviteCode.trim().uppercase(Locale.US))
+            Request.Builder()
+                .url("$root/v1/schedules/invite/$code")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val schedObj = obj.optObjOrNull("schedule") ?: obj
+            ScheduleInviteDetailResponse(
+                schedule = parseClubGameSchedule(schedObj),
+                clubId = obj.optLongOrNull("club_id") ?: schedObj.optLongOrNull("club_id") ?: 0L,
+                clubName = obj.optString("club_name", "Ace Kicker Club"),
+                clubMembershipStatus = obj.optString("club_membership_status", "none"),
+                autoApproveJoinRequests = obj.optBool("auto_approve_join_requests", false),
+                inviteUrl = obj.optStringOrNull("invite_url")?.takeIf { it.isNotBlank() },
+            )
+        },
+    )
+
+    suspend fun rsvpScheduleByInvite(
+        serverUrl: String,
+        token: String,
+        inviteCode: String,
+        status: String,
+    ): Result<ScheduleInviteRsvpResponse> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val code = encodeSegment(inviteCode.trim().uppercase(Locale.US))
+            val fields = linkedMapOf<String, Any?>("status" to status.trim().lowercase(Locale.US))
+            Request.Builder()
+                .url("$root/v1/schedules/invite/$code/rsvp")
+                .header("Authorization", "Bearer $jwt")
+                .post(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            val schedObj = obj.optObjOrNull("schedule") ?: obj
+            ScheduleInviteRsvpResponse(
+                schedule = parseClubGameSchedule(schedObj),
+                clubId = obj.optLongOrNull("club_id") ?: schedObj.optLongOrNull("club_id") ?: 0L,
+                clubName = obj.optString("club_name", "Ace Kicker Club"),
+                clubMembershipStatus = obj.optString("club_membership_status", "none"),
+                joinedClub = obj.optBool("joined_club", false),
+                clubJoinPending = obj.optBool("club_join_pending", false),
+                inviteUrl = obj.optStringOrNull("invite_url")?.takeIf { it.isNotBlank() },
+            )
+        },
     )
 }

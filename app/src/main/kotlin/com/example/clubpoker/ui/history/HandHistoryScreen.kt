@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,10 +66,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.BookmarkedHandsResponse
 import com.example.clubpoker.data.HandReplayView
 import com.example.clubpoker.data.HandSummaryItem
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserPreferencesStore
@@ -297,7 +301,45 @@ fun HandHistoryScreen(
     }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var shareHandId by remember { mutableStateOf<Long?>(null) }
+    var bookmarkingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showFairDealGuide by remember { mutableStateOf(false) }
+
+    fun toggleBookmark(item: HandSummaryItem) {
+        if (item.handId <= 0L || item.handId in bookmarkingIds) return
+        val nextBookmarked = !item.bookmarked
+        bookmarkingIds = bookmarkingIds + item.handId
+        errorMessage = null
+        val optimistic = hands.map { if (it.handId == item.handId) it.copy(bookmarked = nextBookmarked) else it }
+        hands = optimistic
+        ScreenDataCache.putTableHands(session.serverUrl, session.userId, tableIdOrCode, optimistic)
+        ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, nextBookmarked)
+        scope.launch {
+            val res = if (nextBookmarked) {
+                api.bookmarkHand(session.serverUrl, session.accessToken, item.handId)
+            } else {
+                api.unbookmarkHand(session.serverUrl, session.accessToken, item.handId)
+            }
+            res.onSuccess { confirmed ->
+                val updated = hands.map { if (it.handId == item.handId) it.copy(bookmarked = confirmed) else it }
+                hands = updated
+                ScreenDataCache.putTableHands(session.serverUrl, session.userId, tableIdOrCode, updated)
+                ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, confirmed)
+            }.onFailure { err ->
+                val reverted = hands.map { if (it.handId == item.handId) it.copy(bookmarked = item.bookmarked) else it }
+                hands = reverted
+                ScreenDataCache.putTableHands(session.serverUrl, session.userId, tableIdOrCode, reverted)
+                ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, item.bookmarked)
+                errorMessage = err.userFriendlyMessage(
+                    if (nextBookmarked) {
+                        "Couldn't save hand (limit reached or unavailable)."
+                    } else {
+                        "Couldn't remove saved hand."
+                    },
+                )
+            }
+            bookmarkingIds = bookmarkingIds - item.handId
+        }
+    }
 
     fun loadFirstPage() {
         scope.launch {
@@ -520,7 +562,9 @@ fun HandHistoryScreen(
                             item = item,
                             selected = false,
                             fourColorDeck = fourColorDeck,
+                            bookmarkBusy = item.handId in bookmarkingIds,
                             onSelect = { onOpenReplay(item.handId) },
+                            onToggleBookmark = { toggleBookmark(item) },
                             onShare = { shareHandId = item.handId },
                             onOpenReplay = { onOpenReplay(item.handId) },
                         )
@@ -582,13 +626,252 @@ fun HandHistoryScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SavedHandsScreen(
+    api: PokerApiClient,
+    session: UserSession,
+    bottomOverlayPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    onOpenReplay: (handId: Long) -> Unit,
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val fourColorDeck = remember(context) { UserPreferencesStore(context).loadDisplayPrefs().fourColorDeck }
+
+    val cached = remember(session.userId, session.serverUrl) {
+        ScreenDataCache.getBookmarkedHands(session.serverUrl, session.userId)
+    }
+    var hands by remember(session.userId, session.serverUrl) { mutableStateOf(cached?.hands.orEmpty()) }
+    var limit by remember(session.userId, session.serverUrl) { mutableStateOf(cached?.limit ?: 50) }
+    var loadingInitial by remember(session.userId, session.serverUrl) { mutableStateOf(cached == null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var shareHandId by remember { mutableStateOf<Long?>(null) }
+    var removingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    fun loadSavedHands(isPullRefresh: Boolean = false) {
+        scope.launch {
+            if (isPullRefresh) {
+                refreshing = true
+            } else if (hands.isEmpty()) {
+                loadingInitial = true
+            }
+            errorMessage = null
+            api.listBookmarkedHands(session.serverUrl, session.accessToken)
+                .onSuccess { resp ->
+                    hands = resp.hands
+                    limit = resp.limit.coerceAtLeast(1)
+                    ScreenDataCache.putBookmarkedHands(session.serverUrl, session.userId, resp)
+                }
+                .onFailure { err ->
+                    errorMessage = err.userFriendlyMessage("Failed to load saved hands")
+                }
+            loadingInitial = false
+            refreshing = false
+        }
+    }
+
+    fun removeBookmark(item: HandSummaryItem) {
+        if (item.handId <= 0L || item.handId in removingIds) return
+        val prevHands = hands
+        val prevLimit = limit
+        removingIds = removingIds + item.handId
+        errorMessage = null
+        val optimistic = hands.filterNot { it.handId == item.handId }
+        hands = optimistic
+        ScreenDataCache.putBookmarkedHands(session.serverUrl, session.userId, BookmarkedHandsResponse(optimistic, prevLimit))
+        ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, false)
+        scope.launch {
+            api.unbookmarkHand(session.serverUrl, session.accessToken, item.handId)
+                .onSuccess { confirmed ->
+                    if (confirmed) {
+                        hands = prevHands
+                        ScreenDataCache.putBookmarkedHands(session.serverUrl, session.userId, BookmarkedHandsResponse(prevHands, prevLimit))
+                        ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, true)
+                    } else {
+                        ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, false)
+                    }
+                }
+                .onFailure { err ->
+                    hands = prevHands
+                    ScreenDataCache.putBookmarkedHands(session.serverUrl, session.userId, BookmarkedHandsResponse(prevHands, prevLimit))
+                    ScreenDataCache.updateHandBookmarked(session.serverUrl, session.userId, item.handId, true)
+                    errorMessage = err.userFriendlyMessage("Couldn't remove saved hand.")
+                }
+            removingIds = removingIds - item.handId
+        }
+    }
+
+    LaunchedEffect(session.userId, session.serverUrl) {
+        loadSavedHands()
+    }
+
+    Scaffold(
+        containerColor = PokerColors.DeepBg,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = PokerColors.TextPrimary,
+                        )
+                    }
+                },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Saved Hands",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.Gold.copy(alpha = 0.16f))
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("saved_hands_count_pill"),
+                        ) {
+                            Text(
+                                text = "${hands.size} / $limit",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = PokerColors.Gold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    ActiveServerTag(
+                        serverUrl = session.serverUrl,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    IconButton(onClick = { loadSavedHands(isPullRefresh = true) }, enabled = !loadingInitial && !refreshing) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh",
+                            tint = PokerColors.TextMuted,
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { loadSavedHands(isPullRefresh = true) },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                com.example.clubpoker.ui.common.TopMessageBanner(
+                    message = errorMessage,
+                    tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                    maxWidth = 720.dp,
+                    actionLabel = "Retry",
+                    onAction = { loadSavedHands() },
+                    onDismiss = { errorMessage = null },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                        .weight(1f)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item { Spacer(modifier = Modifier.height(6.dp)) }
+
+                    if (loadingInitial && hands.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 40.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                DelayedLoadingSpinner(visible = true)
+                            }
+                        }
+                    } else if (hands.isEmpty() && !errorMessage.isNullOrBlank()) {
+                        item {
+                            PokerStateCard(
+                                kind = ScreenStateKind.ERROR,
+                                title = "Couldn't Load Saved Hands",
+                                message = errorMessage!!,
+                                retryLabel = "Retry",
+                                onRetry = { loadSavedHands() },
+                            )
+                        }
+                    } else if (hands.isEmpty()) {
+                        item {
+                            PokerStateCard(
+                                kind = ScreenStateKind.EMPTY,
+                                title = "No Saved Hands Yet",
+                                message = "Tap the bookmark icon on any Hand Replay or table Hand History to save up to $limit hands across all your clubs.",
+                            )
+                        }
+                    } else {
+                        items(hands, key = { it.handId }) { item ->
+                            HandSummaryCard(
+                                item = item,
+                                selected = false,
+                                fourColorDeck = fourColorDeck,
+                                showContextSubtitle = true,
+                                showBookmarkedBadge = false,
+                                bookmarkBusy = item.handId in removingIds,
+                                onSelect = { onOpenReplay(item.handId) },
+                                onToggleBookmark = { removeBookmark(item) },
+                                onShare = { shareHandId = item.handId },
+                                onOpenReplay = { onOpenReplay(item.handId) },
+                            )
+                        }
+                    }
+
+                    item { Spacer(modifier = Modifier.height(24.dp + bottomOverlayPadding)) }
+                }
+            }
+        }
+    }
+
+    val pendingShareId = shareHandId
+    if (pendingShareId != null) {
+        ShareHandBottomSheet(
+            api = api,
+            session = session,
+            handId = pendingShareId,
+            onDismiss = { shareHandId = null },
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HandSummaryCard(
     item: HandSummaryItem,
     selected: Boolean,
     fourColorDeck: Boolean,
+    showContextSubtitle: Boolean = false,
+    showBookmarkedBadge: Boolean = true,
+    bookmarkBusy: Boolean = false,
     onSelect: () -> Unit,
+    onToggleBookmark: (() -> Unit)? = null,
     onShare: () -> Unit,
     onOpenReplay: () -> Unit,
 ) {
@@ -654,14 +937,6 @@ private fun HandSummaryCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (item.bookmarked) {
-                        Icon(
-                            imageVector = Icons.Default.Bookmark,
-                            contentDescription = "Bookmarked",
-                            tint = PokerColors.Gold,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
                 }
 
                 Text(
@@ -671,6 +946,22 @@ private fun HandSummaryCard(
                     fontWeight = FontWeight.Bold,
                     color = deltaColor,
                 )
+            }
+
+            if (showContextSubtitle) {
+                val contextSubtitle = listOf(item.clubName.trim(), item.tableName.trim())
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" • ")
+                    .ifBlank { if (item.tableId > 0L) "Table #${item.tableId}" else "" }
+                if (contextSubtitle.isNotEmpty()) {
+                    Text(
+                        text = contextSubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             val outcomeText = buildString {
@@ -747,20 +1038,45 @@ private fun HandSummaryCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = PokerColors.TextMuted,
                     )
-                    IconButton(
-                        onClick = onShare,
-                        modifier = Modifier.size(28.dp),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share Hand",
-                            tint = PokerColors.Gold,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        if (onToggleBookmark != null) {
+                            IconButton(
+                                onClick = onToggleBookmark,
+                                enabled = !bookmarkBusy,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("hand_bookmark_${item.handId}"),
+                            ) {
+                                Icon(
+                                    imageVector = if (item.bookmarked) {
+                                        Icons.Default.Bookmark
+                                    } else {
+                                        Icons.Default.BookmarkBorder
+                                    },
+                                    contentDescription = if (item.bookmarked) "Remove bookmark" else "Save hand",
+                                    tint = if (item.bookmarked) PokerColors.Gold else PokerColors.TextMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onShare,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Hand",
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
             }
 
-            if (item.wentToShowdown || item.hasRabbitHunt || item.bookmarked) {
+            if (item.wentToShowdown || item.hasRabbitHunt || (showBookmarkedBadge && item.bookmarked)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -771,7 +1087,7 @@ private fun HandSummaryCard(
                     if (item.hasRabbitHunt) {
                         HistoryBadge("Rabbit Hunt", PokerColors.CallSlate)
                     }
-                    if (item.bookmarked) {
+                    if (showBookmarkedBadge && item.bookmarked) {
                         HistoryBadge("Bookmarked", PokerColors.GoldSoft, textColor = PokerColors.Gold)
                     }
                 }

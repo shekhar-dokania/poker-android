@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 
 object ClubPokerPushManager {
@@ -32,10 +33,44 @@ object ClubPokerPushManager {
 
     private const val PREFS_NAME = "club_poker_push_state"
     private const val KEY_LAST_FCM_TOKEN = "last_fcm_token"
+    private const val KEY_INTERNAL_INTENT_NONCE = "internal_intent_nonce"
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val processIntentNonce: String = UUID.randomUUID().toString()
+    @Volatile
+    private var cachedInternalIntentNonce: String? = null
 
     fun internalIntentNonce(): String = processIntentNonce
+
+    /**
+     * Returns a persisted per-install 128-bit CSPRNG hex nonce stored in private app preferences
+     * so notification PendingIntents remain trusted across process death (SEC-27).
+     */
+    fun internalIntentNonce(context: Context): String {
+        cachedInternalIntentNonce?.takeIf { it.isNotEmpty() }?.let { return it }
+        synchronized(this) {
+            cachedInternalIntentNonce?.takeIf { it.isNotEmpty() }?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_INTERNAL_INTENT_NONCE, null)?.trim()
+            val resolved = if (!existing.isNullOrEmpty()) {
+                existing
+            } else {
+                val generated = generateInternalIntentNonce()
+                prefs.edit().putString(KEY_INTERNAL_INTENT_NONCE, generated).apply()
+                generated
+            }
+            cachedInternalIntentNonce = resolved
+            return resolved
+        }
+    }
+
+    internal fun generateInternalIntentNonce(random: SecureRandom = SecureRandom()): String {
+        val bytes = ByteArray(16)
+        random.nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun isTrustedNotificationIntent(context: Context, suppliedNonce: String?): Boolean =
+        isTrustedNotificationIntent(suppliedNonce, expectedNonce = internalIntentNonce(context))
 
     /**
      * Constant-time check verifying that notification-tap intent extras originated

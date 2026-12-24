@@ -970,7 +970,12 @@ fun RealWorldSplitTableLayout(
     val minRaise = state.minRaiseTo
         .coerceAtLeast(state.currentBet + state.bigBlind)
         .coerceAtMost(maxTotal)
-    val canRaise = hero != null && maxTotal > state.currentBet
+    val canRaise = hero != null && computeCanRaise(
+        maxTotal = maxTotal,
+        currentBet = state.currentBet,
+        heroSeat = hero.seat,
+        seats = state.seats,
+    )
     val bbStep = state.bigBlind.coerceAtLeast(1L)
     val enabled = state.pendingActionMsgId == null
 
@@ -1010,6 +1015,7 @@ fun RealWorldSplitTableLayout(
         maxTotal,
         allowAllIn,
         hero?.streetBet,
+        canRaise,
     ) {
         if (canRaise) {
             computeBetSizingPresets(

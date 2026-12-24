@@ -48,6 +48,7 @@ class ScreenDataCacheStore internal constructor(
     private val tournamentLobbies = LruMap<String, TournamentLobbyResponse>(maxEntries)
     private val tournamentResults = LruMap<String, TournamentResultsResponse>(maxEntries)
     private val tableHands = LruMap<String, List<HandSummaryItem>>(maxEntries)
+    private val bookmarkedHands = LruMap<String, BookmarkedHandsResponse>(maxEntries)
     private val handReplays = LruMap<String, HandReplayView>(maxEntries)
     private val tableLedgers = LruMap<String, TableLedgerResponse>(maxEntries)
     private val clubLedgers = LruMap<String, CombinedLedgerResponse>(maxEntries)
@@ -200,6 +201,42 @@ class ScreenDataCacheStore internal constructor(
         }
     }
 
+    fun getBookmarkedHands(serverUrl: String, userId: Long): BookmarkedHandsResponse? =
+        synchronized(lock) { bookmarkedHands[scopeKey(serverUrl, userId)] }
+
+    fun putBookmarkedHands(serverUrl: String, userId: Long, response: BookmarkedHandsResponse) {
+        if (serverUrl.isBlank() || userId <= 0L) return
+        synchronized(lock) { bookmarkedHands[scopeKey(serverUrl, userId)] = response }
+    }
+
+    fun updateHandBookmarked(serverUrl: String, userId: Long, handId: Long, bookmarked: Boolean) {
+        if (serverUrl.isBlank() || userId <= 0L || handId <= 0L) return
+        val scope = scopeKey(serverUrl, userId)
+        synchronized(lock) {
+            val replayCacheKey = "$scope|hr:hand:$handId"
+            handReplays[replayCacheKey]?.let { existing ->
+                handReplays[replayCacheKey] = existing.copy(bookmarked = bookmarked)
+            }
+            val tablePrefix = "$scope|th:"
+            tableHands.keys.filter { it.startsWith(tablePrefix) }.toList().forEach { key ->
+                val list = tableHands[key] ?: return@forEach
+                if (list.any { it.handId == handId && it.bookmarked != bookmarked }) {
+                    tableHands[key] = list.map { if (it.handId == handId) it.copy(bookmarked = bookmarked) else it }
+                }
+            }
+            bookmarkedHands[scope]?.let { saved ->
+                val updatedHands = if (bookmarked) {
+                    saved.hands.map { if (it.handId == handId) it.copy(bookmarked = true) else it }
+                } else {
+                    saved.hands.filterNot { it.handId == handId }
+                }
+                if (updatedHands != saved.hands) {
+                    bookmarkedHands[scope] = saved.copy(hands = updatedHands)
+                }
+            }
+        }
+    }
+
     fun getHandReplay(
         serverUrl: String,
         userId: Long,
@@ -334,6 +371,7 @@ class ScreenDataCacheStore internal constructor(
             tournamentLobbies.clear()
             tournamentResults.clear()
             tableHands.clear()
+            bookmarkedHands.clear()
             handReplays.clear()
             tableLedgers.clear()
             clubLedgers.clear()
@@ -442,6 +480,15 @@ object ScreenDataCache {
         tableIdOrCode: String,
         hands: List<HandSummaryItem>,
     ) = store.putTableHands(serverUrl, userId, tableIdOrCode, hands)
+
+    fun getBookmarkedHands(serverUrl: String, userId: Long): BookmarkedHandsResponse? =
+        store.getBookmarkedHands(serverUrl, userId)
+
+    fun putBookmarkedHands(serverUrl: String, userId: Long, response: BookmarkedHandsResponse) =
+        store.putBookmarkedHands(serverUrl, userId, response)
+
+    fun updateHandBookmarked(serverUrl: String, userId: Long, handId: Long, bookmarked: Boolean) =
+        store.updateHandBookmarked(serverUrl, userId, handId, bookmarked)
 
     fun getHandReplay(
         serverUrl: String,

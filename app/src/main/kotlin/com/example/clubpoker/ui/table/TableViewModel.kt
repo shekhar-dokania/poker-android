@@ -19,6 +19,7 @@ import com.example.clubpoker.proto.PreActionKind
 import com.example.clubpoker.proto.SeedCeremonyResponder
 import com.example.clubpoker.proto.SeedCeremonyResponse
 import com.example.clubpoker.proto.ServerPayload
+import com.example.clubpoker.proto.SessionNotice
 import com.example.clubpoker.proto.ShowMask
 import com.example.clubpoker.proto.TableDeltaKind
 import com.example.clubpoker.ui.billing.ALLOW_DEV_BILLING_OPTIONS
@@ -280,6 +281,10 @@ class TableViewModel(
                     ws.disconnect()
                     onTableUnavailable()
                 }
+                val modNotice = (env.payload as? ServerPayload.Notice)?.notice as? SessionNotice.Moderation
+                if (modNotice != null && modNotice.message.contains("co-host", ignoreCase = true)) {
+                    loadTableMetadata()
+                }
                 if (_uiState.value.pendingActionMsgId == null) {
                     pendingActionTimeoutJob?.cancel()
                     pendingActionTimeoutJob = null
@@ -430,6 +435,9 @@ class TableViewModel(
                             ownerId = detail.ownerId,
                             clubId = detail.clubId,
                             canTerminate = detail.canTerminate,
+                            serverCanManageFloor = detail.canManageFloor,
+                            serverCanManageCoHosts = detail.canManageCoHosts,
+                            coHostUserIds = detail.coHostUserIds.toSet(),
                             isQuickSeat = detail.isQuickSeat,
                             minBuyin = detail.minBuyin.coerceAtLeast(1L),
                             maxBuyin = detail.maxBuyin.coerceAtLeast(detail.minBuyin.coerceAtLeast(1L)),
@@ -1323,6 +1331,35 @@ class TableViewModel(
                     cur.copy(decidingBuyinRequestIds = cur.decidingBuyinRequestIds - requestId)
                 }
                 showTransientNotice(err.userFriendlyMessage("Failed to process request"))
+            }
+        }
+    }
+
+    fun setCoHost(targetUserId: Long, promote: Boolean) {
+        val st = _uiState.value
+        if (!st.canManageCoHosts || targetUserId <= 0L || st.coHostBusyUserId == targetUserId) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(coHostBusyUserId = targetUserId) }
+            val result = if (promote) {
+                api.addTableCoHost(session.serverUrl, currentToken(), st.tableIdOrCode, targetUserId)
+            } else {
+                api.removeTableCoHost(session.serverUrl, currentToken(), st.tableIdOrCode, targetUserId)
+            }
+            result.onSuccess { updatedIds ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        coHostUserIds = updatedIds.toSet(),
+                        coHostBusyUserId = if (cur.coHostBusyUserId == targetUserId) null else cur.coHostBusyUserId,
+                    )
+                }
+                showTransientNotice(if (promote) "Added Co-Host" else "Removed Co-Host")
+            }.onFailure { err ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        coHostBusyUserId = if (cur.coHostBusyUserId == targetUserId) null else cur.coHostBusyUserId,
+                    )
+                }
+                showTransientNotice(err.userFriendlyMessage("Failed to update Co-Host"))
             }
         }
     }

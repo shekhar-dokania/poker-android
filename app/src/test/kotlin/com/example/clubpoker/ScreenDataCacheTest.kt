@@ -196,7 +196,30 @@ class ScreenDataCacheTest {
             TournamentResultsResponse(5L, 1L, "T5", TournamentStatus.FINISHED, 0L, 0L, 0L, 0L, 0, 0, 0, emptyList(), emptyList(), null, null, false),
         )
         cache.putTableHands(url, uid, "abc123", listOf(HandSummaryItem(1L, 1L, 1L, 10L, 0L, false, false, false)))
+        cache.putBookmarkedHands(
+            url,
+            uid,
+            com.example.clubpoker.data.BookmarkedHandsResponse(
+                hands = listOf(HandSummaryItem(1L, 1L, 1L, 10L, 0L, false, false, true, tableId = 501L, tableName = "Night Game", clubName = "Sharks")),
+                limit = 50,
+            ),
+        )
         cache.putHandReplay(url, uid, 1L, null, sampleReplay(1L))
+        cache.updateHandBookmarked(url, uid, 1L, true)
+        assertEquals(true, cache.getHandReplay(url, uid, 1L, null)?.bookmarked)
+        assertEquals(true, cache.getTableHands(url, uid, "ABC123")?.firstOrNull()?.bookmarked)
+        cache.updateHandBookmarked(url, uid, 1L, false)
+        assertEquals(false, cache.getHandReplay(url, uid, 1L, null)?.bookmarked)
+        assertEquals(false, cache.getTableHands(url, uid, "ABC123")?.firstOrNull()?.bookmarked)
+        assertEquals(0, cache.getBookmarkedHands(url, uid)?.hands?.size)
+        cache.putBookmarkedHands(
+            url,
+            uid,
+            com.example.clubpoker.data.BookmarkedHandsResponse(
+                hands = listOf(HandSummaryItem(1L, 1L, 1L, 10L, 0L, false, false, true)),
+                limit = 50,
+            ),
+        )
         cache.putTableLedger(url, uid, "abc123", sampleTableLedger(1L))
         cache.putClubLedger(url, uid, 1L, listOf(1L), CombinedLedgerResponse(1L, "A", 1, false, 0L, 0L, 0L, tables = emptyList(), rows = emptyList()))
         cache.putPlayerStats(url, uid, "all", "all", null, MyStatsResponse(userId = uid))
@@ -234,6 +257,7 @@ class ScreenDataCacheTest {
         assertNull(cache.getTournamentLobby(url, uid, 1L, 5L))
         assertNull(cache.getTournamentResults(url, uid, 1L, 5L))
         assertNull(cache.getTableHands(url, uid, "ABC123"))
+        assertNull(cache.getBookmarkedHands(url, uid))
         assertNull(cache.getHandReplay(url, uid, 1L, null))
         assertNull(cache.getTableLedger(url, uid, "ABC123"))
         assertNull(cache.getClubLedger(url, uid, 1L, listOf(1L)))

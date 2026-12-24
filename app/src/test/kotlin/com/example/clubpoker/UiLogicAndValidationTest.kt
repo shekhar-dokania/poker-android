@@ -1749,4 +1749,90 @@ class UiLogicAndValidationTest {
         assertFalse(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_BET, nowMs = 2_920L))
         assertTrue(gate.shouldPlaySound(com.example.clubpoker.ui.table.PokerCue.CHIP_BET, nowMs = 2_980L))
     }
+
+    @Test
+    fun tableFloorAndCoHostPermissionMatrix() {
+        // Co-host gets floor controls only (no End Table, no Co-Host management).
+        val coHost = com.example.clubpoker.ui.table.TableUiState(
+            heroUserId = 20L,
+            ownerId = 10L,
+            canTerminate = false,
+            serverCanManageFloor = true,
+            serverCanManageCoHosts = false,
+            coHostUserIds = setOf(20L),
+        )
+        assertTrue(coHost.canManageTable)
+        assertFalse(coHost.canEndTable)
+        assertFalse(coHost.canManageCoHosts)
+
+        // Funding-only member without server floor auth only keeps Refill (isFundingOwner).
+        val fundingOnly = com.example.clubpoker.ui.table.TableUiState(
+            heroUserId = 10L,
+            ownerId = 10L,
+            canTerminate = false,
+            serverCanManageFloor = false,
+            serverCanManageCoHosts = false,
+        )
+        assertTrue(fundingOnly.isFundingOwner)
+        assertFalse(fundingOnly.canManageTable)
+
+        // Legacy server (null serverCanManageFloor) preserves fallback.
+        val legacy = com.example.clubpoker.ui.table.TableUiState(
+            heroUserId = 10L,
+            ownerId = 10L,
+            canTerminate = false,
+            serverCanManageFloor = null,
+        )
+        assertTrue(legacy.canManageTable)
+
+        // Quick Seat and tournament tables never expose floor/end/co-host controls.
+        val quickSeat = com.example.clubpoker.ui.table.TableUiState(
+            heroUserId = 10L,
+            ownerId = 10L,
+            canTerminate = true,
+            serverCanManageFloor = true,
+            serverCanManageCoHosts = true,
+            isQuickSeat = true,
+        )
+        assertFalse(quickSeat.canManageTable)
+        assertFalse(quickSeat.canEndTable)
+        assertFalse(quickSeat.canManageCoHosts)
+
+        val tournament = quickSeat.copy(isQuickSeat = false, isTournamentMode = true)
+        assertFalse(tournament.canManageTable)
+        assertFalse(tournament.canEndTable)
+        assertFalse(tournament.canManageCoHosts)
+    }
+
+    @Test
+    fun extractsGameScheduleInviteCodesAcrossHostsAndCustomSchemes() {
+        assertEquals(
+            "ABCD2345",
+            com.example.clubpoker.data.extractGameScheduleInviteCode("https://acekicker.app/game/abcd2345"),
+        )
+        assertEquals(
+            "WXYZ6789",
+            com.example.clubpoker.data.extractGameScheduleInviteCode(
+                "https://staging.acekicker.app/game/WXYZ6789",
+                allowStaging = true,
+            ),
+        )
+        assertEquals(
+            "GAME2345",
+            com.example.clubpoker.data.extractGameScheduleInviteCode("clubpoker://game/game2345"),
+        )
+        assertEquals(
+            "GAME6789",
+            com.example.clubpoker.data.extractGameScheduleInviteCode("acekicker://game/game6789"),
+        )
+        assertNull(
+            com.example.clubpoker.data.extractGameScheduleInviteCode("https://evil.example/game/ABCD2345"),
+        )
+        assertNull(
+            com.example.clubpoker.data.extractGameScheduleInviteCode("https://acekicker.app/game/bad!"),
+        )
+        assertNull(
+            com.example.clubpoker.data.extractGameScheduleInviteCode("https://acekicker.app/tourney/ABCD2345"),
+        )
+    }
 }

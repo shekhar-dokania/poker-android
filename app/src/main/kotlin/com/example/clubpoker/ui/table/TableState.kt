@@ -275,6 +275,10 @@ data class TableUiState(
     val ownerId: Long? = null,
     val clubId: Long? = null,
     val canTerminate: Boolean = false,
+    val serverCanManageFloor: Boolean? = null,
+    val serverCanManageCoHosts: Boolean = false,
+    val coHostUserIds: Set<Long> = emptySet(),
+    val coHostBusyUserId: Long? = null,
     val isQuickSeat: Boolean = false,
     val isTerminating: Boolean = false,
     val tableTerminated: Boolean = false,
@@ -437,7 +441,13 @@ data class TableUiState(
         get() = !isQuickSeat && ownerId != null && ownerId > 0L && ownerId == heroUserId
 
     val canManageTable: Boolean
-        get() = !isQuickSeat && (canTerminate || isFundingOwner)
+        get() = !isQuickSeat && !inTournamentMode && (serverCanManageFloor ?: (canTerminate || isFundingOwner))
+
+    val canEndTable: Boolean
+        get() = !isQuickSeat && !inTournamentMode && canTerminate
+
+    val canManageCoHosts: Boolean
+        get() = !isQuickSeat && !inTournamentMode && serverCanManageCoHosts
 
     val showLowCreditsAlertPill: Boolean
         get() = isFundingOwner &&

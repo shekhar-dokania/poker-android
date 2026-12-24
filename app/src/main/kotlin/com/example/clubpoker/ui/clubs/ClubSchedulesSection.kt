@@ -2,6 +2,7 @@ package com.example.clubpoker.ui.clubs
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -316,20 +319,57 @@ private fun ClubScheduleCard(
                         color = PokerColors.TextMuted,
                     )
                 }
-                if (schedule.canManage) {
-                    IconButton(
-                        onClick = { confirmCancel = true },
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("club_schedule_cancel_${schedule.id}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Cancel scheduled game",
-                            tint = PokerColors.CrimsonFold.copy(alpha = 0.9f),
-                            modifier = Modifier.size(18.dp),
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val shareUrl = schedule.resolvedInviteUrl
+                    if (!shareUrl.isNullOrBlank()) {
+                        val shareContext = LocalContext.current
+                        IconButton(
+                            onClick = {
+                                val text = buildString {
+                                    append("Join \"${schedule.title}\" on Ace Kicker!\n")
+                                    append("${subtitle} • ${timeLabel}\n")
+                                    append("${schedule.inCount}/${schedule.maxSeats} In — RSVP here:\n")
+                                    append(shareUrl)
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                shareContext.startActivity(
+                                    Intent.createChooser(sendIntent, "Share game invite"),
+                                )
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("club_schedule_share_${schedule.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share game invite",
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (schedule.canManage) {
+                        IconButton(
+                            onClick = { confirmCancel = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("club_schedule_cancel_${schedule.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Cancel scheduled game",
+                                tint = PokerColors.CrimsonFold.copy(alpha = 0.9f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }

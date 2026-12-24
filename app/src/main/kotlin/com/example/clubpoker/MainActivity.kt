@@ -114,6 +114,8 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.extractClubInviteCode
+import com.example.clubpoker.data.extractGameScheduleInviteCode
+import com.example.clubpoker.data.formatScheduleTime
 import com.example.clubpoker.data.extractSharedHandId
 import com.example.clubpoker.data.extractSharedHandSlug
 import com.example.clubpoker.data.extractTableRoomCode
@@ -134,6 +136,7 @@ import com.example.clubpoker.ui.clubs.TournamentLobbyScreen
 import com.example.clubpoker.ui.compliance.GrievanceScreen
 import com.example.clubpoker.ui.history.HandHistoryScreen
 import com.example.clubpoker.ui.history.HandReplayScreen
+import com.example.clubpoker.ui.history.SavedHandsScreen
 import com.example.clubpoker.ui.lobby.LobbyScreen
 import com.example.clubpoker.ui.notifications.NotificationsSheet
 import com.example.clubpoker.ui.stats.PlayerStatsScreen
@@ -182,6 +185,7 @@ internal sealed interface AppRoute {
     data class HandReplay(val handId: Long = 0L, val shareSlug: String? = null) : AppRoute
     data object BillingRunway : AppRoute
     data object PlayerStats : AppRoute
+    data object SavedHands : AppRoute
     data class Grievance(val initialCategory: String = "Gameplay") : AppRoute
 }
 
@@ -244,6 +248,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                 }
                 AppRoute.BillingRunway -> MiniJson.objOf("type" to "BillingRunway")
                 AppRoute.PlayerStats -> MiniJson.objOf("type" to "PlayerStats")
+                AppRoute.SavedHands -> MiniJson.objOf("type" to "SavedHands")
                 is AppRoute.Grievance -> MiniJson.objOf(
                     "type" to "Grievance",
                     "initialCategory" to r.initialCategory,
@@ -307,6 +312,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
                     }
                     "BillingRunway" -> AppRoute.BillingRunway
                     "PlayerStats" -> AppRoute.PlayerStats
+                    "SavedHands" -> AppRoute.SavedHands
                     "Grievance" -> AppRoute.Grievance(
                         initialCategory = obj.optStringOrNull("initialCategory") ?: "Gameplay",
                     )
@@ -321,6 +327,7 @@ class MainActivity : ComponentActivity() {
     private var pendingInviteCodeState = mutableStateOf<String?>(null)
     private var pendingTableCodeState = mutableStateOf<String?>(null)
     private var pendingTournamentCodeState = mutableStateOf<String?>(null)
+    private var pendingGameScheduleCodeState = mutableStateOf<String?>(null)
     private var pendingHandReplayIdState = mutableStateOf<Long?>(null)
     private var pendingHandShareSlugState = mutableStateOf<String?>(null)
     private var pendingNotifLinkState = mutableStateOf<NotificationDeepLinkTarget?>(null)
@@ -346,6 +353,8 @@ class MainActivity : ComponentActivity() {
                         onConsumeTableCode = { pendingTableCodeState.value = null },
                         pendingTournamentCode = pendingTournamentCodeState.value,
                         onConsumeTournamentCode = { pendingTournamentCodeState.value = null },
+                        pendingGameScheduleCode = pendingGameScheduleCodeState.value,
+                        onConsumeGameScheduleCode = { pendingGameScheduleCodeState.value = null },
                         pendingHandReplayId = pendingHandReplayIdState.value,
                         onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
                         pendingHandShareSlug = pendingHandShareSlugState.value,
@@ -395,21 +404,34 @@ class MainActivity : ComponentActivity() {
             }
         }
         val isTrustedNotifIntent = ClubPokerPushManager.isTrustedNotificationIntent(
+            applicationContext,
             safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_INTERNAL_NONCE),
         )
+        val isFcmSystemTrayIntent =
+            !safeIntent.getStringExtra("google.message_id").isNullOrBlank() ||
+                !safeIntent.getStringExtra("gcm.message_id").isNullOrBlank()
+        val notifKind = safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
+            ?: safeIntent.getStringExtra("kind")
         if (isTrustedNotifIntent) {
             extractLongExtra(
                 safeIntent,
                 ClubPokerPushManager.EXTRA_NOTIF_NOTIFICATION_ID,
                 "notification_id",
             )?.let { pendingNotifIdState.value = it }
-            val notifKind = safeIntent.getStringExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND)
-                ?: safeIntent.getStringExtra("kind")
             if (!notifKind.isNullOrBlank()) {
                 val clubId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, "club_id")
                 val tableId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, "table_id")
                 val tournamentId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TOURNAMENT_ID, "tournament_id")
                 pendingNotifLinkState.value = resolveNotificationDeepLink(notifKind, clubId, tableId, tournamentId)
+                return
+            }
+        } else if (isFcmSystemTrayIntent && !notifKind.isNullOrBlank()) {
+            val clubId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_CLUB_ID, "club_id")
+            val tableId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, "table_id")
+            val tournamentId = extractLongExtra(safeIntent, ClubPokerPushManager.EXTRA_NOTIF_TOURNAMENT_ID, "tournament_id")
+            val target = resolveNotificationDeepLink(notifKind, clubId, tableId, tournamentId)
+            if (target != NotificationDeepLinkTarget.OpenLobby || notifKind == "YOUR_TURN") {
+                pendingNotifLinkState.value = target
                 return
             }
         }
@@ -436,6 +458,11 @@ class MainActivity : ComponentActivity() {
             pendingTournamentCodeState.value = tourneyCode
             return
         }
+        val gameScheduleCode = extractGameScheduleInviteCode(uriText)
+        if (!gameScheduleCode.isNullOrBlank()) {
+            pendingGameScheduleCodeState.value = gameScheduleCode
+            return
+        }
         val tableCode = extractTableRoomCode(uriText)
         if (!tableCode.isNullOrBlank()) {
             pendingTableCodeState.value = tableCode
@@ -456,6 +483,8 @@ private fun ClubPokerRoot(
     onConsumeTableCode: () -> Unit = {},
     pendingTournamentCode: String? = null,
     onConsumeTournamentCode: () -> Unit = {},
+    pendingGameScheduleCode: String? = null,
+    onConsumeGameScheduleCode: () -> Unit = {},
     pendingHandReplayId: Long? = null,
     onConsumeHandReplayId: () -> Unit = {},
     pendingHandShareSlug: String? = null,
@@ -494,6 +523,9 @@ private fun ClubPokerRoot(
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
     var unreadNotificationsCount by remember { mutableStateOf(0) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var activeGameInvite by remember { mutableStateOf<com.example.clubpoker.data.ScheduleInviteDetailResponse?>(null) }
+    var gameInviteBusy by remember { mutableStateOf(false) }
+    var gameInviteNotice by remember { mutableStateOf<String?>(null) }
     var lobbyNotice by remember { mutableStateOf<String?>(null) }
     var tableMoveToast by remember { mutableStateOf<String?>(null) }
     var globalErrorBanner by remember { mutableStateOf<String?>(null) }
@@ -503,6 +535,7 @@ private fun ClubPokerRoot(
         pendingTableCode = pendingTableCode,
         pendingInviteCode = pendingInviteCode,
         pendingTournamentCode = pendingTournamentCode,
+        pendingGameScheduleCode = pendingGameScheduleCode,
         pendingHandReplayId = pendingHandReplayId,
         pendingHandShareSlug = pendingHandShareSlug,
         pendingNotifLink = pendingNotifLink,
@@ -1066,6 +1099,25 @@ private fun ClubPokerRoot(
         }
     }
 
+    LaunchedEffect(pendingGameScheduleCode, session.isSignedIn, session.ageVerified) {
+        val targetCode = pendingGameScheduleCode
+        if (!targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+            onConsumeGameScheduleCode()
+            gameInviteNotice = null
+            api.getScheduleByInvite(session.serverUrl, session.accessToken, targetCode)
+                .onSuccess { detail ->
+                    activeGameInvite = detail
+                }
+                .onFailure { err ->
+                    globalErrorBanner = if (err is ApiHttpException && err.statusCode in setOf(403, 404, 410)) {
+                        err.userFriendlyMessage("Game invite link is expired or unavailable.")
+                    } else {
+                        err.userFriendlyMessage("Could not load scheduled game invite.")
+                    }
+                }
+        }
+    }
+
     LaunchedEffect(pendingHandReplayId, session.isSignedIn, session.ageVerified) {
         val targetHandId = pendingHandReplayId
         if (targetHandId != null && session.isSignedIn && session.ageVerified) {
@@ -1262,6 +1314,7 @@ private fun ClubPokerRoot(
             },
             onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
             onOpenStats = { pushRoute(AppRoute.PlayerStats) },
+            onOpenSavedHands = { pushRoute(AppRoute.SavedHands) },
             onOpenGrievance = { pushRoute(AppRoute.Grievance("Gameplay")) },
             onOpenHandHistory = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
@@ -1463,6 +1516,9 @@ private fun ClubPokerRoot(
                                 session = authSessionManager.currentSession()
                             }
                     },
+                    onCheckDisplayName = { candidate ->
+                        api.checkDisplayNameAvailability(session.serverUrl, session.accessToken, candidate)
+                    },
                     onOpenHandHistory = { idOrCode, tableName ->
                         pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
                     },
@@ -1562,6 +1618,16 @@ private fun ClubPokerRoot(
             remoteConfig = remoteConfig,
             clubs = notifClubs.ifEmpty { sessionStore.savedClubs(session.serverUrl) },
             onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
+            onBack = { popRoute() },
+        )
+
+        AppRoute.SavedHands -> SavedHandsScreen(
+            api = api,
+            session = session,
+            bottomOverlayPadding = if (activeSeatedBanner != null) 88.dp else 0.dp,
+            onOpenReplay = { handId ->
+                pushRoute(AppRoute.HandReplay(handId))
+            },
             onBack = { popRoute() },
         )
 
@@ -1670,6 +1736,163 @@ private fun ClubPokerRoot(
     }
     }
 
+    activeGameInvite?.let { detail ->
+        val inviteSched = detail.schedule
+        val inviteTime = remember(inviteSched.scheduledStartMs) {
+            formatScheduleTime(inviteSched.scheduledStartMs)
+        }
+        val inviteSub = remember(inviteSched.variant, inviteSched.smallBlind, inviteSched.bigBlind, inviteSched.maxSeats) {
+            "${inviteSched.variant} • ${inviteSched.smallBlind}/${inviteSched.bigBlind} • ${inviteSched.maxSeats}-Max"
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!gameInviteBusy) activeGameInvite = null },
+            containerColor = PokerColors.SurfaceDark,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "UPCOMING CLUB GAME",
+                        fontSize = 11.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = PokerColors.Gold,
+                        letterSpacing = 0.8.sp,
+                    )
+                    Text(
+                        text = inviteSched.title,
+                        color = PokerColors.TextPrimary,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${detail.clubName} • $inviteSub",
+                        color = PokerColors.TextPrimary,
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "$inviteTime • ${inviteSched.inCount}/${inviteSched.maxSeats} In · ${inviteSched.maybeCount} Maybe",
+                        color = PokerColors.Gold,
+                        fontSize = 12.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    )
+                    val admissionNote = when (detail.clubMembershipStatus) {
+                        "Active" -> "You are an active member of this club."
+                        "Pending" -> "Your club join request is pending admin approval."
+                        else -> if (detail.autoApproveJoinRequests) {
+                            "RSVPing In or Maybe will automatically add you to ${detail.clubName}."
+                        } else {
+                            "This club requires approval. RSVPing In or Maybe queues your join request for the host."
+                        }
+                    }
+                    Text(
+                        text = admissionNote,
+                        color = PokerColors.TextMuted,
+                        fontSize = 12.sp,
+                    )
+                    if (!gameInviteNotice.isNullOrBlank()) {
+                        Text(
+                            text = gameInviteNotice.orEmpty(),
+                            color = PokerColors.SignalGood,
+                            fontSize = 12.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("in" to "I'm In", "maybe" to "Maybe", "out" to "Out").forEach { (status, label) ->
+                            val selected = inviteSched.viewerRsvp.equals(status, ignoreCase = true)
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = {
+                                    appScope.launch {
+                                        gameInviteBusy = true
+                                        gameInviteNotice = null
+                                        api.rsvpScheduleByInvite(
+                                            session.serverUrl,
+                                            session.accessToken,
+                                            inviteSched.inviteCode,
+                                            status,
+                                        ).onSuccess { resp ->
+                                            activeGameInvite = detail.copy(
+                                                schedule = resp.schedule,
+                                                clubMembershipStatus = resp.clubMembershipStatus,
+                                            )
+                                            gameInviteNotice = when {
+                                                resp.joinedClub -> "RSVP saved & you joined ${resp.clubName}!"
+                                                resp.clubJoinPending -> "RSVP saved — join request sent to ${resp.clubName}!"
+                                                else -> "RSVP saved: $label"
+                                            }
+                                        }.onFailure { err ->
+                                            gameInviteNotice = err.userFriendlyMessage("Failed to update RSVP.")
+                                        }
+                                        gameInviteBusy = false
+                                    }
+                                },
+                                enabled = !gameInviteBusy && inviteSched.inviteCode.isNotBlank(),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.45f),
+                                ),
+                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) PokerColors.Gold.copy(alpha = 0.18f) else Color.Transparent,
+                                    contentColor = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
+                                ),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(label, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                    Text(
+                        text = "18+ • Virtual Play Chips Only • No Cash Value",
+                        color = PokerColors.TextMuted,
+                        fontSize = 10.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                if (detail.clubMembershipStatus == "Active") {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            activeGameInvite = null
+                            pushRoute(
+                                AppRoute.ClubDetail(
+                                    clubId = detail.clubId,
+                                    clubName = detail.clubName,
+                                    role = "Member",
+                                    status = "Active",
+                                    nickname = session.displayName.ifBlank { "Player" },
+                                ),
+                            )
+                        },
+                    ) {
+                        Text("Open Club", color = PokerColors.Gold, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    }
+                } else {
+                    androidx.compose.material3.TextButton(
+                        onClick = { activeGameInvite = null },
+                        enabled = !gameInviteBusy,
+                    ) {
+                        Text("Done", color = PokerColors.Gold, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                if (detail.clubMembershipStatus == "Active") {
+                    androidx.compose.material3.TextButton(
+                        onClick = { activeGameInvite = null },
+                        enabled = !gameInviteBusy,
+                    ) {
+                        Text("Close", color = PokerColors.TextMuted)
+                    }
+                }
+            },
+        )
+    }
+
     if (showNotificationsSheet && session.isSignedIn && session.ageVerified) {
         fun closeNotificationsSheetAndMarkFyi() {
             showNotificationsSheet = false
@@ -1701,6 +1924,7 @@ internal fun formatPendingLinkContext(
     pendingTableCode: String? = null,
     pendingInviteCode: String? = null,
     pendingTournamentCode: String? = null,
+    pendingGameScheduleCode: String? = null,
     pendingHandReplayId: Long? = null,
     pendingHandShareSlug: String? = null,
     pendingNotifLink: NotificationDeepLinkTarget? = null,
@@ -1709,6 +1933,7 @@ internal fun formatPendingLinkContext(
     if (tableCode != null) return "Sign in to join Table • $tableCode"
     if (!pendingInviteCode.isNullOrBlank()) return "Sign in to join Club"
     if (!pendingTournamentCode.isNullOrBlank()) return "Sign in to join Tournament"
+    if (!pendingGameScheduleCode.isNullOrBlank()) return "Sign in to RSVP to Game"
     if ((pendingHandReplayId != null && pendingHandReplayId > 0L) || !pendingHandShareSlug.isNullOrBlank()) {
         return "Sign in to view Shared Hand"
     }

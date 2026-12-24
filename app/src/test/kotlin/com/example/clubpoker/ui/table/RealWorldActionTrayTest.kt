@@ -410,6 +410,39 @@ class RealWorldActionTrayTest {
     }
 
     @Test
+    fun computeCanRaiseReturnsFalseWhenAllOpponentsAreAllInOrInactive() {
+        val hero = SeatView(seat = 0, stack = 1000L, streetBet = 0L, status = SeatStatus.ACTIVE, holeCardCount = 2)
+        val oppAllIn = SeatView(seat = 1, stack = 0L, streetBet = 500L, status = SeatStatus.ALL_IN, holeCardCount = 2)
+        val oppAllIn2 = SeatView(seat = 2, stack = 0L, streetBet = 500L, status = SeatStatus.ALL_IN, holeCardCount = 2)
+        val oppActive = SeatView(seat = 2, stack = 700L, streetBet = 500L, status = SeatStatus.ACTIVE, holeCardCount = 2)
+        val oppFoldedWithChips = SeatView(seat = 3, stack = 1200L, streetBet = 0L, status = SeatStatus.FOLDED, holeCardCount = 0)
+        val oppSittingOutWithChips = SeatView(seat = 4, stack = 900L, streetBet = 0L, status = SeatStatus.SITTING_OUT, holeCardCount = 0)
+        val oppEmpty = SeatView(seat = 5, stack = 0L, status = SeatStatus.EMPTY)
+
+        // Heads-up opponent all-in -> false
+        assertFalse(computeCanRaise(maxTotal = 1000L, currentBet = 500L, heroSeat = 0, seats = listOf(hero, oppAllIn)))
+
+        // 3-way: 1 all-in + 1 active opponent with chips -> true
+        assertTrue(computeCanRaise(maxTotal = 1000L, currentBet = 500L, heroSeat = 0, seats = listOf(hero, oppAllIn, oppActive)))
+
+        // 3-way: 2 all-in -> false
+        assertFalse(computeCanRaise(maxTotal = 1000L, currentBet = 500L, heroSeat = 0, seats = listOf(hero, oppAllIn, oppAllIn2)))
+
+        // Folded / sitting out / empty seats with chips -> false
+        assertFalse(
+            computeCanRaise(
+                maxTotal = 1000L,
+                currentBet = 500L,
+                heroSeat = 0,
+                seats = listOf(hero, oppAllIn, oppFoldedWithChips, oppSittingOutWithChips, oppEmpty),
+            ),
+        )
+
+        // Hero cannot exceed currentBet -> false even with active opponent
+        assertFalse(computeCanRaise(maxTotal = 500L, currentBet = 500L, heroSeat = 0, seats = listOf(hero, oppActive)))
+    }
+
+    @Test
     fun nonOverlappingCardsLayoutNeverCollidesWithRadialWheelAcrossAllWidthsAndNormX() {
         val widths = listOf(360f, 375f, 393f, 430f)
         val playHeights = listOf(92f, 140f, 200f)

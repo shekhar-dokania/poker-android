@@ -277,6 +277,14 @@ class SecurityHardeningTest {
         assertFalse(ClubPokerPushManager.isTrustedNotificationIntent("spoofed-nonce"))
         assertFalse(ClubPokerPushManager.isTrustedNotificationIntent(nonce + "x"))
         assertFalse(ClubPokerPushManager.isTrustedNotificationIntent("abc", expectedNonce = ""))
+
+        val persistedCandidate = ClubPokerPushManager.generateInternalIntentNonce()
+        val otherCandidate = ClubPokerPushManager.generateInternalIntentNonce()
+        assertEquals(32, persistedCandidate.length)
+        assertTrue(persistedCandidate.all { it in '0'..'9' || it in 'a'..'f' })
+        assertTrue(persistedCandidate != otherCandidate)
+        assertTrue(ClubPokerPushManager.isTrustedNotificationIntent(persistedCandidate, expectedNonce = persistedCandidate))
+        assertFalse(ClubPokerPushManager.isTrustedNotificationIntent(otherCandidate, expectedNonce = persistedCandidate))
     }
 
     @Test

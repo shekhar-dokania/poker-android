@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -198,6 +199,7 @@ fun LobbyScreen(
     onOpenTournament: (clubId: Long, clubName: String, tournamentId: Long, inviteCode: String?) -> Unit = { _, _, _, _ -> },
     onOpenBilling: () -> Unit = {},
     onOpenStats: () -> Unit = {},
+    onOpenSavedHands: () -> Unit = {},
     onOpenGrievance: () -> Unit = {},
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
@@ -1085,6 +1087,17 @@ fun LobbyScreen(
                                 )
                             }
                         }
+                        SavedHandsQuickCard(onClick = onOpenSavedHands)
+                    }
+                }
+            } else {
+                item {
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.75f))
+                        SavedHandsQuickCard(onClick = onOpenSavedHands)
                     }
                 }
             }
@@ -1712,6 +1725,10 @@ fun LobbyScreen(
                 showAccountMenu = false
                 onOpenStats()
             },
+            onOpenSavedHands = {
+                showAccountMenu = false
+                onOpenSavedHands()
+            },
             onOpenProfile = {
                 showAccountMenu = false
                 showAvatarPicker = true
@@ -1749,6 +1766,9 @@ fun LobbyScreen(
                     .onSuccess { saved ->
                         onProfileUpdated(saved.displayName.ifEmpty { nextName }, saved.avatarId)
                     }
+            },
+            onCheckDisplayName = { candidate ->
+                api.checkDisplayNameAvailability(session.serverUrl, session.accessToken, candidate)
             },
             onDeleteAccount = { onDeleteAccount() },
         )
@@ -2759,6 +2779,7 @@ private fun LobbyAccountMenuBottomSheet(
     statsEnabled: Boolean = false,
     onOpenWallet: () -> Unit,
     onOpenStats: () -> Unit = {},
+    onOpenSavedHands: () -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenFairDeal: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -2813,6 +2834,13 @@ private fun LobbyAccountMenuBottomSheet(
                 )
             }
             LobbyMenuRow(
+                title = "Saved Hands",
+                subtitle = "Bookmarked replays across all your clubs",
+                icon = Icons.Default.Bookmark,
+                tint = PokerColors.Gold,
+                onClick = onOpenSavedHands,
+            )
+            LobbyMenuRow(
                 title = "Edit Profile & Avatar",
                 subtitle = displayName,
                 icon = Icons.Default.Person,
@@ -2841,6 +2869,71 @@ private fun LobbyAccountMenuBottomSheet(
                 tint = Color(0xFFFFB4AB),
                 destructive = true,
                 onClick = onSignOut,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedHandsQuickCard(
+    onClick: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("lobby_saved_hands_card"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(PokerColors.Gold.copy(alpha = 0.14f))
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Bookmark,
+                    contentDescription = null,
+                    tint = PokerColors.Gold,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Saved Hands",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Bookmarked replays across all your clubs",
+                    fontSize = 11.5.sp,
+                    color = PokerColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = PokerColors.TextMuted,
+                modifier = Modifier.size(16.dp),
             )
         }
     }

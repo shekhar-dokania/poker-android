@@ -208,7 +208,7 @@ object TableLiveUpdateHelper {
         val notifId = notificationIdForLiveTable(tableId)
         val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(ClubPokerPushManager.EXTRA_NOTIF_INTERNAL_NONCE, ClubPokerPushManager.internalIntentNonce())
+            putExtra(ClubPokerPushManager.EXTRA_NOTIF_INTERNAL_NONCE, ClubPokerPushManager.internalIntentNonce(appCtx))
             putExtra(ClubPokerPushManager.EXTRA_NOTIF_KIND, "YOUR_TURN")
             putExtra(ClubPokerPushManager.EXTRA_NOTIF_TABLE_ID, tableId)
         }

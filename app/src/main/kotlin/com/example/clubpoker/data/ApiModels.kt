@@ -448,6 +448,54 @@ fun extractTournamentInviteCode(
 }
 
 /**
+ * Extracts a scheduled game invite code from a shareable game link on an allowlisted host
+ * (`https://acekicker.app/game/<CODE>`, `clubpoker://game/<CODE>`, `acekicker://game/<CODE>`).
+ */
+fun extractGameScheduleInviteCode(
+    raw: String,
+    allowStaging: Boolean = BuildConfig.ALLOW_ENV_SWITCH,
+    allowLocalHttp: Boolean = BuildConfig.DEBUG,
+): String? {
+    val uri = parseAllowedDeepLinkUri(raw, allowStaging, allowLocalHttp) ?: return null
+    val scheme = uri.scheme.lowercase(Locale.US)
+    val rawCode = if (scheme in CUSTOM_DEEP_LINK_SCHEMES) {
+        if (!uri.host.equals("game", ignoreCase = true)) return null
+        uri.rawPath?.trim('/') ?: return null
+    } else {
+        val path = uri.rawPath.orEmpty()
+        if (!path.startsWith("/game/", ignoreCase = true)) return null
+        path.substring(6).trim('/')
+    }
+    return rawCode.takeIf { TOURNAMENT_CODE_REGEX.matches(it) }?.uppercase(Locale.US)
+}
+
+data class DisplayNameCheckResponse(
+    val available: Boolean,
+    val normalized: String,
+    val reason: String? = null,
+    val suggestions: List<String> = emptyList(),
+)
+
+data class ScheduleInviteDetailResponse(
+    val schedule: ClubGameSchedule,
+    val clubId: Long,
+    val clubName: String,
+    val clubMembershipStatus: String,
+    val autoApproveJoinRequests: Boolean,
+    val inviteUrl: String? = null,
+)
+
+data class ScheduleInviteRsvpResponse(
+    val schedule: ClubGameSchedule,
+    val clubId: Long,
+    val clubName: String,
+    val clubMembershipStatus: String,
+    val joinedClub: Boolean,
+    val clubJoinPending: Boolean,
+    val inviteUrl: String? = null,
+)
+
+/**
  * Extracts a table room code or table ID from a table deep link on an allowlisted host
  * (`https://acekicker.app/t/<CODE>`, `clubpoker://t/<CODE>`, `clubpoker://table/<CODE>`, `acekicker://t/<CODE>`).
  */
@@ -817,6 +865,9 @@ data class TableDetailView(
     val potTotal: Long,
     val seatedPlayers: Int,
     val canTerminate: Boolean = false,
+    val canManageFloor: Boolean? = null,
+    val canManageCoHosts: Boolean = false,
+    val coHostUserIds: List<Long> = emptyList(),
     val isQuickSeat: Boolean = false,
     val tournamentId: Long? = null,
     val tournamentName: String? = null,
@@ -958,6 +1009,15 @@ data class HandSummaryItem(
     val viewerHoleCards: List<Int?> = emptyList(),
     val tableCreatedAtMs: Long? = null,
     val tableTerminatedAtMs: Long? = null,
+    val tableId: Long = 0L,
+    val clubId: Long? = null,
+    val tableName: String = "",
+    val clubName: String = "",
+)
+
+data class BookmarkedHandsResponse(
+    val hands: List<HandSummaryItem>,
+    val limit: Int = 50,
 )
 
 data class UserProfileResult(
@@ -1232,6 +1292,7 @@ data class HandReplayView(
     val textSummary: String,
     val fairness: HandFairnessProof? = null,
     val seedCeremony: SeedCeremonyProof? = null,
+    val bookmarked: Boolean = false,
 )
 
 data class ShareLinkResponse(
@@ -3676,8 +3737,13 @@ data class ClubGameSchedule(
     val outCount: Long = 0L,
     val viewerRsvp: String? = null,
     val canManage: Boolean = false,
+    val inviteCode: String = "",
+    val inviteUrl: String? = null,
 ) {
     val isWeekly: Boolean get() = recurrence.equals("weekly", ignoreCase = true)
+    val resolvedInviteUrl: String?
+        get() = inviteUrl?.takeIf { it.isNotBlank() }
+            ?: inviteCode.takeIf { it.isNotBlank() }?.let { "https://acekicker.app/game/$it" }
 }
 
 data class ClubSchedulesResponse(
@@ -3723,6 +3789,8 @@ fun parseClubGameSchedule(obj: Map<String, Any?>): ClubGameSchedule = ClubGameSc
         it == "in" || it == "maybe" || it == "out"
     },
     canManage = obj.optBool("can_manage", false),
+    inviteCode = obj.optString("invite_code", "").uppercase(Locale.US),
+    inviteUrl = obj.optStringOrNull("invite_url")?.takeIf { it.isNotBlank() },
 )
 
 fun parseClubSchedulesResponse(json: String): ClubSchedulesResponse {

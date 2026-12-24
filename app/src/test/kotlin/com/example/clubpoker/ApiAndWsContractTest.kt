@@ -243,8 +243,18 @@ class ApiAndWsContractTest {
                     StubHttpResponse(
                         200,
                         "application/json",
-                        """{"hand_id":88,"table_id":501,"variant":"Nlh","small_blind":10,"big_blind":20,"total_pot":300,"board_a":[0,1,2,3,4],"board_b":null,"rabbit_hunt_cards":[5],"participants":[{"seat":0,"user_id":5,"display_name":"Alice","starting_stack":1000,"ending_stack":1150,"net_delta":150,"hole_cards":[51,38],"revealed_mask":3},{"seat":1,"user_id":null,"display_name":"Anon","starting_stack":1000,"ending_stack":850,"net_delta":-150,"hole_cards":[null,null],"revealed_mask":0}],"anonymized":false,"text_summary":"Hand #88 summary"}""".toByteArray(),
+                        """{"hand_id":88,"table_id":501,"variant":"Nlh","small_blind":10,"big_blind":20,"total_pot":300,"bookmarked":true,"board_a":[0,1,2,3,4],"board_b":null,"rabbit_hunt_cards":[5],"participants":[{"seat":0,"user_id":5,"display_name":"Alice","starting_stack":1000,"ending_stack":1150,"net_delta":150,"hole_cards":[51,38],"revealed_mask":3},{"seat":1,"user_id":null,"display_name":"Anon","starting_stack":1000,"ending_stack":850,"net_delta":-150,"hole_cards":[null,null],"revealed_mask":0}],"anonymized":false,"text_summary":"Hand #88 summary"}""".toByteArray(),
                     )
+                req.method == "GET" && req.path == "/v1/hands/bookmarks" ->
+                    StubHttpResponse(
+                        200,
+                        "application/json",
+                        """{"hands":[{"hand_id":88,"table_id":501,"club_id":99,"table_name":"Club PLO","club_name":"Sharks","timestamp_ms":1700000000000,"total_pot":300,"viewer_net_delta":150,"went_to_showdown":true,"has_rabbit_hunt":false,"bookmarked":true}],"limit":50}""".toByteArray(),
+                    )
+                req.method == "POST" && req.path == "/v1/hands/88/bookmark" ->
+                    StubHttpResponse(200, "application/json", """{"hand_id":88,"bookmarked":true}""".toByteArray())
+                req.method == "DELETE" && req.path == "/v1/hands/88/bookmark" ->
+                    StubHttpResponse(200, "application/json", """{"hand_id":88,"bookmarked":false}""".toByteArray())
                 req.method == "POST" && req.path == "/v1/hands/88/share" ->
                     StubHttpResponse(201, "application/json", """{"slug":"abc123","path":"/h/abc123"}""".toByteArray())
                 req.method == "GET" && req.path == "/v1/billing/wallet" ->
@@ -343,6 +353,18 @@ class ApiAndWsContractTest {
             assertEquals(2, replay.participants.size)
             assertEquals(listOf(51, 38), replay.participants[0].holeCards)
             assertEquals(listOf(null, null), replay.participants[1].holeCards)
+            assertTrue(replay.bookmarked)
+
+            val savedHands = api.listBookmarkedHands(base, tok).getOrThrow()
+            assertEquals(50, savedHands.limit)
+            assertEquals(1, savedHands.hands.size)
+            assertEquals(501L, savedHands.hands[0].tableId)
+            assertEquals(99L, savedHands.hands[0].clubId)
+            assertEquals("Club PLO", savedHands.hands[0].tableName)
+            assertEquals("Sharks", savedHands.hands[0].clubName)
+            assertTrue(savedHands.hands[0].bookmarked)
+            assertTrue(api.bookmarkHand(base, tok, 88L).getOrThrow())
+            assertFalse(api.unbookmarkHand(base, tok, 88L).getOrThrow())
 
             val share = api.shareHand(base, tok, 88L, anonymizeNames = true, showSharerHoleCards = false).getOrThrow()
             assertEquals("abc123", share.slug)

@@ -1,6 +1,11 @@
 package com.example.clubpoker.ui.common
 
+import com.example.clubpoker.data.ApiHttpException
+import com.example.clubpoker.data.DisplayNameCheckResponse
 import com.example.clubpoker.data.userFriendlyMessage
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -189,11 +194,12 @@ fun AvatarPickerBottomSheet(
     currentAvatarId: String?,
     onDismiss: () -> Unit,
     onSaveProfile: suspend (String, String?) -> Result<UserProfileResult>,
+    onCheckDisplayName: (suspend (String) -> Result<DisplayNameCheckResponse>)? = null,
     onDeleteAccount: (suspend () -> Result<Unit>)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var editedName by remember(displayName) { mutableStateOf(displayName) }
+    var editedName by remember(displayName) { mutableStateOf(displayName.take(24)) }
     var selectedId by remember(currentAvatarId) {
         mutableStateOf(PokerAvatarCatalog.find(currentAvatarId)?.id)
     }
@@ -201,10 +207,33 @@ fun AvatarPickerBottomSheet(
     var deleting by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var nameCheck by remember { mutableStateOf<DisplayNameCheckResponse?>(null) }
+    var checkingName by remember { mutableStateOf(false) }
+    var serverSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val trimmedName = editedName.trim()
-    val nameValid = trimmedName.isNotEmpty() && trimmedName.length <= 32
+    val nameValid = trimmedName.length in 2..24
+    val nameChanged = !trimmedName.equals(displayName.trim(), ignoreCase = true)
     val effectivePreviewName = trimmedName.ifEmpty { "Player" }
+
+    LaunchedEffect(trimmedName, onCheckDisplayName) {
+        if (onCheckDisplayName == null || !nameValid || !nameChanged) {
+            nameCheck = null
+            checkingName = false
+            return@LaunchedEffect
+        }
+        checkingName = true
+        delay(350L)
+        onCheckDisplayName(trimmedName)
+            .onSuccess { res ->
+                nameCheck = res
+                if (res.suggestions.isNotEmpty()) {
+                    serverSuggestions = res.suggestions
+                }
+            }
+            .onFailure { nameCheck = null }
+        checkingName = false
+    }
 
     ModalBottomSheet(
         onDismissRequest = { if (!saving && !deleting) onDismiss() },
@@ -265,9 +294,10 @@ fun AvatarPickerBottomSheet(
             OutlinedTextField(
                 value = editedName,
                 onValueChange = { next ->
-                    if (next.length <= 32) {
+                    if (next.length <= 24) {
                         editedName = next
                         errorMsg = null
+                        serverSuggestions = emptyList()
                     }
                 },
                 enabled = !saving,
@@ -276,12 +306,22 @@ fun AvatarPickerBottomSheet(
                 keyboardActions = KeyboardActions(onDone = { dismissInput() }),
                 label = { Text("Display Name") },
                 supportingText = {
-                    Text(
-                        text = if (trimmedName.isEmpty()) "Enter 1 to 32 characters" else "${trimmedName.length}/32",
-                        color = if (trimmedName.isEmpty()) Color(0xFFFF8A80) else PokerColors.TextMuted,
-                    )
+                    val statusText = when {
+                        trimmedName.length < 2 -> "Enter 2 to 24 characters"
+                        checkingName -> "Checking availability... (${trimmedName.length}/24)"
+                        nameCheck != null && nameCheck!!.available -> "Available (${trimmedName.length}/24)"
+                        nameCheck != null && !nameCheck!!.available -> nameCheck!!.reason ?: "Unavailable"
+                        else -> "${trimmedName.length}/24 • Unique globally across Ace Kicker"
+                    }
+                    val statusColor = when {
+                        trimmedName.length < 2 -> Color(0xFFFF8A80)
+                        nameCheck != null && nameCheck!!.available -> PokerColors.SignalGood
+                        nameCheck != null && !nameCheck!!.available -> Color(0xFFFF8A80)
+                        else -> PokerColors.TextMuted
+                    }
+                    Text(text = statusText, color = statusColor)
                 },
-                isError = trimmedName.isEmpty(),
+                isError = trimmedName.length < 2 || (nameCheck != null && !nameCheck!!.available),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PokerColors.Gold,
                     unfocusedBorderColor = PokerColors.TextMuted.copy(alpha = 0.4f),
@@ -294,6 +334,43 @@ fun AvatarPickerBottomSheet(
                     .fillMaxWidth()
                     .onFocusChanged { if (!it.isFocused) editedName = editedName.trim() },
             )
+
+            val chipSuggestions = (nameCheck?.suggestions.orEmpty().ifEmpty { serverSuggestions }).take(3)
+            if (chipSuggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Try:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PokerColors.TextMuted,
+                    )
+                    chipSuggestions.forEach { suggestion ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                .clickable(enabled = !saving) {
+                                    editedName = suggestion.take(24)
+                                    errorMsg = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = suggestion,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.Gold,
+                            )
+                        }
+                    }
+                }
+            }
 
             if (errorMsg != null) {
                 Text(
@@ -395,7 +472,7 @@ fun AvatarPickerBottomSheet(
                     onClick = {
                         dismissInput()
                         if (!nameValid) {
-                            errorMsg = "Display name must be 1 to 32 characters."
+                            errorMsg = "Display name must be 2 to 24 characters."
                             return@Button
                         }
                         scope.launch {
@@ -403,7 +480,12 @@ fun AvatarPickerBottomSheet(
                             errorMsg = null
                             onSaveProfile(trimmedName, selectedId)
                                 .onSuccess { onDismiss() }
-                                .onFailure { err -> errorMsg = err.userFriendlyMessage("Failed to save profile") }
+                                .onFailure { err ->
+                                    errorMsg = err.userFriendlyMessage("Failed to save profile")
+                                    if (err is ApiHttpException && err.suggestions.isNotEmpty()) {
+                                        serverSuggestions = err.suggestions
+                                    }
+                                }
                             saving = false
                         }
                     },

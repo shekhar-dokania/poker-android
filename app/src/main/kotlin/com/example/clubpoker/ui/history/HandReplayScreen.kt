@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -141,6 +143,7 @@ fun HandReplayScreen(
         mutableStateOf(cachedReplay == null)
     }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var bookmarkBusy by remember(handId) { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
     var showTextLog by remember { mutableStateOf(false) }
     var sharingStoryCard by remember { mutableStateOf(false) }
@@ -292,6 +295,74 @@ fun HandReplayScreen(
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
+                        }
+                        if (shareSlug.isNullOrBlank()) {
+                            IconButton(
+                                onClick = {
+                                    if (bookmarkBusy || currentReplay.handId <= 0L) return@IconButton
+                                    val prev = currentReplay
+                                    val targetBookmarked = !prev.bookmarked
+                                    replay = prev.copy(bookmarked = targetBookmarked)
+                                    ScreenDataCache.updateHandBookmarked(
+                                        session.serverUrl,
+                                        session.userId,
+                                        prev.handId,
+                                        targetBookmarked,
+                                    )
+                                    bookmarkBusy = true
+                                    errorMessage = null
+                                    scope.launch {
+                                        val res = if (targetBookmarked) {
+                                            api.bookmarkHand(session.serverUrl, session.accessToken, prev.handId)
+                                        } else {
+                                            api.unbookmarkHand(session.serverUrl, session.accessToken, prev.handId)
+                                        }
+                                        res.onSuccess { confirmed ->
+                                            replay = replay?.let {
+                                                if (it.handId == prev.handId) it.copy(bookmarked = confirmed) else it
+                                            }
+                                            ScreenDataCache.updateHandBookmarked(
+                                                session.serverUrl,
+                                                session.userId,
+                                                prev.handId,
+                                                confirmed,
+                                            )
+                                        }.onFailure { err ->
+                                            replay = replay?.let {
+                                                if (it.handId == prev.handId) it.copy(bookmarked = prev.bookmarked) else it
+                                            }
+                                            ScreenDataCache.updateHandBookmarked(
+                                                session.serverUrl,
+                                                session.userId,
+                                                prev.handId,
+                                                prev.bookmarked,
+                                            )
+                                            errorMessage = err.userFriendlyMessage(
+                                                if (targetBookmarked) {
+                                                    "Couldn't save hand (limit reached or unavailable)."
+                                                } else {
+                                                    "Couldn't remove saved hand."
+                                                },
+                                            )
+                                        }
+                                        bookmarkBusy = false
+                                    }
+                                },
+                                enabled = !bookmarkBusy,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("replay_bookmark_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = if (currentReplay.bookmarked) {
+                                        Icons.Default.Bookmark
+                                    } else {
+                                        Icons.Default.BookmarkBorder
+                                    },
+                                    contentDescription = if (currentReplay.bookmarked) "Remove bookmark" else "Save hand",
+                                    tint = if (currentReplay.bookmarked) PokerColors.Gold else PokerColors.TextMuted,
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { showShareSheet = true },
@@ -517,6 +588,7 @@ fun HandReplayScreen(
                                     } else {
                                         Box(
                                             modifier = Modifier
+                                                .weight(1f, fill = false)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(Color(0x331D8A5E))
                                                 .padding(horizontal = 7.dp, vertical = 2.dp),
@@ -526,7 +598,7 @@ fun HandReplayScreen(
                                                 color = PokerColors.SignalGood,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }

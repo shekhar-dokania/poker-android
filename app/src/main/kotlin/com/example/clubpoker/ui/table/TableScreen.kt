@@ -221,6 +221,7 @@ fun TableScreen(
     heroDisplayName: String = "",
     currentAvatarId: String? = null,
     onSaveProfile: (suspend (String, String?) -> Result<UserProfileResult>)? = null,
+    onCheckDisplayName: (suspend (String) -> Result<com.example.clubpoker.data.DisplayNameCheckResponse>)? = null,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenTableLedger: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
     onOpenGrievance: () -> Unit = {},
@@ -1384,6 +1385,7 @@ fun TableScreen(
             },
             isFundingOwner = state.isFundingOwner,
             canManageFloor = canManage,
+            canEndTable = state.canEndTable,
             isTournamentMode = state.inTournamentMode,
             isPaused = state.isPaused,
             canTogglePause = !(state.isPaused && state.pausedZeroBalance && !state.isFundingOwner),
@@ -1516,8 +1518,15 @@ fun TableScreen(
 
     val manageTarget = selectedManageSeat
     if (manageTarget != null && canManage) {
+        val isTargetCoHost = manageTarget.userId in state.coHostUserIds
         ManagerSeatActionSheet(
             seat = manageTarget,
+            canManageCoHosts = state.canManageCoHosts && manageTarget.userId != state.heroUserId,
+            isCoHost = isTargetCoHost,
+            coHostBusy = state.coHostBusyUserId == manageTarget.userId,
+            onToggleCoHost = {
+                viewModel.setCoHost(manageTarget.userId, promote = !isTargetCoHost)
+            },
             onDismiss = { selectedManageSeat = null },
             onRequestKick = {
                 selectedManageSeat = null
@@ -1567,8 +1576,7 @@ fun TableScreen(
     if (floorControlsOpen && canManage) {
         FloorControlsSheet(
             state = state,
-            onTogglePause = { viewModel.togglePause() },
-            onQueueBombPot = { ante, doubleBoard -> viewModel.queueBombPot(ante, doubleBoard) },
+            onToggleCoHost = { userId, promote -> viewModel.setCoHost(userId, promote) },
             onRequestKickPlayer = { seat ->
                 floorControlsOpen = false
                 kickConfirmTarget = seat
@@ -1577,13 +1585,6 @@ fun TableScreen(
             onAdjustStack = { seat, delta, reason -> viewModel.adjustStack(seat, delta, reason) },
             onRefreshBuyinRequests = { viewModel.loadBuyinRequests() },
             onDecideBuyinRequest = { requestId, approve -> viewModel.decideBuyinRequest(requestId, approve) },
-            onApproveBuyIn = { reqId, userId, amt, approved ->
-                viewModel.approveBuyIn(reqId, userId, amt, approved)
-            },
-            onRequestTerminate = {
-                floorControlsOpen = false
-                showTerminateDialog = true
-            },
             onDismiss = { floorControlsOpen = false },
         )
     }
@@ -1628,6 +1629,7 @@ fun TableScreen(
             currentAvatarId = currentAvatarId,
             onDismiss = { avatarPickerOpen = false },
             onSaveProfile = onSaveProfile,
+            onCheckDisplayName = onCheckDisplayName,
         )
     }
 
@@ -4558,42 +4560,50 @@ private fun ShowdownResultCard(
             }
         }
         val desc = evaluatedDesc?.takeIf { it.isNotBlank() } ?: award.handDescription.trim()
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            horizontalAlignment = if (runTag == null) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            if (runTag != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (runTag != null) {
+                    Text(
+                        text = runTag,
+                        color = PokerColors.Gold,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                }
                 Text(
-                    text = runTag,
-                    color = PokerColors.Gold,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                )
-            }
-            Text(
-                text = "$names +$amt",
-                color = Color.White,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
-            if (desc.isNotEmpty()) {
-                Text(
-                    text = "· $desc",
-                    color = PokerColors.SignalGood,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = "$names +$amt",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (showInfoCue && explanation != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Explain winning hand",
+                        tint = PokerColors.Gold.copy(alpha = 0.85f),
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
             }
-            if (showInfoCue && explanation != null) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = "Explain winning hand",
-                    tint = PokerColors.Gold.copy(alpha = 0.85f),
-                    modifier = Modifier.size(12.dp),
+            if (desc.isNotEmpty()) {
+                Text(
+                    text = desc,
+                    color = PokerColors.SignalGood,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (runTag == null) TextAlign.Center else TextAlign.Start,
                 )
             }
         }
@@ -4605,14 +4615,14 @@ private fun ShowdownResultCard(
         board0 != null && board1 != null -> {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 240.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .widthIn(max = 310.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xB8000000))
-                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(10.dp))
+                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
                     .clickable(enabled = explanation != null) { expanded = !expanded }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
                     .testTag("table_showdown_explain_card"),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ShowdownRow(runTag = "R1", award = board0, showInfoCue = true)
                 ShowdownRow(runTag = "R2", award = board1, showInfoCue = false)
@@ -4627,15 +4637,15 @@ private fun ShowdownResultCard(
             }
         }
         awards.isNotEmpty() -> {
-            val shape = RoundedCornerShape(if (expanded) 12.dp else 999.dp)
+            val shape = RoundedCornerShape(14.dp)
             Column(
                 modifier = Modifier
-                    .widthIn(max = 240.dp)
+                    .widthIn(max = 300.dp)
                     .clip(shape)
                     .background(Color(0xB8000000))
                     .border(1.dp, PokerColors.GoldSoft, shape)
                     .clickable(enabled = explanation != null) { expanded = !expanded }
-                    .padding(horizontal = 10.dp, vertical = if (expanded) 6.dp else 4.dp)
+                    .padding(horizontal = 12.dp, vertical = if (expanded) 6.dp else 5.dp)
                     .testTag("table_showdown_explain_card"),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -5110,6 +5120,24 @@ internal fun computeCanFold(
     heroStatus != SeatStatus.ALL_IN &&
     heroStatus != SeatStatus.EMPTY
 
+internal fun computeCanRaise(
+    maxTotal: Long,
+    currentBet: Long,
+    heroSeat: Int,
+    seats: List<SeatView>,
+): Boolean {
+    if (maxTotal <= currentBet) return false
+    return seats.any { s ->
+        s.seat != heroSeat &&
+            s.status != SeatStatus.EMPTY &&
+            s.status != SeatStatus.FOLDED &&
+            s.status != SeatStatus.SITTING_OUT &&
+            s.status != SeatStatus.ALL_IN &&
+            s.stack > 0L &&
+            (s.holeCardCount > 0 || s.holeCards.isNotEmpty() || s.streetBet > 0L)
+    }
+}
+
 @Composable
 private fun OneHandedActionBar(
     state: TableUiState,
@@ -5131,7 +5159,12 @@ private fun OneHandedActionBar(
     val minRaise = state.minRaiseTo
         .coerceAtLeast(state.currentBet + state.bigBlind)
         .coerceAtMost(maxTotal)
-    val canRaise = maxTotal > state.currentBet
+    val canRaise = computeCanRaise(
+        maxTotal = maxTotal,
+        currentBet = state.currentBet,
+        heroSeat = hero.seat,
+        seats = state.seats,
+    )
     val bbStep = state.bigBlind.coerceAtLeast(1L)
 
     var sliderValue by remember(state.handId, state.turnToken, minRaise, maxTotal) {
@@ -5862,6 +5895,7 @@ private fun TableSettingsBottomSheet(
     onOpenRealFeltGuide: () -> Unit = {},
     isFundingOwner: Boolean = false,
     canManageFloor: Boolean = false,
+    canEndTable: Boolean = false,
     isTournamentMode: Boolean = false,
     isPaused: Boolean = false,
     canTogglePause: Boolean = true,
@@ -6153,13 +6187,15 @@ private fun TableSettingsBottomSheet(
                         icon = Icons.Default.AdminPanelSettings,
                         onClick = onOpenFloorControls,
                     )
-                    TableMenuActionRow(
-                        title = "End Table",
-                        icon = Icons.Default.Cancel,
-                        tint = Color(0xFFFFB4AB),
-                        destructive = true,
-                        onClick = onRequestTerminate,
-                    )
+                    if (canEndTable) {
+                        TableMenuActionRow(
+                            title = "End Table",
+                            icon = Icons.Default.Cancel,
+                            tint = Color(0xFFFFB4AB),
+                            destructive = true,
+                            onClick = onRequestTerminate,
+                        )
+                    }
                 }
             }
 
@@ -6282,6 +6318,10 @@ private fun TableSettingSwitchRow(
 @Composable
 private fun ManagerSeatActionSheet(
     seat: SeatView,
+    canManageCoHosts: Boolean = false,
+    isCoHost: Boolean = false,
+    coHostBusy: Boolean = false,
+    onToggleCoHost: () -> Unit = {},
     onDismiss: () -> Unit,
     onRequestKick: () -> Unit,
     onForceSitOut: () -> Unit,
@@ -6311,12 +6351,29 @@ private fun ManagerSeatActionSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = seat.displayName.ifBlank { "Seat ${seat.seat + 1}" },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = PokerColors.TextPrimary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = seat.displayName.ifBlank { "Seat ${seat.seat + 1}" },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.TextPrimary,
+                        )
+                        if (isCoHost) {
+                            Text(
+                                text = "CO-HOST",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF1A1304),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(PokerColors.Gold)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = "Seat ${seat.seat + 1} • Stack: ${seat.stack} chips",
                         style = MaterialTheme.typography.bodySmall,
@@ -6326,6 +6383,23 @@ private fun ManagerSeatActionSheet(
             }
 
             HorizontalDivider(color = PokerColors.SurfaceElevated)
+
+            if (canManageCoHosts) {
+                OutlinedButton(
+                    onClick = onToggleCoHost,
+                    enabled = !coHostBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = if (isCoHost) "Remove Co-Host" else "Make Co-Host",
+                        color = PokerColors.Gold,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
 
             Button(
                 onClick = onRequestKick,
@@ -6649,27 +6723,21 @@ private fun BuyinRequestsBottomSheet(
 @Composable
 private fun FloorControlsSheet(
     state: TableUiState,
-    onTogglePause: () -> Unit,
-    onQueueBombPot: (ante: Long, doubleBoard: Boolean) -> Unit,
+    onToggleCoHost: (userId: Long, promote: Boolean) -> Unit,
     onRequestKickPlayer: (SeatView) -> Unit,
     onForceSitOut: (userId: Long, seat: Int) -> Unit,
     onAdjustStack: (seat: Int, delta: Long, reason: String) -> Unit,
     onRefreshBuyinRequests: () -> Unit,
     onDecideBuyinRequest: (requestId: Long, approve: Boolean) -> Unit,
-    onApproveBuyIn: (reqId: String, userId: Long, amount: Long, approved: Boolean) -> Unit,
-    onRequestTerminate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val seatedPlayers = state.seats.filter { it.status != SeatStatus.EMPTY && it.userId > 0L }
-    var bombPotAnteText by remember { mutableStateOf("") }
-    var bombPotDoubleBoard by remember { mutableStateOf(true) }
+    val seatedUserIds = seatedPlayers.map { it.userId }.toSet()
+    val unseatedCoHosts = state.coHostUserIds.filter { it !in seatedUserIds }.sorted()
     var selectedSeatForAdjust by remember { mutableStateOf<Int?>(null) }
     var stackDeltaText by remember { mutableStateOf("") }
     var stackReason by remember { mutableStateOf("Floor adjustment") }
-    var buyInReqId by remember { mutableStateOf("") }
-    var buyInUserId by remember { mutableStateOf("") }
-    var buyInAmount by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -6686,96 +6754,13 @@ private fun FloorControlsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Floor Controls",
+                text = "Floor Player Controls",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = PokerColors.TextPrimary,
             )
 
-            // 1. Table Lifecycle
-            Text(
-                text = "TABLE FLOOR",
-                style = MaterialTheme.typography.labelSmall,
-                color = PokerColors.Gold,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = onTogglePause,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
-                ) {
-                    Text(if (state.isPaused) "Resume Table" else "Pause Table", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-                Button(
-                    onClick = onRequestTerminate,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.CrimsonFold,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Text("Terminate", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            }
-
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
-
-            // 2. Queue Bomb Pot
-            Text(
-                text = "QUEUE BOMB POT",
-                style = MaterialTheme.typography.labelSmall,
-                color = PokerColors.Gold,
-                fontWeight = FontWeight.SemiBold,
-            )
-            val defaultAnte = (state.bigBlind * 2).coerceAtLeast(20L)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = bombPotAnteText,
-                    onValueChange = { bombPotAnteText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Ante (default $defaultAnte)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = {
-                        val ante = bombPotAnteText.trim().toLongOrNull()?.coerceAtLeast(1L) ?: defaultAnte
-                        onQueueBombPot(ante, bombPotDoubleBoard)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
-                ) {
-                    Text("Queue", fontWeight = FontWeight.Bold)
-                }
-            }
-            TableSettingSwitchRow(
-                title = "Double Board Bomb Pot",
-                subtitle = "Deal two boards simultaneously on the bomb pot",
-                checked = bombPotDoubleBoard,
-                onCheckedChange = { bombPotDoubleBoard = it },
-            )
-
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
-
-            // 3. Seated Players
+            // 1. Seated Players & Co-Host Delegation
             Text(
                 text = "SEATED PLAYERS",
                 style = MaterialTheme.typography.labelSmall,
@@ -6786,6 +6771,9 @@ private fun FloorControlsSheet(
                 Text("No seated players.", style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
             } else {
                 seatedPlayers.forEach { seat ->
+                    val isSeatCoHost = seat.userId in state.coHostUserIds
+                    val canToggleSeatCoHost = state.canManageCoHosts && seat.userId != state.heroUserId
+                    val coHostBusy = state.coHostBusyUserId == seat.userId
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -6799,18 +6787,53 @@ private fun FloorControlsSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "Seat ${seat.seat + 1} • ${seat.displayName.ifBlank { "Player" }}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PokerColors.TextPrimary,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = "Seat ${seat.seat + 1} • ${seat.displayName.ifBlank { "Player" }}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PokerColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (isSeatCoHost) {
+                                    Text(
+                                        text = "CO-HOST",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF1A1304),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(PokerColors.Gold)
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             Text(
                                 text = "${seat.stack} chips",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = PokerColors.Gold,
                             )
+                        }
+                        if (canToggleSeatCoHost) {
+                            OutlinedButton(
+                                onClick = { onToggleCoHost(seat.userId, !isSeatCoHost) },
+                                enabled = !coHostBusy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Text(
+                                    text = if (isSeatCoHost) "Remove Co-Host" else "Make Co-Host",
+                                    fontSize = 11.sp,
+                                    color = PokerColors.Gold,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -6890,85 +6913,52 @@ private fun FloorControlsSheet(
                 }
             }
 
+            if (state.canManageCoHosts && unseatedCoHosts.isNotEmpty()) {
+                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                Text(
+                    text = "UNSEATED CO-HOSTS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.Gold,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    unseatedCoHosts.forEach { uid ->
+                        val busy = state.coHostBusyUserId == uid
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0E1B16))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Player #$uid",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PokerColors.TextPrimary,
+                            )
+                            OutlinedButton(
+                                onClick = { onToggleCoHost(uid, false) },
+                                enabled = !busy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp),
+                            ) {
+                                Text("Remove", fontSize = 11.sp, color = PokerColors.CrimsonFold, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = PokerColors.SurfaceElevated)
 
-            // 4. Live Pending Buy-In & Reload Requests
+            // 2. Live Pending Buy-In & Reload Requests
             BuyinRequestsListSection(
                 state = state,
                 onRefresh = onRefreshBuyinRequests,
                 onDecide = onDecideBuyinRequest,
             )
-
-            // Fallback manual floor buy-in approval (WS)
-            Text(
-                text = "MANUAL BUY-IN OVERRIDE",
-                style = MaterialTheme.typography.labelSmall,
-                color = PokerColors.TextMuted,
-                fontWeight = FontWeight.SemiBold,
-            )
-            OutlinedTextField(
-                value = buyInReqId,
-                onValueChange = { buyInReqId = it },
-                label = { Text("Request ID") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = buyInUserId,
-                    onValueChange = { buyInUserId = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("User ID") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = buyInAmount,
-                    onValueChange = { buyInAmount = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Amount") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val uid = buyInUserId.trim().toLongOrNull()
-                val amt = buyInAmount.trim().toLongOrNull()
-                val valid = buyInReqId.isNotBlank() && uid != null && amt != null && amt > 0L
-                Button(
-                    onClick = {
-                        if (uid != null && amt != null) {
-                            onApproveBuyIn(buyInReqId.trim(), uid, amt, true)
-                            buyInReqId = ""
-                            buyInUserId = ""
-                            buyInAmount = ""
-                        }
-                    },
-                    enabled = valid,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
-                ) {
-                    Text("Approve", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (uid != null && amt != null) {
-                            onApproveBuyIn(buyInReqId.trim(), uid, amt, false)
-                            buyInReqId = ""
-                            buyInUserId = ""
-                            buyInAmount = ""
-                        }
-                    },
-                    enabled = valid,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Reject", color = PokerColors.CrimsonFold, fontWeight = FontWeight.Bold)
-                }
-            }
 
             Spacer(modifier = Modifier.height(12.dp))
         }
