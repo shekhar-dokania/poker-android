@@ -106,6 +106,7 @@ class TableViewModel(
     private var timerJob: Job? = null
     private var noticeJob: Job? = null
     private var pendingActionTimeoutJob: Job? = null
+    private var awaitingReconnectSync = false
     private var chatPreviewJob: Job? = null
     private var tournamentAnnouncementJob: Job? = null
     private val reactionJobs = mutableMapOf<Int, Job>()
@@ -205,6 +206,7 @@ class TableViewModel(
         viewModelScope.launch {
             ws.connectionState.collect { conn ->
                 if (conn != WsConnectionState.CONNECTED) {
+                    awaitingReconnectSync = true
                     pendingActionTimeoutJob?.cancel()
                     pendingActionTimeoutJob = null
                 }
@@ -225,6 +227,11 @@ class TableViewModel(
         viewModelScope.launch {
             ws.rttMs.collect { rtt ->
                 _uiState.update { it.copy(rttMs = rtt) }
+            }
+        }
+        viewModelScope.launch {
+            ws.networkQuality.collect { quality ->
+                _uiState.update { it.copy(networkQualityOverride = quality) }
             }
         }
         viewModelScope.launch {
@@ -283,6 +290,42 @@ class TableViewModel(
                     noticeJob = viewModelScope.launch {
                         delay(4_000L)
                         _uiState.update { st -> if (st.noticeBanner == nextBanner) st.copy(noticeBanner = null) else st }
+                    }
+                }
+
+                if (after.tableTerminated || after.takenOverByOtherDevice) {
+                    awaitingReconnectSync = false
+                    if (after.queuedOfflineAction != null) {
+                        _uiState.update { it.copy(queuedOfflineAction = null) }
+                    }
+                } else if (env.payload is ServerPayload.Snapshot || env.payload is ServerPayload.Delta) {
+                    if (after.connectionState == WsConnectionState.CONNECTED) {
+                        val queued = after.queuedOfflineAction
+                        if (queued != null && (awaitingReconnectSync || env.payload is ServerPayload.Snapshot)) {
+                            awaitingReconnectSync = false
+                            _uiState.update { it.copy(queuedOfflineAction = null) }
+                            when (val resolution = evaluateQueuedOfflineAction(queued, after)) {
+                                QueuedActionResolution.Send -> {
+                                    val msgId = ws.sendPlayerAction(
+                                        queued.handId,
+                                        queued.turnToken,
+                                        queued.kind,
+                                        queued.amount,
+                                    )
+                                    if (msgId != null) {
+                                        _uiState.update { it.copy(pendingActionMsgId = msgId) }
+                                        startPendingActionTimeout(msgId)
+                                        showTransientNotice("Reconnected — sent ${queued.label}")
+                                    } else {
+                                        awaitingReconnectSync = true
+                                        _uiState.update { it.copy(queuedOfflineAction = queued) }
+                                    }
+                                }
+                                is QueuedActionResolution.Discard -> {
+                                    showTransientNotice(resolution.reasonMessage)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -715,22 +758,53 @@ class TableViewModel(
         }
     }
 
-    fun sendAction(kind: ActionKind, amount: Long = 0L) {
-        val st = _uiState.value
-        val msgId = ws.sendPlayerAction(st.handId, st.turnToken, kind, amount)
-        if (msgId == null) {
-            showTransientNotice("Not connected — action not sent")
-            return
-        }
-        _uiState.update { it.copy(pendingActionMsgId = msgId) }
+    private fun startPendingActionTimeout(msgId: Long, timeoutMessage: String = "Action timed out") {
         pendingActionTimeoutJob?.cancel()
         pendingActionTimeoutJob = viewModelScope.launch {
             delay(5_000L)
             if (_uiState.value.pendingActionMsgId == msgId) {
                 _uiState.update { it.copy(pendingActionMsgId = null) }
-                showTransientNotice("Action timed out")
+                showTransientNotice(timeoutMessage)
             }
         }
+    }
+
+    fun sendAction(kind: ActionKind, amount: Long = 0L) {
+        val st = _uiState.value
+        val msgId = ws.sendPlayerAction(st.handId, st.turnToken, kind, amount)
+        if (msgId == null) {
+            if (isQueueableTurnAction(kind) &&
+                st.isHeroTurn &&
+                st.handId > 0L &&
+                st.turnToken > 0L &&
+                !st.tableTerminated &&
+                !st.isPaused
+            ) {
+                val queued = QueuedOfflineAction(
+                    handId = st.handId,
+                    turnToken = st.turnToken,
+                    kind = kind,
+                    amount = amount,
+                    label = formatQueuedActionLabel(kind, amount, st),
+                )
+                awaitingReconnectSync = true
+                _uiState.update { it.copy(queuedOfflineAction = queued) }
+                showTransientNotice("Offline — queued ${queued.label}")
+            } else {
+                showTransientNotice("Not connected — action not sent")
+            }
+            return
+        }
+        awaitingReconnectSync = false
+        _uiState.update { it.copy(pendingActionMsgId = msgId, queuedOfflineAction = null) }
+        startPendingActionTimeout(msgId)
+    }
+
+    fun cancelQueuedOfflineAction() {
+        if (_uiState.value.queuedOfflineAction == null) return
+        awaitingReconnectSync = false
+        _uiState.update { it.copy(queuedOfflineAction = null) }
+        showTransientNotice("Queued action cancelled")
     }
 
     fun setPreAction(kind: PreActionKind, expectedBet: Long = 0L) {
@@ -766,14 +840,7 @@ class TableViewModel(
             return
         }
         _uiState.update { it.copy(pendingActionMsgId = msgId) }
-        pendingActionTimeoutJob?.cancel()
-        pendingActionTimeoutJob = viewModelScope.launch {
-            delay(5_000L)
-            if (_uiState.value.pendingActionMsgId == msgId) {
-                _uiState.update { it.copy(pendingActionMsgId = null) }
-                showTransientNotice("Timebank request timed out")
-            }
-        }
+        startPendingActionTimeout(msgId, "Timebank request timed out")
     }
 
     fun respondRit(accept: Boolean) {

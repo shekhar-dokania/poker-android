@@ -4,11 +4,13 @@ import com.example.clubpoker.data.FairnessVerificationStatus
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.HandFairnessProof
 import com.example.clubpoker.data.HandReplayView
+import com.example.clubpoker.data.NetworkQualityTracker
 import com.example.clubpoker.data.SeedCeremonyContribution
 import com.example.clubpoker.data.SeedCeremonyProof
 import com.example.clubpoker.data.TableCreationDefaults
 import com.example.clubpoker.data.TableVariantOption
 import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.verifyHandFairness
 import com.example.clubpoker.data.verifySeedCeremony
 import com.example.clubpoker.proto.ActionAck
@@ -42,16 +44,22 @@ import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
 import com.example.clubpoker.proto.SetPreActionCmd
 import com.example.clubpoker.proto.ShowMask
+import com.example.clubpoker.proto.SignalQuality
 import com.example.clubpoker.proto.Street
 import com.example.clubpoker.proto.TableDelta
 import com.example.clubpoker.proto.TableDeltaKind
 import com.example.clubpoker.proto.TableSnapshot
 import com.example.clubpoker.ui.table.LowCreditsAlert
 import com.example.clubpoker.ui.table.PresetReaction
+import com.example.clubpoker.ui.table.QueuedActionResolution
+import com.example.clubpoker.ui.table.QueuedOfflineAction
 import com.example.clubpoker.ui.table.SeatActionBadge
 import com.example.clubpoker.ui.table.TableStateReducer
 import com.example.clubpoker.ui.table.TableUiState
 import com.example.clubpoker.ui.table.contextualChatPhrases
+import com.example.clubpoker.ui.table.evaluateQueuedOfflineAction
+import com.example.clubpoker.ui.table.formatQueuedActionLabel
+import com.example.clubpoker.ui.table.isQueueableTurnAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -2036,5 +2044,368 @@ class ProtoCodecAndReducerTest {
             val env = ProtoCodec.decodeServerEnvelope(out.toByteArray())
             assertEquals("Expected seq=42 without overflow for len=$len", 42L, env.serverSeq)
         }
+    }
+
+    @Test
+    fun formatQueuedActionLabelAndQueueabilityCheckAllKinds() {
+        val base = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            bigBlind = 20L,
+            currentBet = 60L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, streetBet = 20L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        assertEquals("Fold", formatQueuedActionLabel(ActionKind.FOLD, 0L, base))
+        assertEquals("Check", formatQueuedActionLabel(ActionKind.CHECK, 0L, base))
+        assertEquals("Call 40", formatQueuedActionLabel(ActionKind.CALL, 0L, base))
+        assertEquals("Call", formatQueuedActionLabel(ActionKind.CALL, 0L, base.copy(currentBet = 20L)))
+        assertEquals("Bet 100", formatQueuedActionLabel(ActionKind.BET, 100L, base))
+        assertEquals("Raise to 180", formatQueuedActionLabel(ActionKind.RAISE_TO, 180L, base))
+        assertEquals("All-In", formatQueuedActionLabel(ActionKind.ALL_IN, 0L, base))
+        assertEquals("POST_STRADDLE", formatQueuedActionLabel(ActionKind.POST_STRADDLE, 40L, base))
+
+        assertTrue(isQueueableTurnAction(ActionKind.FOLD))
+        assertTrue(isQueueableTurnAction(ActionKind.CHECK))
+        assertTrue(isQueueableTurnAction(ActionKind.CALL))
+        assertTrue(isQueueableTurnAction(ActionKind.BET))
+        assertTrue(isQueueableTurnAction(ActionKind.RAISE_TO))
+        assertTrue(isQueueableTurnAction(ActionKind.ALL_IN))
+        assertFalse(isQueueableTurnAction(ActionKind.POST_STRADDLE))
+    }
+
+    @Test
+    fun evaluateQueuedOfflineActionValidatesAndDiscardsSafely() {
+        fun makeState(
+            currentBet: Long = 0L,
+            streetBet: Long = 0L,
+            stack: Long = 500L,
+            bigBlind: Long = 20L,
+            minRaiseTo: Long = 40L,
+            handId: Long = 10L,
+            turnToken: Long = 7L,
+            actingSeat: Int? = 0,
+            isPaused: Boolean = false,
+            tableTerminated: Boolean = false,
+        ) = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = handId,
+            turnToken = turnToken,
+            actingSeat = actingSeat,
+            street = Street.FLOP,
+            bigBlind = bigBlind,
+            currentBet = currentBet,
+            minRaiseTo = minRaiseTo,
+            isPaused = isPaused,
+            tableTerminated = tableTerminated,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = stack, streetBet = streetBet, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 500L, streetBet = currentBet, status = SeatStatus.ACTIVE),
+            ),
+        )
+
+        fun queued(kind: ActionKind, amount: Long = 0L, label: String = kind.name) = QueuedOfflineAction(
+            handId = 10L,
+            turnToken = 7L,
+            kind = kind,
+            amount = amount,
+            label = label,
+        )
+
+        // Valid Send cases
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.FOLD, label = "Fold"), makeState()))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.ALL_IN, label = "All-In"), makeState()))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.CHECK, label = "Check"), makeState(currentBet = 0L)))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.CALL, label = "Call 40"), makeState(currentBet = 60L, streetBet = 20L)))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.BET, amount = 40L, label = "Bet 40"), makeState(currentBet = 0L, bigBlind = 20L)))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.BET, amount = 15L, label = "Bet 15"), makeState(currentBet = 0L, stack = 15L, bigBlind = 20L)))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.RAISE_TO, amount = 120L, label = "Raise to 120"), makeState(currentBet = 60L, minRaiseTo = 100L)))
+        assertEquals(QueuedActionResolution.Send, evaluateQueuedOfflineAction(queued(ActionKind.RAISE_TO, amount = 80L, label = "Raise to 80"), makeState(currentBet = 60L, stack = 80L, streetBet = 0L, minRaiseTo = 100L)))
+
+        // Discard: terminal / state transitions
+        assertEquals(
+            QueuedActionResolution.Discard("Table ended — queued Fold discarded"),
+            evaluateQueuedOfflineAction(queued(ActionKind.FOLD, label = "Fold"), makeState(tableTerminated = true)),
+        )
+        assertEquals(
+            QueuedActionResolution.Discard("Table paused — queued Fold discarded"),
+            evaluateQueuedOfflineAction(queued(ActionKind.FOLD, label = "Fold"), makeState(isPaused = true)),
+        )
+        assertEquals(
+            QueuedActionResolution.Discard("Hand moved on — queued Check discarded"),
+            evaluateQueuedOfflineAction(queued(ActionKind.CHECK, label = "Check"), makeState(handId = 11L)),
+        )
+        assertEquals(
+            QueuedActionResolution.Discard("Turn expired — queued Check discarded"),
+            evaluateQueuedOfflineAction(queued(ActionKind.CHECK, label = "Check"), makeState(turnToken = 8L)),
+        )
+        assertEquals(
+            QueuedActionResolution.Discard("Turn expired — queued Check discarded"),
+            evaluateQueuedOfflineAction(queued(ActionKind.CHECK, label = "Check"), makeState(actingSeat = 1)),
+        )
+
+        // Discard: illegal actions & invalid sizings
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.CHECK, label = "Check"), makeState(currentBet = 40L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.CALL, label = "Call"), makeState(currentBet = 0L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.BET, amount = 10L, label = "Bet 10"), makeState(currentBet = 0L, stack = 500L, bigBlind = 20L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.BET, amount = 600L, label = "Bet 600"), makeState(currentBet = 0L, stack = 500L, bigBlind = 20L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.BET, amount = 40L, label = "Bet 40"), makeState(currentBet = 20L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.RAISE_TO, amount = 80L, label = "Raise to 80"), makeState(currentBet = 60L, stack = 500L, minRaiseTo = 100L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.RAISE_TO, amount = 60L, label = "Raise to 60"), makeState(currentBet = 60L, stack = 500L, minRaiseTo = 100L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.RAISE_TO, amount = 600L, label = "Raise to 600"), makeState(currentBet = 60L, stack = 500L, minRaiseTo = 100L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.RAISE_TO, amount = 100L, label = "Raise to 100"), makeState(currentBet = 0L)) is QueuedActionResolution.Discard)
+        assertTrue(evaluateQueuedOfflineAction(queued(ActionKind.POST_STRADDLE, amount = 40L), makeState()) is QueuedActionResolution.Discard)
+    }
+
+    @Test
+    fun reducerPreservesQueuedOfflineActionAcrossSnapshotAndDelta() {
+        val queued = QueuedOfflineAction(
+            handId = 10L,
+            turnToken = 7L,
+            kind = ActionKind.CALL,
+            amount = 0L,
+            label = "Call 40",
+        )
+        val initial = TableUiState(
+            tableIdOrCode = "1",
+            heroUserId = 1L,
+            handId = 10L,
+            turnToken = 7L,
+            queuedOfflineAction = queued,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Hero", stack = 1000L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Villain", stack = 1000L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        val afterSnap = TableStateReducer.reduce(
+            initial,
+            ServerEnvelope(
+                serverSeq = 2L,
+                payload = ServerPayload.Snapshot(
+                    TableSnapshot(tableId = "1", handId = 11L, street = Street.PREFLOP, turnToken = 8L, seats = initial.seats),
+                ),
+            ),
+        )
+        assertEquals(queued, afterSnap.queuedOfflineAction)
+
+        val afterDelta = TableStateReducer.reduce(
+            afterSnap,
+            ServerEnvelope(
+                serverSeq = 3L,
+                payload = ServerPayload.Delta(
+                    TableDelta(
+                        handId = 11L,
+                        kind = TableDeltaKind.Action(
+                            ActionApplied(seat = 1, actionKind = ActionKind.FOLD, amount = 0L, newStack = 1000L, potTotal = 30L),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(queued, afterDelta.queuedOfflineAction)
+    }
+
+    @Test
+    fun networkQualityTrackerIgnoresSingleIsolatedRttSpike() {
+        val tracker = NetworkQualityTracker()
+        var t = 10_000L
+
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.GOOD, tracker.onPongReceived(t, t + 50L).quality)
+
+        // Single isolated spike (50ms -> 260ms -> 50ms) stays GOOD
+        t += 5_000L
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.GOOD, tracker.onPongReceived(t, t + 260L).quality)
+
+        t += 5_000L
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.GOOD, tracker.onPongReceived(t, t + 50L).quality)
+    }
+
+    @Test
+    fun networkQualityTrackerDegradesOnSustainedHighRtt() {
+        val tracker = NetworkQualityTracker()
+        var t = 10_000L
+
+        // 2 consecutive FAIR-range pongs degrade GOOD -> FAIR
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.GOOD, tracker.onPongReceived(t, t + 180L).quality)
+        t += 5_000L
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.FAIR, tracker.onPongReceived(t, t + 180L).quality)
+
+        // Sustained POOR-range pongs degrade FAIR -> POOR after 2 consecutive degraded samples
+        val poorTracker = NetworkQualityTracker()
+        var pt = 10_000L
+        poorTracker.onPingSent(pt)
+        assertEquals(SignalQuality.GOOD, poorTracker.onPongReceived(pt, pt + 400L).quality)
+        pt += 5_000L
+        poorTracker.onPingSent(pt)
+        assertEquals(SignalQuality.POOR, poorTracker.onPongReceived(pt, pt + 400L).quality)
+    }
+
+    @Test
+    fun networkQualityTrackerDegradesOnStalledInFlightPingViaTick() {
+        val tracker = NetworkQualityTracker()
+        val t0 = 20_000L
+
+        tracker.onPingSent(t0)
+        assertEquals(SignalQuality.GOOD, tracker.onTick(t0 + 1_499L).quality)
+        assertEquals(SignalQuality.FAIR, tracker.onTick(t0 + 1_500L).quality)
+        assertEquals(SignalQuality.FAIR, tracker.onTick(t0 + 2_499L).quality)
+        assertEquals(SignalQuality.POOR, tracker.onTick(t0 + 2_500L).quality)
+    }
+
+    @Test
+    fun networkQualityTrackerDegradesOnMissedPingsEvenWithFastPong() {
+        val tracker = NetworkQualityTracker()
+        var t = 30_000L
+
+        // First ping sent and never ponged -> second ping records 1st miss -> FAIR
+        tracker.onPingSent(t)
+        t += 5_000L
+        val afterOneMiss = tracker.onPingSent(t)
+        assertEquals(1, afterOneMiss.missedPings)
+        assertEquals(SignalQuality.FAIR, afterOneMiss.quality)
+
+        // Fast pong does not immediately erase the miss
+        val afterFastPong1 = tracker.onPongReceived(t, t + 30L)
+        assertEquals(1, afterFastPong1.missedPings)
+        assertEquals(SignalQuality.FAIR, afterFastPong1.quality)
+
+        // Another missed ping -> 2 misses -> POOR even after a fast pong
+        t += 5_000L
+        tracker.onPingSent(t)
+        t += 5_000L
+        val afterTwoMisses = tracker.onPingSent(t)
+        assertEquals(2, afterTwoMisses.missedPings)
+        assertEquals(SignalQuality.POOR, afterTwoMisses.quality)
+
+        val afterFastPong2 = tracker.onPongReceived(t, t + 30L)
+        assertEquals(2, afterFastPong2.missedPings)
+        assertEquals(SignalQuality.POOR, afterFastPong2.quality)
+    }
+
+    @Test
+    fun networkQualityTrackerRecoversStepWiseWithTwoCleanPongsPerTier() {
+        val tracker = NetworkQualityTracker()
+        var t = 40_000L
+
+        // Drive to POOR via sustained high RTT
+        tracker.onPingSent(t)
+        tracker.onPongReceived(t, t + 400L)
+        t += 5_000L
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.POOR, tracker.onPongReceived(t, t + 400L).quality)
+
+        // Push smoothed RTT well below 115ms and let jitter settle; verify never snaps POOR -> GOOD on 1 pong
+        // First fast pong (smoothed ~268ms >= 260) stays POOR
+        t += 5_000L
+        tracker.onPingSent(t)
+        assertEquals(SignalQuality.POOR, tracker.onPongReceived(t, t + 20L).quality)
+
+        // Feed fast pongs and record exact sequence of transitions
+        val transitions = mutableListOf<SignalQuality>()
+        repeat(15) {
+            t += 5_000L
+            tracker.onPingSent(t)
+            transitions += tracker.onPongReceived(t, t + 20L).quality
+        }
+        val firstFairIdx = transitions.indexOfFirst { it == SignalQuality.FAIR }
+        val firstGoodIdx = transitions.indexOfFirst { it == SignalQuality.GOOD }
+        assertTrue("Expected step through FAIR before GOOD, got $transitions", firstFairIdx >= 0)
+        assertTrue("Expected eventual recovery to GOOD, got $transitions", firstGoodIdx > firstFairIdx + 1)
+        assertEquals(SignalQuality.FAIR, transitions[firstFairIdx + 1])
+
+        // Clean check: direct reset+POOR via stalled ping with low RTT verifies exact 2-pong counts
+        val clean = NetworkQualityTracker()
+        var ct = 50_000L
+        clean.onPingSent(ct)
+        assertEquals(SignalQuality.POOR, clean.onTick(ct + 2_600L).quality)
+        // 1st clean pong stays POOR
+        assertEquals(SignalQuality.POOR, clean.onPongReceived(ct + 2_580L, ct + 2_600L).quality)
+        // 2nd clean pong steps POOR -> FAIR (never GOOD)
+        assertEquals(SignalQuality.FAIR, clean.onPongReceived(ct + 5_000L, ct + 5_020L).quality)
+        // 3rd clean pong stays FAIR
+        assertEquals(SignalQuality.FAIR, clean.onPongReceived(ct + 10_000L, ct + 10_020L).quality)
+        // 4th clean pong steps FAIR -> GOOD
+        assertEquals(SignalQuality.GOOD, clean.onPongReceived(ct + 15_000L, ct + 15_020L).quality)
+    }
+
+    @Test
+    fun networkQualityTrackerDegradesOnDropsAndDecaysAfter60s() {
+        val tracker = NetworkQualityTracker()
+        val t0 = 100_000L
+
+        val afterDrop = tracker.onUnexpectedDrop(t0)
+        assertEquals(1, afterDrop.recentDrops)
+        assertEquals(SignalQuality.POOR, afterDrop.quality)
+
+        // Reset preserving drops keeps recentDrops=1 and starts at FAIR
+        val afterReconnect = tracker.reset(preserveDrops = true, nowMs = t0 + 1_000L)
+        assertEquals(1, afterReconnect.recentDrops)
+        assertEquals(SignalQuality.FAIR, afterReconnect.quality)
+
+        // Clean pongs within 60s window cannot promote FAIR -> GOOD while drop is still active
+        assertEquals(SignalQuality.FAIR, tracker.onPongReceived(t0 + 2_000L, t0 + 2_030L).quality)
+        assertEquals(SignalQuality.FAIR, tracker.onPongReceived(t0 + 7_000L, t0 + 7_030L).quality)
+
+        // After 60_000ms the drop decays and 2 clean pongs promote FAIR -> GOOD
+        val afterDecay1 = tracker.onPongReceived(t0 + 60_001L, t0 + 60_031L)
+        assertEquals(0, afterDecay1.recentDrops)
+        assertEquals(SignalQuality.FAIR, afterDecay1.quality)
+
+        val afterDecay2 = tracker.onPongReceived(t0 + 65_001L, t0 + 65_031L)
+        assertEquals(0, afterDecay2.recentDrops)
+        assertEquals(SignalQuality.GOOD, afterDecay2.quality)
+
+        // reset(preserveDrops = false) clears drops immediately
+        tracker.onUnexpectedDrop(t0 + 70_000L)
+        val fullReset = tracker.reset(preserveDrops = false, nowMs = t0 + 70_100L)
+        assertEquals(0, fullReset.recentDrops)
+        assertEquals(SignalQuality.GOOD, fullReset.quality)
+    }
+
+    @Test
+    fun tableUiStateSignalQualityHonorsOverrideWhenConnectedAndFallsBackToRtt() {
+        // Connected with override uses override regardless of rttMs
+        val overrideFair = TableUiState(
+            connectionState = WsConnectionState.CONNECTED,
+            rttMs = 30,
+            networkQualityOverride = SignalQuality.FAIR,
+        )
+        assertEquals(SignalQuality.FAIR, overrideFair.signalQuality)
+
+        val overrideGood = TableUiState(
+            connectionState = WsConnectionState.CONNECTED,
+            rttMs = 450,
+            networkQualityOverride = SignalQuality.GOOD,
+        )
+        assertEquals(SignalQuality.GOOD, overrideGood.signalQuality)
+
+        // Disconnected always reports POOR even if override is GOOD
+        val disconnected = TableUiState(
+            connectionState = WsConnectionState.RECONNECTING,
+            rttMs = 20,
+            networkQualityOverride = SignalQuality.GOOD,
+        )
+        assertEquals(SignalQuality.POOR, disconnected.signalQuality)
+
+        // Connected with null override falls back to rttMs thresholds
+        assertEquals(
+            SignalQuality.GOOD,
+            TableUiState(connectionState = WsConnectionState.CONNECTED, rttMs = 80, networkQualityOverride = null).signalQuality,
+        )
+        assertEquals(
+            SignalQuality.FAIR,
+            TableUiState(connectionState = WsConnectionState.CONNECTED, rttMs = 150, networkQualityOverride = null).signalQuality,
+        )
+        assertEquals(
+            SignalQuality.POOR,
+            TableUiState(connectionState = WsConnectionState.CONNECTED, rttMs = 350, networkQualityOverride = null).signalQuality,
+        )
     }
 }

@@ -44,5 +44,6 @@ Update impacted docs alongside code changes:
 - **Supply chain & privacy:** Scan Gradle dependencies for CVEs, generate release SBOMs, keep keystores strictly in CI secret vaults, request minimal permissions, and update Google Play Data Safety when adding SDKs or data fields.
 
 ## 8. Release & Communication Discipline
-- Never commit, push, or install onto devices without explicit user request.
+- Never commit, push, or cut store releases without explicit user request.
+- After completing verified mobile changes, always build, install, and launch the latest debug build on the user's connected phone(s) automatically (never silently uninstall a differently signed store build without asking).
 - Before asking the user for input, briefly state current context/status and what the decision is about.

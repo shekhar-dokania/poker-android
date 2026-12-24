@@ -253,6 +253,19 @@ data class TournamentAnnouncementState(
     val actorUserId: Long = 0L,
 )
 
+data class QueuedOfflineAction(
+    val handId: Long,
+    val turnToken: Long,
+    val kind: ActionKind,
+    val amount: Long,
+    val label: String,
+)
+
+sealed interface QueuedActionResolution {
+    data object Send : QueuedActionResolution
+    data class Discard(val reasonMessage: String) : QueuedActionResolution
+}
+
 data class TableUiState(
     val serverUrl: String = "",
     val tableIdOrCode: String = "",
@@ -342,9 +355,11 @@ data class TableUiState(
     val tableNotFound: Boolean = false,
     val takenOverByOtherDevice: Boolean = false,
     val pendingActionMsgId: Long? = null,
+    val queuedOfflineAction: QueuedOfflineAction? = null,
     val connectionState: WsConnectionState = WsConnectionState.DISCONNECTED,
     val disconnectKind: WsDisconnectKind = WsDisconnectKind.NONE,
     val rttMs: Int = 0,
+    val networkQualityOverride: SignalQuality? = null,
     val lastServerSeq: Long = 0L,
     val heroUserId: Long = 0L,
     val chatMessages: List<ChatFeedItem> = emptyList(),
@@ -465,6 +480,7 @@ data class TableUiState(
     val signalQuality: SignalQuality
         get() = when {
             connectionState != WsConnectionState.CONNECTED -> SignalQuality.POOR
+            networkQualityOverride != null -> networkQualityOverride
             rttMs > 300 -> SignalQuality.POOR
             rttMs >= 120 -> SignalQuality.FAIR
             else -> SignalQuality.GOOD
@@ -592,6 +608,71 @@ fun computePreActionOptions(state: TableUiState, displayInBigBlinds: Boolean): L
             PreActionOption(PreActionKind.PRE_ACTION_CALL, "Call $amtText", expectedBet = state.currentBet),
             PreActionOption(PreActionKind.PRE_ACTION_CALL_ANY, "Call Any", 0L),
         )
+    }
+}
+
+fun formatQueuedActionLabel(kind: ActionKind, amount: Long, state: TableUiState): String {
+    val toCall = (state.currentBet - (state.heroSeat?.streetBet ?: 0L)).coerceAtLeast(0L)
+    return when (kind) {
+        ActionKind.FOLD -> "Fold"
+        ActionKind.CHECK -> "Check"
+        ActionKind.CALL -> if (toCall > 0L) "Call $toCall" else "Call"
+        ActionKind.BET -> "Bet $amount"
+        ActionKind.RAISE_TO -> "Raise to $amount"
+        ActionKind.ALL_IN -> "All-In"
+        else -> kind.name
+    }
+}
+
+fun isQueueableTurnAction(kind: ActionKind): Boolean = when (kind) {
+    ActionKind.FOLD,
+    ActionKind.CHECK,
+    ActionKind.CALL,
+    ActionKind.BET,
+    ActionKind.RAISE_TO,
+    ActionKind.ALL_IN,
+    -> true
+    ActionKind.POST_STRADDLE -> false
+}
+
+fun evaluateQueuedOfflineAction(
+    queued: QueuedOfflineAction,
+    state: TableUiState,
+): QueuedActionResolution {
+    if (state.tableTerminated) {
+        return QueuedActionResolution.Discard("Table ended — queued ${queued.label} discarded")
+    }
+    if (state.isPaused) {
+        return QueuedActionResolution.Discard("Table paused — queued ${queued.label} discarded")
+    }
+    if (state.handId != queued.handId) {
+        return QueuedActionResolution.Discard("Hand moved on — queued ${queued.label} discarded")
+    }
+    if (!state.isHeroTurn || state.turnToken != queued.turnToken) {
+        return QueuedActionResolution.Discard("Turn expired — queued ${queued.label} discarded")
+    }
+    val hero = state.heroSeat
+        ?: return QueuedActionResolution.Discard("Action no longer valid — queued ${queued.label} discarded")
+    val toCall = (state.currentBet - hero.streetBet).coerceAtLeast(0L)
+    val maxTotalBet = hero.stack + hero.streetBet
+    val valid = when (queued.kind) {
+        ActionKind.FOLD, ActionKind.ALL_IN -> true
+        ActionKind.CHECK -> toCall == 0L
+        ActionKind.CALL -> toCall > 0L
+        ActionKind.BET -> toCall == 0L &&
+            queued.amount > 0L &&
+            queued.amount <= maxTotalBet &&
+            (queued.amount >= state.bigBlind || queued.amount == maxTotalBet)
+        ActionKind.RAISE_TO -> toCall > 0L &&
+            queued.amount > state.currentBet &&
+            queued.amount <= maxTotalBet &&
+            (queued.amount >= state.minRaiseTo || queued.amount == maxTotalBet)
+        else -> false
+    }
+    return if (valid) {
+        QueuedActionResolution.Send
+    } else {
+        QueuedActionResolution.Discard("Action no longer valid — queued ${queued.label} discarded")
     }
 }
 

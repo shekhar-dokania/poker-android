@@ -576,6 +576,7 @@ fun TableScreen(
                                 onDealNextHand = { viewModel.startHand() },
                                 onResumeTable = { viewModel.pauseTable(false) },
                                 onOpenRefill = { viewModel.openRefillSheet() },
+                                onCancelQueuedAction = { viewModel.cancelQueuedOfflineAction() },
                             )
                         }
 
@@ -2714,6 +2715,7 @@ private fun PortraitPokerFelt(
     onDealNextHand: () -> Unit,
     onResumeTable: () -> Unit,
     onOpenRefill: () -> Unit = {},
+    onCancelQueuedAction: () -> Unit = {},
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wDp = maxWidth.value
@@ -3246,44 +3248,85 @@ private fun PortraitPokerFelt(
                 }
             }
             AnimatedVisibility(
-                visible = showDisconnectCard &&
-                    (state.connectionState == WsConnectionState.RECONNECTING || state.connectionState == WsConnectionState.DISCONNECTED) &&
-                    !state.tableTerminated,
+                visible = (showDisconnectCard || state.queuedOfflineAction != null) &&
+                    !state.tableTerminated &&
+                    (state.connectionState == WsConnectionState.RECONNECTING ||
+                        state.connectionState == WsConnectionState.DISCONNECTED ||
+                        state.queuedOfflineAction != null),
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(120)),
             ) {
                 val isServerOutage = state.disconnectKind == WsDisconnectKind.SERVER_OUTAGE
+                val isSyncingQueued = state.connectionState == WsConnectionState.CONNECTED && state.queuedOfflineAction != null
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = 20.dp)
+                        .widthIn(max = 216.dp)
                         .testTag("table_conn_banner")
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xEB0B1C16))
                         .border(
                             1.dp,
-                            if (isServerOutage) PokerColors.GoldSoft else Color(0xA6EF4444),
+                            if (isServerOutage || isSyncingQueued) PokerColors.GoldSoft else Color(0xA6EF4444),
                             RoundedCornerShape(12.dp),
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = if (isServerOutage) "Server Temporarily Unavailable" else "Poor or Lost Connection",
-                        color = if (isServerOutage) PokerColors.Gold else Color(0xFFFCA5A5),
+                        text = when {
+                            isSyncingQueued -> "Syncing Table"
+                            isServerOutage -> "Server Unavailable"
+                            else -> "Connection Lost"
+                        },
+                        color = if (isServerOutage || isSyncingQueued) PokerColors.Gold else Color(0xFFFCA5A5),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = if (isServerOutage) {
-                            "Your seat and hand are safe. We'll notify you as soon as the table is back."
-                        } else {
-                            "Check your Wi-Fi or cellular connection. Reconnecting automatically — your seat is protected."
+                        text = when {
+                            isSyncingQueued -> "Confirming latest table state."
+                            isServerOutage -> "Seat protected. Reconnecting soon."
+                            else -> "Reconnecting — seat protected."
                         },
                         color = PokerColors.TextMuted,
                         style = MaterialTheme.typography.labelSmall,
                         textAlign = TextAlign.Center,
                     )
+                    val queued = state.queuedOfflineAction
+                    if (queued != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Queued: ${queued.label}",
+                                color = PokerColors.Gold,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            TextButton(
+                                onClick = onCancelQueuedAction,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 24.dp)
+                                    .testTag("table_conn_cancel_queued_btn"),
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    color = PokerColors.TextPrimary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

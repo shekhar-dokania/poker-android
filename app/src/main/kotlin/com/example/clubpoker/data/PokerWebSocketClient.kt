@@ -9,6 +9,7 @@ import com.example.clubpoker.proto.ServerEnvelope
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
 import com.example.clubpoker.proto.ShowMask
+import com.example.clubpoker.proto.SignalQuality
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,8 @@ import okio.ByteString
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class WsConnectionState {
     DISCONNECTED,
@@ -44,6 +47,228 @@ enum class WsDisconnectKind {
     NONE,
     LOCAL_NETWORK,
     SERVER_OUTAGE,
+}
+
+data class NetworkQualitySnapshot(
+    val rttMs: Int,
+    val jitterMs: Int,
+    val missedPings: Int,
+    val recentDrops: Int,
+    val quality: SignalQuality,
+)
+
+class NetworkQualityTracker {
+    private val window = ArrayDeque<Boolean>()
+    private var pendingPingTsMs: Long? = null
+    private var smoothedRttMs: Double? = null
+    private var lastRawRttMs: Int? = null
+    private var smoothedJitterMs: Double = 0.0
+    private val unexpectedDropTimestampsMs = ArrayDeque<Long>()
+    private var displayedQuality: SignalQuality = SignalQuality.GOOD
+    private var consecutiveDegradeSamples: Int = 0
+    private var consecutiveCleanPongs: Int = 0
+
+    private fun pruneDrops(nowMs: Long) {
+        unexpectedDropTimestampsMs.removeAll { ts -> nowMs - ts > DROP_WINDOW_MS }
+    }
+
+    private fun inFlightAgeMs(nowMs: Long): Long =
+        pendingPingTsMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L
+
+    private fun missedPingCount(): Int = window.count { !it }
+
+    private fun recordOutcome(acked: Boolean) {
+        window.addLast(acked)
+        while (window.size > MAX_WINDOW_SIZE) {
+            window.removeFirst()
+        }
+    }
+
+    private fun severity(quality: SignalQuality): Int = when (quality) {
+        SignalQuality.GOOD -> 0
+        SignalQuality.FAIR -> 1
+        SignalQuality.POOR -> 2
+    }
+
+    private fun applyHardDegrade(nowMs: Long) {
+        val age = inFlightAgeMs(nowMs)
+        val missed = missedPingCount()
+        val drops = unexpectedDropTimestampsMs.size
+        when {
+            age >= STALLED_POOR_MS || missed >= 2 || drops >= 2 -> {
+                displayedQuality = SignalQuality.POOR
+                consecutiveCleanPongs = 0
+            }
+            age >= STALLED_FAIR_MS || missed >= 1 || drops == 1 -> {
+                if (displayedQuality == SignalQuality.GOOD) {
+                    displayedQuality = SignalQuality.FAIR
+                }
+                consecutiveCleanPongs = 0
+            }
+        }
+    }
+
+    fun snapshot(nowMs: Long): NetworkQualitySnapshot {
+        pruneDrops(nowMs)
+        return NetworkQualitySnapshot(
+            rttMs = smoothedRttMs?.roundToInt() ?: 0,
+            jitterMs = smoothedJitterMs.roundToInt(),
+            missedPings = missedPingCount(),
+            recentDrops = unexpectedDropTimestampsMs.size,
+            quality = displayedQuality,
+        )
+    }
+
+    fun onPingSent(nowMs: Long): NetworkQualitySnapshot {
+        if (pendingPingTsMs != null) {
+            recordOutcome(false)
+            consecutiveCleanPongs = 0
+        }
+        pendingPingTsMs = nowMs
+        pruneDrops(nowMs)
+        applyHardDegrade(nowMs)
+        return snapshot(nowMs)
+    }
+
+    fun onPongReceived(clientTsMs: Long, nowMs: Long): NetworkQualitySnapshot {
+        val rawRtt = (nowMs - clientTsMs).coerceIn(0L, MAX_RAW_RTT_MS).toInt()
+        pendingPingTsMs = null
+        recordOutcome(true)
+        smoothedRttMs = smoothedRttMs?.let { prev ->
+            prev + RTT_EWMA_ALPHA * (rawRtt - prev)
+        } ?: rawRtt.toDouble()
+        val prevRaw = lastRawRttMs
+        if (prevRaw != null) {
+            val delta = abs(rawRtt - prevRaw).toDouble()
+            smoothedJitterMs = (smoothedJitterMs + (delta - smoothedJitterMs) / 4.0).coerceAtLeast(0.0)
+        }
+        lastRawRttMs = rawRtt
+
+        pruneDrops(nowMs)
+        val missed = missedPingCount()
+        val drops = unexpectedDropTimestampsMs.size
+
+        if (missed >= 2 || drops >= 2) {
+            displayedQuality = SignalQuality.POOR
+            consecutiveCleanPongs = 0
+            consecutiveDegradeSamples = 0
+        } else if ((missed >= 1 || drops == 1) && displayedQuality == SignalQuality.GOOD) {
+            displayedQuality = SignalQuality.FAIR
+            consecutiveCleanPongs = 0
+            consecutiveDegradeSamples = 0
+        } else {
+            val rtt = smoothedRttMs ?: 0.0
+            val jitter = smoothedJitterMs
+            val softTarget = when {
+                rtt >= SOFT_POOR_RTT_MS || jitter >= SOFT_POOR_JITTER_MS -> SignalQuality.POOR
+                rtt >= SOFT_FAIR_RTT_MS || jitter >= SOFT_FAIR_JITTER_MS -> SignalQuality.FAIR
+                else -> SignalQuality.GOOD
+            }
+            if (severity(softTarget) > severity(displayedQuality)) {
+                consecutiveDegradeSamples++
+                consecutiveCleanPongs = 0
+                if (consecutiveDegradeSamples >= HYSTERESIS_SAMPLES) {
+                    displayedQuality = softTarget
+                    consecutiveDegradeSamples = 0
+                }
+            } else {
+                consecutiveDegradeSamples = 0
+                when (displayedQuality) {
+                    SignalQuality.POOR -> {
+                        if (rtt < RECOVER_TO_FAIR_RTT_MS && jitter < RECOVER_TO_FAIR_JITTER_MS && missed < 2 && drops < 2) {
+                            consecutiveCleanPongs++
+                            if (consecutiveCleanPongs >= HYSTERESIS_SAMPLES) {
+                                displayedQuality = SignalQuality.FAIR
+                                consecutiveCleanPongs = 0
+                            }
+                        } else {
+                            consecutiveCleanPongs = 0
+                        }
+                    }
+                    SignalQuality.FAIR -> {
+                        if (rtt < RECOVER_TO_GOOD_RTT_MS && jitter < RECOVER_TO_GOOD_JITTER_MS && missed == 0 && drops == 0) {
+                            consecutiveCleanPongs++
+                            if (consecutiveCleanPongs >= HYSTERESIS_SAMPLES) {
+                                displayedQuality = SignalQuality.GOOD
+                                consecutiveCleanPongs = 0
+                            }
+                        } else {
+                            consecutiveCleanPongs = 0
+                        }
+                    }
+                    SignalQuality.GOOD -> {
+                        consecutiveCleanPongs = 0
+                    }
+                }
+            }
+        }
+        return snapshot(nowMs)
+    }
+
+    fun onTick(nowMs: Long): NetworkQualitySnapshot {
+        pruneDrops(nowMs)
+        applyHardDegrade(nowMs)
+        return snapshot(nowMs)
+    }
+
+    fun onUnexpectedDrop(nowMs: Long): NetworkQualitySnapshot {
+        pruneDrops(nowMs)
+        unexpectedDropTimestampsMs.addLast(nowMs)
+        while (unexpectedDropTimestampsMs.size > MAX_DROP_HISTORY) {
+            unexpectedDropTimestampsMs.removeFirst()
+        }
+        pendingPingTsMs = null
+        displayedQuality = SignalQuality.POOR
+        consecutiveCleanPongs = 0
+        consecutiveDegradeSamples = 0
+        return snapshot(nowMs)
+    }
+
+    fun reset(preserveDrops: Boolean, nowMs: Long? = null): NetworkQualitySnapshot {
+        window.clear()
+        pendingPingTsMs = null
+        smoothedRttMs = null
+        lastRawRttMs = null
+        smoothedJitterMs = 0.0
+        consecutiveDegradeSamples = 0
+        consecutiveCleanPongs = 0
+        if (preserveDrops) {
+            if (nowMs != null) pruneDrops(nowMs)
+        } else {
+            unexpectedDropTimestampsMs.clear()
+        }
+        displayedQuality = if (preserveDrops && unexpectedDropTimestampsMs.isNotEmpty()) {
+            SignalQuality.FAIR
+        } else {
+            SignalQuality.GOOD
+        }
+        return NetworkQualitySnapshot(
+            rttMs = 0,
+            jitterMs = 0,
+            missedPings = 0,
+            recentDrops = unexpectedDropTimestampsMs.size,
+            quality = displayedQuality,
+        )
+    }
+
+    companion object {
+        const val MAX_WINDOW_SIZE = 10
+        const val MAX_DROP_HISTORY = 20
+        const val DROP_WINDOW_MS = 60_000L
+        const val MAX_RAW_RTT_MS = 9_999L
+        const val RTT_EWMA_ALPHA = 0.35
+        const val HYSTERESIS_SAMPLES = 2
+        const val STALLED_FAIR_MS = 1_500L
+        const val STALLED_POOR_MS = 2_500L
+        const val SOFT_FAIR_RTT_MS = 150.0
+        const val SOFT_POOR_RTT_MS = 320.0
+        const val SOFT_FAIR_JITTER_MS = 60.0
+        const val SOFT_POOR_JITTER_MS = 140.0
+        const val RECOVER_TO_FAIR_RTT_MS = 260.0
+        const val RECOVER_TO_FAIR_JITTER_MS = 110.0
+        const val RECOVER_TO_GOOD_RTT_MS = 115.0
+        const val RECOVER_TO_GOOD_JITTER_MS = 45.0
+    }
 }
 
 class PokerWebSocketClient(
@@ -64,8 +289,19 @@ class PokerWebSocketClient(
     private val _rttMs = MutableStateFlow(0)
     val rttMs: StateFlow<Int> = _rttMs.asStateFlow()
 
+    private val _networkQuality = MutableStateFlow<SignalQuality?>(null)
+    val networkQuality: StateFlow<SignalQuality?> = _networkQuality.asStateFlow()
+
     private val _tableNotFound = MutableStateFlow(false)
     val tableNotFound: StateFlow<Boolean> = _tableNotFound.asStateFlow()
+
+    private val qualityTracker = NetworkQualityTracker()
+    private val qualityLock = Any()
+
+    private fun publishQuality(snap: NetworkQualitySnapshot) {
+        _rttMs.value = snap.rttMs
+        _networkQuality.value = snap.quality
+    }
 
     private val _envelopes = MutableSharedFlow<ServerEnvelope>(extraBufferCapacity = 64)
     val envelopes: SharedFlow<ServerEnvelope> = _envelopes.asSharedFlow()
@@ -176,6 +412,7 @@ class PokerWebSocketClient(
     }
 
     @Volatile private var closedByUser = false
+    @Volatile private var isForegroundReconnect = false
     @Volatile private var lastSeenSeq = 0L
     @Volatile private var reconnectAttempts = 0
     @Volatile private var consecutiveAuthFailures = 0
@@ -235,17 +472,32 @@ class PokerWebSocketClient(
             currentWs == null || state != WsConnectionState.CONNECTED -> {
                 reconnectAttempts = 0
                 consecutiveAuthFailures = 0
-                openSocket(isReconnect = true)
+                isForegroundReconnect = true
+                try {
+                    openSocket(isReconnect = true)
+                } finally {
+                    isForegroundReconnect = false
+                }
             }
             lastInboundFrameMs > 0L && (now - lastInboundFrameMs) > staleThresholdMs -> {
                 reconnectAttempts = 0
-                openSocket(isReconnect = true)
+                isForegroundReconnect = true
+                try {
+                    openSocket(isReconnect = true)
+                } finally {
+                    isForegroundReconnect = false
+                }
             }
             else -> {
                 val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), now)
                 if (!currentWs.send(ByteString.of(*ping))) {
                     reconnectAttempts = 0
-                    openSocket(isReconnect = true)
+                    isForegroundReconnect = true
+                    try {
+                        openSocket(isReconnect = true)
+                    } finally {
+                        isForegroundReconnect = false
+                    }
                 }
             }
         }
@@ -259,6 +511,10 @@ class PokerWebSocketClient(
     }
 
     private fun openSocket(isReconnect: Boolean) {
+        val resetSnap = synchronized(qualityLock) {
+            qualityTracker.reset(preserveDrops = isReconnect, nowMs = System.currentTimeMillis())
+        }
+        publishQuality(resetSnap)
         cancelJobs(reconnect = true, heartbeat = true, tokenResolve = true)
         val oldSocket = synchronized(socketLock) {
             val prev = socket
@@ -460,8 +716,10 @@ class PokerWebSocketClient(
                 }
                 if (env.payload is ServerPayload.PongPayload) {
                     val now = System.currentTimeMillis()
-                    val rtt = (now - env.payload.pong.clientTsMs).coerceIn(0L, 9999L).toInt()
-                    _rttMs.value = rtt
+                    val snap = synchronized(qualityLock) {
+                        qualityTracker.onPongReceived(env.payload.pong.clientTsMs, now)
+                    }
+                    publishQuality(snap)
                 }
             }
 
@@ -501,6 +759,12 @@ class PokerWebSocketClient(
                     if (socket === webSocket) socket = null
                 }
                 if (!closedByUser) {
+                    if (!isForegroundReconnect) {
+                        val dropSnap = synchronized(qualityLock) {
+                            qualityTracker.onUnexpectedDrop(System.currentTimeMillis())
+                        }
+                        publishQuality(dropSnap)
+                    }
                     probeHealthzForDisconnectKind()
                     scheduleReconnect()
                 } else {
@@ -532,6 +796,12 @@ class PokerWebSocketClient(
                     if (socket === webSocket) socket = null
                 }
                 if (!closedByUser) {
+                    if (!isForegroundReconnect) {
+                        val dropSnap = synchronized(qualityLock) {
+                            qualityTracker.onUnexpectedDrop(System.currentTimeMillis())
+                        }
+                        publishQuality(dropSnap)
+                    }
                     probeHealthzForDisconnectKind()
                     scheduleReconnect()
                 } else {
@@ -575,6 +845,7 @@ class PokerWebSocketClient(
 
     private fun startHeartbeat(ws: WebSocket) {
         startTrackedJob(JobSlot.HEARTBEAT) {
+            var lastPingSentAtMs = 0L
             while (isActive && isCurrentSocket(ws) && !closedByUser) {
                 val now = System.currentTimeMillis()
                 val staleLimitMs = wsConfig.staleTimeoutMs.coerceIn(8_000L, 60_000L)
@@ -586,15 +857,28 @@ class PokerWebSocketClient(
                     }
                     return@startTrackedJob
                 }
-                val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), now)
-                if (!ws.send(ByteString.of(*ping))) {
-                    logWarn("WS ping send failed; reconnecting")
-                    if (!closedByUser && isCurrentSocket(ws)) {
-                        openSocket(isReconnect = true)
+                val pingIntervalMs = wsConfig.heartbeatIntervalMs.coerceIn(2_000L, 30_000L)
+                if (now - lastPingSentAtMs >= pingIntervalMs) {
+                    val ping = ProtoCodec.encodePing(msgIdCounter.getAndIncrement(), now)
+                    if (!ws.send(ByteString.of(*ping))) {
+                        logWarn("WS ping send failed; reconnecting")
+                        if (!closedByUser && isCurrentSocket(ws)) {
+                            openSocket(isReconnect = true)
+                        }
+                        return@startTrackedJob
                     }
-                    return@startTrackedJob
+                    lastPingSentAtMs = now
+                    val snap = synchronized(qualityLock) {
+                        qualityTracker.onPingSent(now)
+                    }
+                    publishQuality(snap)
+                } else {
+                    val snap = synchronized(qualityLock) {
+                        qualityTracker.onTick(now)
+                    }
+                    publishQuality(snap)
                 }
-                delay(wsConfig.heartbeatIntervalMs.coerceIn(2_000L, 30_000L))
+                delay(HEARTBEAT_SUB_TICK_MS)
             }
         }
     }
@@ -755,6 +1039,7 @@ class PokerWebSocketClient(
 
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 5_000L
+        const val HEARTBEAT_SUB_TICK_MS = 1_000L
         const val STALE_SOCKET_TIMEOUT_MS = 25_000L
         const val MAX_CONSECUTIVE_AUTH_FAILURES = 4
 
