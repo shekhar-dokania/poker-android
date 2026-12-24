@@ -1000,6 +1000,7 @@ internal fun LaunchClubTableSheet(
     existingTodayTableNames: List<String> = emptyList(),
     clubSettings: com.example.clubpoker.data.ClubSettings? = null,
     remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
+    initialSchedule: com.example.clubpoker.data.ClubGameSchedule? = null,
     onDismiss: () -> Unit,
     onCreated: (tableId: Long, tableName: String) -> Unit,
 ) {
@@ -1009,24 +1010,60 @@ internal fun LaunchClubTableSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var variant by remember { mutableStateOf(saved.variant) }
-    var customTableName by remember {
-        mutableStateOf(disambiguateTableName(formatAutoTableName(saved.variant.wireValue), existingTodayTableNames))
+    val initialVariant = remember(initialSchedule) {
+        initialSchedule?.let { TableVariantOption.fromWire(it.variant) } ?: saved.variant
     }
-    var hasEditedTableName by remember { mutableStateOf(false) }
+    val initialMaxSeats = remember(initialSchedule) {
+        initialSchedule?.maxSeats?.coerceIn(2, 9) ?: saved.maxSeats
+    }
+    val initialSb = remember(initialSchedule) {
+        (initialSchedule?.smallBlind ?: saved.smallBlind).coerceAtLeast(1L)
+    }
+    val initialBb = remember(initialSchedule) {
+        (initialSchedule?.bigBlind ?: saved.bigBlind).coerceAtLeast(initialSb)
+    }
+    val initialMinBuyin = remember(initialSchedule, initialBb) {
+        if (initialSchedule != null) {
+            (initialBb * 20L).coerceIn(CLUB_MIN_BUYIN_FLOOR, CLUB_MAX_BUYIN_CEILING)
+        } else {
+            saved.minBuyin
+        }
+    }
+    val initialMaxBuyin = remember(initialSchedule, initialBb, initialMinBuyin) {
+        if (initialSchedule != null) {
+            (initialBb * 100L).coerceIn(initialMinBuyin, CLUB_MAX_BUYIN_CEILING)
+        } else {
+            saved.maxBuyin
+        }
+    }
+
+    var variant by remember(initialSchedule) { mutableStateOf(initialVariant) }
+    var customTableName by remember(initialSchedule) {
+        val prefill = initialSchedule?.title?.trim()?.take(48).orEmpty()
+        mutableStateOf(
+            prefill.ifEmpty {
+                disambiguateTableName(formatAutoTableName(initialVariant.wireValue), existingTodayTableNames)
+            },
+        )
+    }
+    var hasEditedTableName by remember(initialSchedule) {
+        mutableStateOf(!initialSchedule?.title?.trim().isNullOrEmpty())
+    }
     val suggestedTableName = remember(variant, existingTodayTableNames) {
         disambiguateTableName(formatAutoTableName(variant.wireValue), existingTodayTableNames)
     }
-    var maxSeats by remember { mutableIntStateOf(saved.maxSeats) }
-    var smallBlind by remember { mutableLongStateOf(saved.smallBlind) }
-    val blindPresets = remember { listOf(10L to 20L, 25L to 50L, 50L to 100L) }
-    var bigBlind by remember { mutableLongStateOf(saved.bigBlind) }
-    var customBlindsExpanded by remember {
-        mutableStateOf(blindPresets.none { (sb, bb) -> sb == saved.smallBlind && bb == saved.bigBlind })
+    var maxSeats by remember(initialSchedule) { mutableIntStateOf(initialMaxSeats) }
+    var smallBlind by remember(initialSchedule) { mutableLongStateOf(initialSb) }
+    val blindPresets = remember { listOf(5L to 10L, 10L to 20L, 25L to 50L, 50L to 100L) }
+    var bigBlind by remember(initialSchedule) { mutableLongStateOf(initialBb) }
+    var customBlindsExpanded by remember(initialSchedule) {
+        mutableStateOf(blindPresets.none { (sb, bb) -> sb == initialSb && bb == initialBb })
     }
-    var smallBlindText by remember { mutableStateOf(saved.smallBlind.toString()) }
-    var minBuyinInput by remember { mutableStateOf(saved.minBuyin.toString()) }
-    var maxBuyinInput by remember { mutableStateOf(saved.maxBuyin.toString()) }
+    var smallBlindText by remember(initialSchedule) { mutableStateOf(initialSb.toString()) }
+    var bigBlindText by remember(initialSchedule) { mutableStateOf(initialBb.toString()) }
+    var hasEditedBigBlind by remember(initialSchedule) { mutableStateOf(initialBb != initialSb * 2L) }
+    var minBuyinInput by remember(initialSchedule) { mutableStateOf(initialMinBuyin.toString()) }
+    var maxBuyinInput by remember(initialSchedule) { mutableStateOf(initialMaxBuyin.toString()) }
     var actionClockMs by remember { mutableStateOf<Long?>(saved.actionClockMs) }
     var timebankInitialMs by remember { mutableLongStateOf(saved.timebankInitialMs) }
     var timebankMaxChips by remember { mutableIntStateOf(saved.timebankMaxChips.coerceIn(1, 10)) }
@@ -1172,6 +1209,8 @@ internal fun LaunchClubTableSheet(
                                 smallBlind = sb
                                 bigBlind = bb
                                 smallBlindText = sb.toString()
+                                bigBlindText = bb.toString()
+                                hasEditedBigBlind = false
                                 minBuyinInput = (bb * 20).toString()
                                 maxBuyinInput = (bb * 100).toString()
                                 error = null
@@ -1186,6 +1225,8 @@ internal fun LaunchClubTableSheet(
                             customBlindsExpanded = !customBlindsExpanded
                             if (customBlindsExpanded) {
                                 smallBlindText = smallBlind.toString()
+                                bigBlindText = bigBlind.toString()
+                                hasEditedBigBlind = bigBlind != smallBlind * 2L
                             }
                         },
                         label = { Text("Custom", maxLines = 1, softWrap = false) },
@@ -1193,8 +1234,6 @@ internal fun LaunchClubTableSheet(
                 }
 
                 if (customBlindsExpanded) {
-                    val activeSb = smallBlindText.toLongOrNull()?.takeIf { it > 0L }
-                    val computedBbText = activeSb?.let { (it * 2L).toString() } ?: "—"
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         NumericOutlinedTextField(
                             value = smallBlindText,
@@ -1202,23 +1241,33 @@ internal fun LaunchClubTableSheet(
                                 smallBlindText = filtered
                                 filtered.toLongOrNull()?.takeIf { it > 0L }?.let { sb ->
                                     smallBlind = sb
-                                    bigBlind = sb * 2L
+                                    if (!hasEditedBigBlind) {
+                                        val autoBb = sb * 2L
+                                        bigBlind = autoBb
+                                        bigBlindText = autoBb.toString()
+                                    }
                                 }
                                 error = null
                             },
                             label = "Small Blind",
-                            imeAction = ImeAction.Done,
-                            onDone = dismissInput,
+                            imeAction = ImeAction.Next,
                             maxLength = 6,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedTextField(
-                            value = computedBbText,
-                            onValueChange = {},
-                            readOnly = true,
-                            enabled = false,
-                            label = { Text("Big Blind (2× SB)") },
-                            singleLine = true,
+                        NumericOutlinedTextField(
+                            value = bigBlindText,
+                            onValueChange = { filtered ->
+                                hasEditedBigBlind = true
+                                bigBlindText = filtered
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { bb ->
+                                    bigBlind = bb
+                                }
+                                error = null
+                            },
+                            label = "Big Blind",
+                            imeAction = ImeAction.Done,
+                            onDone = dismissInput,
+                            maxLength = 6,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1423,7 +1472,7 @@ internal fun LaunchClubTableSheet(
                 if (clubPoolEnabled) {
                     val maxBps = remoteConfig.tables.clubPoolMaxBps.coerceIn(0, 1000)
                     val pctOptions = listOf(250, 500, 750, 1000).filter { it <= maxBps }
-                    val effectiveBb = (if (customBlindsExpanded) (smallBlindText.toLongOrNull() ?: 0L) * 2L else bigBlind).coerceAtLeast(1L)
+                    val effectiveBb = (if (customBlindsExpanded) bigBlindText.toLongOrNull() ?: 0L else bigBlind).coerceAtLeast(1L)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1487,14 +1536,14 @@ internal fun LaunchClubTableSheet(
                 onClick = {
                     dismissInput()
                     val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() ?: 0L else smallBlind
-                    val resolvedBb = if (customBlindsExpanded) resolvedSb * 2L else bigBlind
+                    val resolvedBb = if (customBlindsExpanded) bigBlindText.toLongOrNull() ?: 0L else bigBlind
                     smallBlind = resolvedSb
                     bigBlind = resolvedBb
                     val minBuyin = minBuyinInput.toLongOrNull()
                     val maxBuyin = maxBuyinInput.toLongOrNull()
                     when {
-                        resolvedSb <= 0L ->
-                            error = "Small blind must be a positive number."
+                        resolvedSb <= 0L || resolvedBb < resolvedSb ->
+                            error = "Enter valid Play Chips blinds (Big Blind must be \u2265 Small Blind)."
                         minBuyin == null || maxBuyin == null ->
                             error = "Enter valid numeric min and max buy-in chip amounts."
                         minBuyin < CLUB_MIN_BUYIN_FLOOR ->

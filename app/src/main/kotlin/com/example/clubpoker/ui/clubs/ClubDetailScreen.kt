@@ -144,6 +144,8 @@ fun ClubDetailScreen(
     var busyScheduleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCreateScheduleSheet by remember { mutableStateOf(false) }
     var creatingSchedule by remember { mutableStateOf(false) }
+    var scheduleSubmitError by remember { mutableStateOf<String?>(null) }
+    var launchPrefillSchedule by remember { mutableStateOf<ClubGameSchedule?>(null) }
     var tournamentList by remember(session.userId, session.serverUrl, club.clubId) {
         mutableStateOf(cachedTournaments)
     }
@@ -694,7 +696,14 @@ fun ClubDetailScreen(
                                 schedules = clubSchedules,
                                 canManage = club.isAdminOrManager,
                                 busyScheduleIds = busyScheduleIds,
-                                onScheduleGame = { showCreateScheduleSheet = true },
+                                onScheduleGame = {
+                                    scheduleSubmitError = null
+                                    showCreateScheduleSheet = true
+                                },
+                                onLaunchTable = { schedule ->
+                                    launchPrefillSchedule = schedule
+                                    showLaunchSheet = true
+                                },
                                 onRsvp = { scheduleId, rsvpStatus ->
                                     if (scheduleId in busyScheduleIds) return@UpcomingGamesSection
                                     val previous = clubSchedules
@@ -1194,9 +1203,14 @@ fun ClubDetailScreen(
             existingTodayTableNames = todayTableNames,
             clubSettings = clubSettings,
             remoteConfig = remoteConfig,
-            onDismiss = { showLaunchSheet = false },
+            initialSchedule = launchPrefillSchedule,
+            onDismiss = {
+                showLaunchSheet = false
+                launchPrefillSchedule = null
+            },
             onCreated = { tableId, tableName ->
                 showLaunchSheet = false
+                launchPrefillSchedule = null
                 onOpenTable(tableId, tableName)
             },
         )
@@ -1206,9 +1220,11 @@ fun ClubDetailScreen(
         CreateClubScheduleSheet(
             clubName = clubName,
             isSubmitting = creatingSchedule,
+            submitError = scheduleSubmitError,
+            onClearSubmitError = { scheduleSubmitError = null },
             onSubmit = { req ->
                 creatingSchedule = true
-                errorMessage = null
+                scheduleSubmitError = null
                 scope.launch {
                     api.createClubSchedule(
                         serverUrl = session.serverUrl,
@@ -1218,13 +1234,19 @@ fun ClubDetailScreen(
                     ).onSuccess { created ->
                         clubSchedules = (listOf(created) + clubSchedules).sortedBy { it.scheduledStartMs }
                         showCreateScheduleSheet = false
+                        scheduleSubmitError = null
                     }.onFailure { err ->
-                        errorMessage = err.userFriendlyMessage("Failed to schedule game")
+                        scheduleSubmitError = err.userFriendlyMessage("Failed to schedule game")
                     }
                     creatingSchedule = false
                 }
             },
-            onDismiss = { if (!creatingSchedule) showCreateScheduleSheet = false },
+            onDismiss = {
+                if (!creatingSchedule) {
+                    showCreateScheduleSheet = false
+                    scheduleSubmitError = null
+                }
+            },
         )
     }
 

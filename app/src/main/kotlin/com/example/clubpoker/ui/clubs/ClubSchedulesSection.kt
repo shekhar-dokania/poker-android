@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,8 +27,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,6 +49,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,21 +62,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.CLUB_SCHEDULE_BLIND_PRESETS
+import com.example.clubpoker.data.CLUB_SCHEDULE_SEAT_OPTIONS
 import com.example.clubpoker.data.ClubGameSchedule
 import com.example.clubpoker.data.CreateClubScheduleRequest
+import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.buildScheduleQuickTimeOptions
+import com.example.clubpoker.data.defaultNextFridayNinePmMs
+import com.example.clubpoker.data.formatAutoScheduleTitle
 import com.example.clubpoker.data.formatScheduleSubtitle
 import com.example.clubpoker.data.formatScheduleTime
+import com.example.clubpoker.data.validateClubScheduleInput
+import com.example.clubpoker.ui.common.NumericOutlinedTextField
 import com.example.clubpoker.ui.theme.PokerColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 internal fun UpcomingGamesSection(
@@ -80,6 +99,7 @@ internal fun UpcomingGamesSection(
     onScheduleGame: () -> Unit,
     onRsvp: (scheduleId: Long, status: String) -> Unit,
     onCancel: (scheduleId: Long) -> Unit,
+    onLaunchTable: (ClubGameSchedule) -> Unit = {},
 ) {
     if (schedules.isEmpty() && !canManage) return
 
@@ -129,7 +149,7 @@ internal fun UpcomingGamesSection(
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "+ Schedule Game",
+                        text = "Schedule Game",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -146,7 +166,7 @@ internal fun UpcomingGamesSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "No upcoming games scheduled yet. Tap '+ Schedule Game' to collect Play Chips RSVPs.",
+                    text = "No upcoming games scheduled yet. Tap 'Schedule Game' to collect Play Chips RSVPs.",
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
                     modifier = Modifier.padding(12.dp),
@@ -159,6 +179,7 @@ internal fun UpcomingGamesSection(
                     isBusy = schedule.id in busyScheduleIds,
                     onRsvp = { status -> onRsvp(schedule.id, status) },
                     onCancel = { onCancel(schedule.id) },
+                    onLaunchTable = { onLaunchTable(schedule) },
                 )
             }
         }
@@ -171,7 +192,9 @@ private fun ClubScheduleCard(
     isBusy: Boolean,
     onRsvp: (String) -> Unit,
     onCancel: () -> Unit,
+    onLaunchTable: () -> Unit,
 ) {
+    var confirmCancel by remember { mutableStateOf(false) }
     val timeLabel = remember(schedule.scheduledStartMs) {
         formatScheduleTime(schedule.scheduledStartMs)
     }
@@ -179,6 +202,45 @@ private fun ClubScheduleCard(
         formatScheduleSubtitle(schedule)
     }
     val countSummary = "${schedule.inCount}/${schedule.maxSeats} In \u00b7 ${schedule.maybeCount} Maybe"
+
+    if (confirmCancel) {
+        AlertDialog(
+            onDismissRequest = { confirmCancel = false },
+            containerColor = PokerColors.SurfaceDark,
+            title = {
+                Text(
+                    text = "Cancel Scheduled Game?",
+                    color = PokerColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "Cancel \"${schedule.title}\"? Existing RSVPs (${schedule.inCount} In) will be removed.",
+                    color = PokerColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmCancel = false
+                        onCancel()
+                    },
+                ) {
+                    Text(
+                        text = "Cancel Game",
+                        color = PokerColors.CrimsonFold,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCancel = false }) {
+                    Text(text = "Keep", color = PokerColors.TextMuted)
+                }
+            },
+        )
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
@@ -256,7 +318,7 @@ private fun ClubScheduleCard(
                 }
                 if (schedule.canManage) {
                     IconButton(
-                        onClick = onCancel,
+                        onClick = { confirmCancel = true },
                         enabled = !isBusy,
                         modifier = Modifier
                             .size(32.dp)
@@ -283,6 +345,35 @@ private fun ClubScheduleCard(
                     fontWeight = FontWeight.SemiBold,
                     color = PokerColors.TextPrimary,
                 )
+                if (schedule.canManage) {
+                    OutlinedButton(
+                        onClick = onLaunchTable,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .height(30.dp)
+                            .testTag("club_schedule_launch_${schedule.id}"),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = PokerColors.Gold.copy(alpha = 0.14f),
+                            contentColor = PokerColors.Gold,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "Launch Table",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
             Row(
@@ -363,23 +454,60 @@ private fun RsvpPillButton(
 internal fun CreateClubScheduleSheet(
     clubName: String,
     isSubmitting: Boolean,
+    submitError: String? = null,
+    onClearSubmitError: () -> Unit = {},
     onSubmit: (CreateClubScheduleRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val userPrefs = remember(context) { UserPreferencesStore(context) }
+    val saved = remember { userPrefs.loadTableCreationDefaults() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissInput: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
-    var title by remember { mutableStateOf("Friday Night Play Chips") }
-    var variant by remember { mutableStateOf("NLH") }
-    var selectedPreset by remember { mutableStateOf("1/2") }
-    var smallBlindText by remember { mutableStateOf("1") }
-    var bigBlindText by remember { mutableStateOf("2") }
-    var maxSeats by remember { mutableIntStateOf(9) }
+    val initialVariant = saved.variant.wireValue
+    val initialStartMs = remember { defaultNextFridayNinePmMs() }
+    val quickTimes = remember { buildScheduleQuickTimeOptions() }
+
+    var variant by remember { mutableStateOf(initialVariant) }
+    var maxSeats by remember {
+        mutableIntStateOf(if (saved.maxSeats in CLUB_SCHEDULE_SEAT_OPTIONS) saved.maxSeats else 9)
+    }
+    var smallBlind by remember { mutableLongStateOf(saved.smallBlind.coerceAtLeast(1L)) }
+    var bigBlind by remember { mutableLongStateOf(saved.bigBlind.coerceAtLeast(saved.smallBlind.coerceAtLeast(1L))) }
+    var customBlindsExpanded by remember {
+        mutableStateOf(
+            CLUB_SCHEDULE_BLIND_PRESETS.none { (sb, bb) -> sb == saved.smallBlind && bb == saved.bigBlind },
+        )
+    }
+    var smallBlindText by remember { mutableStateOf(saved.smallBlind.coerceAtLeast(1L).toString()) }
+    var bigBlindText by remember {
+        mutableStateOf(saved.bigBlind.coerceAtLeast(saved.smallBlind.coerceAtLeast(1L)).toString())
+    }
+    var hasEditedBigBlind by remember {
+        mutableStateOf(saved.bigBlind != saved.smallBlind * 2L)
+    }
+    var scheduledStartMs by remember { mutableLongStateOf(initialStartMs) }
+    var title by remember { mutableStateOf(formatAutoScheduleTitle(initialStartMs, initialVariant)) }
+    var hasEditedTitle by remember { mutableStateOf(false) }
     var repeatWeekly by remember { mutableStateOf(false) }
-    var scheduledStartMs by remember { mutableLongStateOf(defaultNextFridayNinePmMs()) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
-    val formattedDateTime = remember(scheduledStartMs) {
-        SimpleDateFormat("EEE, MMM d \u00b7 h:mm a", Locale.getDefault()).format(Date(scheduledStartMs))
+    val clearErrors: () -> Unit = {
+        localError = null
+        if (submitError != null) onClearSubmitError()
+    }
+
+    val formattedDate = remember(scheduledStartMs) {
+        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(scheduledStartMs))
+    }
+    val formattedTime = remember(scheduledStartMs) {
+        SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(scheduledStartMs))
     }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -389,7 +517,10 @@ internal fun CreateClubScheduleSheet(
         unfocusedTextColor = PokerColors.TextPrimary,
         focusedLabelColor = PokerColors.Gold,
         unfocusedLabelColor = PokerColors.TextMuted,
+        cursorColor = PokerColors.Gold,
     )
+
+    val displayError = localError ?: submitError
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -399,182 +530,336 @@ internal fun CreateClubScheduleSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .navigationBarsPadding()
+                .pointerInput(Unit) { detectTapGestures(onTap = { dismissInput() }) }
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "Schedule Game",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = PokerColors.TextPrimary,
-            )
-            Text(
-                text = "Invite $clubName members to RSVP with Play Chips. No cash value.",
-                style = MaterialTheme.typography.bodySmall,
-                color = PokerColors.TextMuted,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Schedule Game",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                Text(
+                    text = "$clubName \u2022 Play Chips RSVPs (No Cash Value)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.Gold,
+                )
+            }
 
             OutlinedTextField(
                 value = title,
-                onValueChange = { title = it.take(64) },
-                label = { Text("Game title") },
+                onValueChange = {
+                    hasEditedTitle = true
+                    title = it.take(80)
+                    clearErrors()
+                },
+                label = { Text("Game Title") },
+                placeholder = { Text(formatAutoScheduleTitle(scheduledStartMs, variant)) },
+                trailingIcon = {
+                    if (title.isNotEmpty()) {
+                        IconButton(onClick = {
+                            hasEditedTitle = true
+                            title = ""
+                            clearErrors()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear game title",
+                                tint = PokerColors.TextMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
                 singleLine = true,
                 colors = textFieldColors,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Variant",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("NLH", "PLO4", "ROE").forEach { v ->
-                        FilterChip(
-                            selected = variant == v,
-                            onClick = { variant = v },
-                            label = { Text(v) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                                selectedLabelColor = PokerColors.Gold,
-                                labelColor = PokerColors.TextMuted,
-                            ),
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Blinds (Play Chips)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("1/2" to (1L to 2L), "2/5" to (2L to 5L), "5/10" to (5L to 10L)).forEach { (label, pair) ->
-                        FilterChip(
-                            selected = selectedPreset == label,
-                            onClick = {
-                                selectedPreset = label
-                                smallBlindText = pair.first.toString()
-                                bigBlindText = pair.second.toString()
-                            },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.EmeraldAction.copy(alpha = 0.3f),
-                                selectedLabelColor = PokerColors.SignalGood,
-                                labelColor = PokerColors.TextMuted,
-                            ),
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = smallBlindText,
-                        onValueChange = {
-                            smallBlindText = it.filter(Char::isDigit).take(6)
-                            selectedPreset = ""
-                        },
-                        label = { Text("Small Blind") },
-                        singleLine = true,
-                        colors = textFieldColors,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = bigBlindText,
-                        onValueChange = {
-                            bigBlindText = it.filter(Char::isDigit).take(6)
-                            selectedPreset = ""
-                        },
-                        label = { Text("Big Blind") },
-                        singleLine = true,
-                        colors = textFieldColors,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Max Seats",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PokerColors.Gold,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(6, 9).forEach { seats ->
-                        FilterChip(
-                            selected = maxSeats == seats,
-                            onClick = { maxSeats = seats },
-                            label = { Text("$seats-max") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                                selectedLabelColor = PokerColors.Gold,
-                                labelColor = PokerColors.TextMuted,
-                            ),
-                        )
-                    }
-                }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    val cal = Calendar.getInstance().apply { timeInMillis = scheduledStartMs }
-                    DatePickerDialog(
-                        context,
-                        { _, year, month, day ->
-                            val nextCal = Calendar.getInstance().apply {
-                                timeInMillis = scheduledStartMs
-                                set(Calendar.YEAR, year)
-                                set(Calendar.MONTH, month)
-                                set(Calendar.DAY_OF_MONTH, day)
+            // Variant chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("NLH", "PLO4", "ROE").forEach { v ->
+                    FilterChip(
+                        selected = variant == v,
+                        onClick = {
+                            dismissInput()
+                            variant = v
+                            if (!hasEditedTitle) {
+                                title = formatAutoScheduleTitle(scheduledStartMs, v)
                             }
+                            clearErrors()
+                        },
+                        label = { Text(v, maxLines = 1, softWrap = false) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
+                            selectedLabelColor = PokerColors.Gold,
+                            labelColor = PokerColors.TextMuted,
+                        ),
+                    )
+                }
+            }
+
+            // Seats chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Seats:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                CLUB_SCHEDULE_SEAT_OPTIONS.forEach { seats ->
+                    FilterChip(
+                        selected = maxSeats == seats,
+                        onClick = {
+                            dismissInput()
+                            maxSeats = seats
+                            clearErrors()
+                        },
+                        label = { Text("$seats-Max", maxLines = 1, softWrap = false) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
+                            selectedLabelColor = PokerColors.Gold,
+                            labelColor = PokerColors.TextMuted,
+                        ),
+                    )
+                }
+            }
+
+            // Blinds presets + collapsible Custom SB/BB
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
+                    CLUB_SCHEDULE_BLIND_PRESETS.forEach { (sb, bb) ->
+                        FilterChip(
+                            selected = !customBlindsExpanded && smallBlind == sb && bigBlind == bb,
+                            onClick = {
+                                dismissInput()
+                                customBlindsExpanded = false
+                                smallBlind = sb
+                                bigBlind = bb
+                                smallBlindText = sb.toString()
+                                bigBlindText = bb.toString()
+                                hasEditedBigBlind = false
+                                clearErrors()
+                            },
+                            label = { Text("$sb/$bb", maxLines = 1, softWrap = false) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
+                                selectedLabelColor = PokerColors.Gold,
+                                labelColor = PokerColors.TextMuted,
+                            ),
+                        )
+                    }
+                    val isCustomSelected = customBlindsExpanded ||
+                        CLUB_SCHEDULE_BLIND_PRESETS.none { (sb, bb) -> sb == smallBlind && bb == bigBlind }
+                    FilterChip(
+                        selected = isCustomSelected,
+                        onClick = {
+                            dismissInput()
+                            customBlindsExpanded = !customBlindsExpanded
+                            if (customBlindsExpanded) {
+                                smallBlindText = smallBlind.toString()
+                                bigBlindText = bigBlind.toString()
+                                hasEditedBigBlind = bigBlind != smallBlind * 2L
+                            }
+                            clearErrors()
+                        },
+                        label = { Text("Custom", maxLines = 1, softWrap = false) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
+                            selectedLabelColor = PokerColors.Gold,
+                            labelColor = PokerColors.TextMuted,
+                        ),
+                    )
+                }
+
+                if (customBlindsExpanded) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NumericOutlinedTextField(
+                            value = smallBlindText,
+                            onValueChange = { filtered ->
+                                smallBlindText = filtered
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { sb ->
+                                    smallBlind = sb
+                                    if (!hasEditedBigBlind) {
+                                        val autoBb = sb * 2L
+                                        bigBlind = autoBb
+                                        bigBlindText = autoBb.toString()
+                                    }
+                                }
+                                clearErrors()
+                            },
+                            label = "Small Blind",
+                            imeAction = ImeAction.Next,
+                            maxLength = 6,
+                            modifier = Modifier.weight(1f),
+                        )
+                        NumericOutlinedTextField(
+                            value = bigBlindText,
+                            onValueChange = { filtered ->
+                                hasEditedBigBlind = true
+                                bigBlindText = filtered
+                                filtered.toLongOrNull()?.takeIf { it > 0L }?.let { bb ->
+                                    bigBlind = bb
+                                }
+                                clearErrors()
+                            },
+                            label = "Big Blind",
+                            imeAction = ImeAction.Done,
+                            onDone = dismissInput,
+                            maxLength = 6,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            // Start Time quick chips + separate Date & Time buttons
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Start Time",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PokerColors.TextMuted,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickTimes.forEach { option ->
+                        val selected = abs(scheduledStartMs - option.startMs) < 60_000L
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                dismissInput()
+                                scheduledStartMs = option.startMs
+                                if (!hasEditedTitle) {
+                                    title = formatAutoScheduleTitle(option.startMs, variant)
+                                }
+                                clearErrors()
+                            },
+                            label = { Text(option.label, maxLines = 1, softWrap = false) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
+                                selectedLabelColor = PokerColors.Gold,
+                                labelColor = PokerColors.TextMuted,
+                            ),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            dismissInput()
+                            val cal = Calendar.getInstance().apply { timeInMillis = scheduledStartMs }
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    val nextCal = Calendar.getInstance().apply {
+                                        timeInMillis = scheduledStartMs
+                                        set(Calendar.YEAR, year)
+                                        set(Calendar.MONTH, month)
+                                        set(Calendar.DAY_OF_MONTH, day)
+                                    }
+                                    scheduledStartMs = nextCal.timeInMillis
+                                    if (!hasEditedTitle) {
+                                        title = formatAutoScheduleTitle(nextCal.timeInMillis, variant)
+                                    }
+                                    clearErrors()
+                                },
+                                cal.get(Calendar.YEAR),
+                                cal.get(Calendar.MONTH),
+                                cal.get(Calendar.DAY_OF_MONTH),
+                            ).apply {
+                                datePicker.minDate = System.currentTimeMillis() - 60_000L
+                            }.show()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.45f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1.2f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = null,
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = formattedDate,
+                            color = PokerColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            dismissInput()
+                            val cal = Calendar.getInstance().apply { timeInMillis = scheduledStartMs }
                             TimePickerDialog(
                                 context,
                                 { _, hour, minute ->
-                                    nextCal.set(Calendar.HOUR_OF_DAY, hour)
-                                    nextCal.set(Calendar.MINUTE, minute)
-                                    nextCal.set(Calendar.SECOND, 0)
-                                    nextCal.set(Calendar.MILLISECOND, 0)
+                                    val nextCal = Calendar.getInstance().apply {
+                                        timeInMillis = scheduledStartMs
+                                        set(Calendar.HOUR_OF_DAY, hour)
+                                        set(Calendar.MINUTE, minute)
+                                        set(Calendar.SECOND, 0)
+                                        set(Calendar.MILLISECOND, 0)
+                                    }
                                     scheduledStartMs = nextCal.timeInMillis
+                                    if (!hasEditedTitle) {
+                                        title = formatAutoScheduleTitle(nextCal.timeInMillis, variant)
+                                    }
+                                    clearErrors()
                                 },
                                 cal.get(Calendar.HOUR_OF_DAY),
                                 cal.get(Calendar.MINUTE),
                                 false,
                             ).show()
                         },
-                        cal.get(Calendar.YEAR),
-                        cal.get(Calendar.MONTH),
-                        cal.get(Calendar.DAY_OF_MONTH),
-                    ).show()
-                },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Schedule,
-                    contentDescription = null,
-                    tint = PokerColors.Gold,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = formattedDateTime,
-                    color = PokerColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.45f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = formattedTime,
+                            color = PokerColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
             Row(
@@ -594,14 +879,17 @@ internal fun CreateClubScheduleSheet(
                         color = PokerColors.TextPrimary,
                     )
                     Text(
-                        text = "Keep this game on the club calendar every week",
+                        text = "Rolls forward weekly after each session",
                         style = MaterialTheme.typography.bodySmall,
                         color = PokerColors.TextMuted,
                     )
                 }
                 Switch(
                     checked = repeatWeekly,
-                    onCheckedChange = { repeatWeekly = it },
+                    onCheckedChange = {
+                        dismissInput()
+                        repeatWeekly = it
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color(0xFF1A1304),
                         checkedTrackColor = PokerColors.Gold,
@@ -609,57 +897,70 @@ internal fun CreateClubScheduleSheet(
                 )
             }
 
-            val sb = smallBlindText.toLongOrNull() ?: 1L
-            val bb = bigBlindText.toLongOrNull() ?: 2L
-            val canSubmit = title.isNotBlank() && sb > 0L && bb >= sb && !isSubmitting
+            if (displayError != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0x33B22A30)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = displayError,
+                        color = Color(0xFFFFB4AB),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
 
             Button(
                 onClick = {
+                    dismissInput()
+                    val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() else smallBlind
+                    val resolvedBb = if (customBlindsExpanded) bigBlindText.toLongOrNull() else bigBlind
+                    val err = validateClubScheduleInput(
+                        title = title,
+                        smallBlind = resolvedSb,
+                        bigBlind = resolvedBb,
+                        maxSeats = maxSeats,
+                        scheduledStartMs = scheduledStartMs,
+                    )
+                    if (err != null) {
+                        localError = err
+                        return@Button
+                    }
+                    localError = null
+                    onClearSubmitError()
                     onSubmit(
                         CreateClubScheduleRequest(
                             title = title.trim(),
                             variant = variant,
-                            smallBlind = sb,
-                            bigBlind = bb,
+                            smallBlind = resolvedSb!!,
+                            bigBlind = resolvedBb!!,
                             maxSeats = maxSeats,
                             scheduledStartMs = scheduledStartMs,
                             recurrence = if (repeatWeekly) "weekly" else "once",
                         ),
                     )
                 },
-                enabled = canSubmit,
-                shape = RoundedCornerShape(12.dp),
+                enabled = !isSubmitting,
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PokerColors.Gold,
                     contentColor = Color(0xFF1A1304),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("club_schedule_submit_btn"),
             ) {
                 Text(
-                    text = if (isSubmitting) "Scheduling..." else "Post Game & Open RSVPs",
+                    text = if (isSubmitting) "Scheduling..." else "Schedule Game",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp,
+                    fontSize = 15.sp,
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
-}
-
-private fun defaultNextFridayNinePmMs(): Long {
-    val now = Calendar.getInstance()
-    val target = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 21)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-        while (get(Calendar.DAY_OF_WEEK) != Calendar.FRIDAY || timeInMillis <= now.timeInMillis) {
-            add(Calendar.DAY_OF_YEAR, 1)
-        }
-    }
-    return target.timeInMillis
 }

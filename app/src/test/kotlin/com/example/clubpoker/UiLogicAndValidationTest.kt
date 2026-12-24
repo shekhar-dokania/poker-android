@@ -1408,6 +1408,63 @@ class UiLogicAndValidationTest {
     }
 
     @Test
+    fun clubScheduleHelpersDateQuickTimesAutoTitleAndValidation() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        // Thursday, Dec 24, 2026 14:15:00 UTC
+        val nowCal = java.util.Calendar.getInstance(utc).apply {
+            set(2026, java.util.Calendar.DECEMBER, 24, 14, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nowMs = nowCal.timeInMillis
+
+        val formatted = com.example.clubpoker.data.formatScheduleTime(nowMs, java.util.Locale.US)
+        assertTrue("Expected month/day in formatted schedule time, got: $formatted", formatted.contains(Regex("[A-Za-z]{3}, [A-Za-z]{3} \\d+")))
+        assertEquals("TBD", com.example.clubpoker.data.formatScheduleTime(0L))
+
+        val quickOptions = com.example.clubpoker.data.buildScheduleQuickTimeOptions(nowMs = nowMs, timeZone = utc)
+        assertEquals(4, quickOptions.size)
+        assertEquals("Tonight 8 PM", quickOptions[0].label)
+        assertEquals("Tomorrow 8 PM", quickOptions[1].label)
+        assertEquals("Fri 9 PM", quickOptions[2].label)
+        assertEquals("Sat 9 PM", quickOptions[3].label)
+        quickOptions.forEach { opt ->
+            assertTrue("Quick option ${opt.label} must be in the future", opt.startMs > nowMs)
+        }
+
+        // After 7:30 PM local time, first option switches to "In 2 hrs"
+        val lateCal = java.util.Calendar.getInstance(utc).apply {
+            set(2026, java.util.Calendar.DECEMBER, 24, 20, 10, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val lateOptions = com.example.clubpoker.data.buildScheduleQuickTimeOptions(nowMs = lateCal.timeInMillis, timeZone = utc)
+        assertEquals("In 2 hrs", lateOptions[0].label)
+        assertTrue(lateOptions[0].startMs > lateCal.timeInMillis)
+
+        // Auto title reflects weekday + period + variant
+        val friNightMs = quickOptions[2].startMs
+        assertEquals("Friday Night PLO4", com.example.clubpoker.data.formatAutoScheduleTitle(friNightMs, "plo4", java.util.Locale.US, utc))
+        assertEquals("Thursday Afternoon NLH", com.example.clubpoker.data.formatAutoScheduleTitle(nowMs, "NLH", java.util.Locale.US, utc))
+
+        // Validation: valid non-2x custom blinds (2/5) pass
+        assertNull(
+            com.example.clubpoker.data.validateClubScheduleInput(
+                title = "Friday Night NLH",
+                smallBlind = 2L,
+                bigBlind = 5L,
+                maxSeats = 9,
+                scheduledStartMs = friNightMs,
+                nowMs = nowMs,
+            ),
+        )
+        assertNotNull(com.example.clubpoker.data.validateClubScheduleInput("A", 5L, 10L, 6, friNightMs, nowMs))
+        assertNotNull(com.example.clubpoker.data.validateClubScheduleInput("x".repeat(81), 5L, 10L, 6, friNightMs, nowMs))
+        assertNotNull(com.example.clubpoker.data.validateClubScheduleInput("Valid", 10L, 5L, 6, friNightMs, nowMs))
+        assertNotNull(com.example.clubpoker.data.validateClubScheduleInput("Valid", 0L, 10L, 6, friNightMs, nowMs))
+        assertNotNull(com.example.clubpoker.data.validateClubScheduleInput("Valid", 5L, 10L, 10, friNightMs, nowMs))
+        assertNotNull(com.example.clubpoker.data.validateClubScheduleInput("Valid", 5L, 10L, 6, nowMs - 1000L, nowMs))
+    }
+
+    @Test
     fun formatTurnAlertCopyHandlesCallCheckAndBounds() {
         val callCopy = com.example.clubpoker.notifications.TurnAlertNotificationHelper.formatTurnAlertCopy(
             tableName = "Friday Felt",

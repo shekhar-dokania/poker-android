@@ -5,8 +5,10 @@ import com.example.clubpoker.proto.PokerCard
 import java.net.URI
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class GoogleProviderConfig(
     val enabled: Boolean = false,
@@ -3743,8 +3745,136 @@ fun parseCancelClubScheduleResponse(json: String): CancelClubScheduleResponse {
 
 fun formatScheduleTime(scheduledStartMs: Long, locale: Locale = Locale.getDefault()): String {
     if (scheduledStartMs <= 0L) return "TBD"
-    return SimpleDateFormat("EEE h:mm a", locale).format(Date(scheduledStartMs))
+    return SimpleDateFormat("EEE, MMM d \u00b7 h:mm a", locale).format(Date(scheduledStartMs))
 }
 
 fun formatScheduleSubtitle(schedule: ClubGameSchedule): String =
     "${schedule.variant} · ${schedule.smallBlind}/${schedule.bigBlind} Play Chips · ${schedule.maxSeats}-max"
+
+val CLUB_SCHEDULE_BLIND_PRESETS: List<Pair<Long, Long>> = listOf(
+    5L to 10L,
+    10L to 20L,
+    25L to 50L,
+    50L to 100L,
+)
+
+val CLUB_SCHEDULE_SEAT_OPTIONS: List<Int> = listOf(2, 6, 9)
+
+data class ScheduleQuickTimeOption(
+    val label: String,
+    val startMs: Long,
+)
+
+fun defaultNextFridayNinePmMs(
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+): Long = nextWeekdayAtHourMs(
+    nowMs = nowMs,
+    dayOfWeek = Calendar.FRIDAY,
+    hourOfDay = 21,
+    timeZone = timeZone,
+)
+
+private fun nextWeekdayAtHourMs(
+    nowMs: Long,
+    dayOfWeek: Int,
+    hourOfDay: Int,
+    timeZone: TimeZone,
+): Long {
+    val target = Calendar.getInstance(timeZone).apply {
+        timeInMillis = nowMs
+        set(Calendar.HOUR_OF_DAY, hourOfDay)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        while (get(Calendar.DAY_OF_WEEK) != dayOfWeek || timeInMillis <= nowMs) {
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+    }
+    return target.timeInMillis
+}
+
+fun buildScheduleQuickTimeOptions(
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+): List<ScheduleQuickTimeOption> {
+    val nowCal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
+    val hour = nowCal.get(Calendar.HOUR_OF_DAY)
+    val minute = nowCal.get(Calendar.MINUTE)
+    val firstOption = if (hour < 19 || (hour == 19 && minute < 30)) {
+        val tonight = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 20)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        ScheduleQuickTimeOption("Tonight 8 PM", tonight.timeInMillis)
+    } else {
+        val twoHours = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs + 2L * 3_600_000L
+            val min = get(Calendar.MINUTE)
+            val sec = get(Calendar.SECOND)
+            val ms = get(Calendar.MILLISECOND)
+            val remainder = min % 30
+            if (remainder != 0 || sec > 0 || ms > 0) {
+                add(Calendar.MINUTE, 30 - remainder)
+            }
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        ScheduleQuickTimeOption("In 2 hrs", twoHours.timeInMillis)
+    }
+    val tomorrow = Calendar.getInstance(timeZone).apply {
+        timeInMillis = nowMs
+        add(Calendar.DAY_OF_YEAR, 1)
+        set(Calendar.HOUR_OF_DAY, 20)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return listOf(
+        firstOption,
+        ScheduleQuickTimeOption("Tomorrow 8 PM", tomorrow.timeInMillis),
+        ScheduleQuickTimeOption("Fri 9 PM", nextWeekdayAtHourMs(nowMs, Calendar.FRIDAY, 21, timeZone)),
+        ScheduleQuickTimeOption("Sat 9 PM", nextWeekdayAtHourMs(nowMs, Calendar.SATURDAY, 21, timeZone)),
+    )
+}
+
+fun formatAutoScheduleTitle(
+    scheduledStartMs: Long,
+    variant: String,
+    locale: Locale = Locale.getDefault(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+): String {
+    val cal = Calendar.getInstance(timeZone).apply { timeInMillis = scheduledStartMs }
+    val weekday = SimpleDateFormat("EEEE", locale).apply { this.timeZone = timeZone }.format(Date(scheduledStartMs))
+    val hour = cal.get(Calendar.HOUR_OF_DAY)
+    val period = when {
+        hour >= 17 -> "Night"
+        hour >= 12 -> "Afternoon"
+        else -> "Game"
+    }
+    val normalizedVariant = variant.trim().uppercase(Locale.US).ifEmpty { "NLH" }
+    return "$weekday $period $normalizedVariant".take(80)
+}
+
+fun validateClubScheduleInput(
+    title: String,
+    smallBlind: Long?,
+    bigBlind: Long?,
+    maxSeats: Int,
+    scheduledStartMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+): String? {
+    val trimmed = title.trim()
+    return when {
+        trimmed.length < 2 -> "Game title must be at least 2 characters."
+        trimmed.length > 80 -> "Game title must be 80 characters or fewer."
+        smallBlind == null || bigBlind == null || smallBlind <= 0L || bigBlind < smallBlind ->
+            "Enter valid Play Chips blinds (Big Blind must be \u2265 Small Blind)."
+        maxSeats !in 2..9 -> "Max seats must be between 2 and 9."
+        scheduledStartMs <= nowMs -> "Choose a start time in the future."
+        else -> null
+    }
+}
