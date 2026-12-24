@@ -864,8 +864,68 @@ data class TableLedgerResponse(
     val netCheck: Long,
     val totalClubPoolChips: Long? = null,
     val showSummaryTotals: Boolean = true,
+    val ownerId: Long? = null,
+    val isTournamentMode: Boolean = false,
+    val isQuickSeat: Boolean = false,
     val rows: List<TableLedgerPlayerRow>,
 )
+
+data class TableAwardItem(
+    val key: String,
+    val title: String,
+    val subtitle: String = "",
+    val winnerUserId: Long = 0L,
+    val winnerName: String = "Player",
+    val statLabel: String = "",
+)
+
+data class TableAwardsResponse(
+    val tableId: Long = 0L,
+    val tableName: String = "Poker Table",
+    val totalHands: Int = 0,
+    val awards: List<TableAwardItem> = emptyList(),
+    val shareUrl: String = "https://acekicker.app",
+)
+
+data class RematchTableResponse(
+    val tableId: Long = 0L,
+    val roomCode: String? = null,
+    val tableName: String = "Poker Table",
+    val invitedCount: Int = 0,
+)
+
+fun parseTableAwardsResponse(json: String): TableAwardsResponse {
+    val obj = MiniJson.parseObject(json)
+    val awards = obj.optObjList("awards").mapNotNull { item ->
+        val title = item.optStringOrNull("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val key = item.optStringOrNull("key")?.takeIf { it.isNotBlank() } ?: title.lowercase()
+        TableAwardItem(
+            key = key,
+            title = title,
+            subtitle = item.optStringOrNull("subtitle").orEmpty(),
+            winnerUserId = item.optLongOrNull("winner_user_id") ?: 0L,
+            winnerName = formatPlayerDisplayName(item.optStringOrNull("winner_name") ?: "Player"),
+            statLabel = item.optStringOrNull("stat_label").orEmpty(),
+        )
+    }
+    return TableAwardsResponse(
+        tableId = obj.optLongOrNull("table_id") ?: 0L,
+        tableName = obj.optStringOrNull("table_name")?.takeIf { it.isNotBlank() } ?: "Poker Table",
+        totalHands = obj.optIntOrNull("total_hands") ?: 0,
+        awards = awards,
+        shareUrl = obj.optStringOrNull("share_url")?.takeIf { it.isNotBlank() } ?: "https://acekicker.app",
+    )
+}
+
+fun parseRematchTableResponse(json: String): RematchTableResponse {
+    val obj = MiniJson.parseObject(json)
+    return RematchTableResponse(
+        tableId = obj.optLongOrNull("table_id") ?: 0L,
+        roomCode = obj.optStringOrNull("room_code")?.takeIf { it.isNotBlank() },
+        tableName = obj.optStringOrNull("table_name")?.takeIf { it.isNotBlank() } ?: "Poker Table",
+        invitedCount = obj.optIntOrNull("invited_count") ?: 0,
+    )
+}
 
 data class HandSummaryItem(
     val handId: Long,

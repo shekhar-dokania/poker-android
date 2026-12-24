@@ -536,6 +536,24 @@ fun TableScreen(
                     )
                 }
 
+                // Final-Table Rail Mode bar for busted / spectating tournament railbirds
+                val railSummary = remember(state.isTournamentMode, state.heroSeat, state.tableTerminated, state.seats) {
+                    computeRailModeSummary(state)
+                }
+                if (railSummary != null) {
+                    FinalTableRailBar(
+                        summary = railSummary,
+                        onCrowdReaction = { emoji ->
+                            when (emoji) {
+                                "🔥" -> viewModel.sendChatReaction(PresetReaction.FIRE)
+                                "👏" -> viewModel.sendChatReaction(PresetReaction.CLAP)
+                                else -> viewModel.sendChatText(emoji)
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+
                 val notice = state.noticeBanner
                 val showTransientNotice = notice != null &&
                     !(notice.startsWith("Low hosting credits:") && (state.showLowCreditsAlertPill || !state.isFundingOwner))
@@ -1986,6 +2004,83 @@ internal fun formatShareTableMessage(serverUrl: String, code: String): String {
 
 internal const val TABLE_TOP_BAR_MIN_TOUCH_TARGET_DP = 48
 internal const val TABLE_TOP_BAR_ICON_BUTTON_COUNT = 4
+
+@Composable
+private fun FinalTableRailBar(
+    summary: RailModeSummary,
+    onCrowdReaction: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val reactions = remember { listOf("🔥", "👏", "😱", "🏆", "💀") }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xE60B1D17))
+            .border(1.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("table_rail_mode_bar"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(PokerColors.Gold.copy(alpha = 0.22f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (summary.isFinalTable) "FINAL TABLE" else "RAIL MODE",
+                        color = PokerColors.Gold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = "${summary.activePlayerCount} left",
+                    color = PokerColors.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = "👑 ${summary.leaderName} · ${nf.format(summary.leaderStack)}",
+                color = PokerColors.TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            reactions.forEach { emoji ->
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.SurfaceElevated)
+                        .clickable { onCrowdReaction(emoji) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = emoji, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun TableTopBar(

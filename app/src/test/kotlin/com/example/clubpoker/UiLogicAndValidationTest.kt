@@ -1207,4 +1207,129 @@ class UiLogicAndValidationTest {
         assertEquals("Biggest Pot", positivePicks[1].tag)
         assertEquals(21L, positivePicks[1].hand.handId)
     }
+
+    @Test
+    fun parseTableAwardsAndRematchResponses() {
+        val validAwardsJson = """
+            {
+              "table_id": 123,
+              "table_name": "Friday Awards Game",
+              "total_hands": 42,
+              "awards": [
+                {
+                  "key": "table_boss",
+                  "title": "Table Boss",
+                  "subtitle": "Biggest Play Chips gain",
+                  "winner_user_id": 7,
+                  "winner_name": "Alex",
+                  "stat_label": "+1,420 Play Chips"
+                }
+              ],
+              "share_url": "https://acekicker.app"
+            }
+        """.trimIndent()
+        val parsed = com.example.clubpoker.data.parseTableAwardsResponse(validAwardsJson)
+        assertEquals(123L, parsed.tableId)
+        assertEquals("Friday Awards Game", parsed.tableName)
+        assertEquals(42, parsed.totalHands)
+        assertEquals("https://acekicker.app", parsed.shareUrl)
+        assertEquals(1, parsed.awards.size)
+        assertEquals("table_boss", parsed.awards[0].key)
+        assertEquals("Table Boss", parsed.awards[0].title)
+        assertEquals("Biggest Play Chips gain", parsed.awards[0].subtitle)
+        assertEquals(7L, parsed.awards[0].winnerUserId)
+        assertEquals("Alex", parsed.awards[0].winnerName)
+        assertEquals("+1,420 Play Chips", parsed.awards[0].statLabel)
+
+        // Empty / missing optional fields (N-1 safe)
+        val minimalAwards = com.example.clubpoker.data.parseTableAwardsResponse("{}")
+        assertEquals(0L, minimalAwards.tableId)
+        assertEquals("Poker Table", minimalAwards.tableName)
+        assertEquals(0, minimalAwards.totalHands)
+        assertTrue(minimalAwards.awards.isEmpty())
+        assertEquals("https://acekicker.app", minimalAwards.shareUrl)
+
+        val rematchJson = """
+            {
+              "table_id": 456,
+              "room_code": "ABC123",
+              "table_name": "Friday Awards Game",
+              "invited_count": 3
+            }
+        """.trimIndent()
+        val rematch = com.example.clubpoker.data.parseRematchTableResponse(rematchJson)
+        assertEquals(456L, rematch.tableId)
+        assertEquals("ABC123", rematch.roomCode)
+        assertEquals("Friday Awards Game", rematch.tableName)
+        assertEquals(3, rematch.invitedCount)
+
+        val minimalRematch = com.example.clubpoker.data.parseRematchTableResponse("""{"table_id": 789}""")
+        assertEquals(789L, minimalRematch.tableId)
+        assertNull(minimalRematch.roomCode)
+        assertEquals("Poker Table", minimalRematch.tableName)
+        assertEquals(0, minimalRematch.invitedCount)
+    }
+
+    @Test
+    fun computeRailModeSummaryCoversGuardAndLeaderRules() {
+        val seatedActive = listOf(
+            com.example.clubpoker.proto.SeatView(
+                seat = 0,
+                userId = 10L,
+                displayName = "Sam",
+                stack = 1500L,
+                status = com.example.clubpoker.proto.SeatStatus.ACTIVE,
+            ),
+            com.example.clubpoker.proto.SeatView(
+                seat = 1,
+                userId = 20L,
+                displayName = "Maya",
+                stack = 4200L,
+                status = com.example.clubpoker.proto.SeatStatus.ACTIVE,
+            ),
+            com.example.clubpoker.proto.SeatView(
+                seat = 2,
+                userId = 0L,
+                displayName = "",
+                stack = 99999L,
+                status = com.example.clubpoker.proto.SeatStatus.EMPTY,
+            ),
+        )
+
+        // Non-tournament -> null
+        assertNull(
+            com.example.clubpoker.ui.table.computeRailModeSummary(
+                TableUiState(isTournamentMode = false, heroUserId = 99L, seats = seatedActive),
+            ),
+        )
+
+        // Seated hero -> null
+        assertNull(
+            com.example.clubpoker.ui.table.computeRailModeSummary(
+                TableUiState(isTournamentMode = true, heroUserId = 10L, seats = seatedActive),
+            ),
+        )
+
+        // Terminated tournament -> null
+        assertNull(
+            com.example.clubpoker.ui.table.computeRailModeSummary(
+                TableUiState(
+                    isTournamentMode = true,
+                    heroUserId = 99L,
+                    tableTerminated = true,
+                    seats = seatedActive,
+                ),
+            ),
+        )
+
+        // Busted tournament spectator -> returns chip leader & isFinalTable = true
+        val summary = com.example.clubpoker.ui.table.computeRailModeSummary(
+            TableUiState(isTournamentMode = true, heroUserId = 99L, seats = seatedActive),
+        )
+        assertNotNull(summary)
+        assertEquals("Maya", summary!!.leaderName)
+        assertEquals(4200L, summary.leaderStack)
+        assertEquals(2, summary.activePlayerCount)
+        assertTrue(summary.isFinalTable)
+    }
 }

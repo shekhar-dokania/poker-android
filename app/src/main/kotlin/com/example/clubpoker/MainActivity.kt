@@ -1529,6 +1529,13 @@ private fun ClubPokerRoot(
             onOpenHandHistory = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))
             },
+            onOpenTable = { idOrCode, tableName ->
+                openTable(
+                    idOrCode = idOrCode,
+                    roomCode = idOrCode.takeIf { it.length <= 12 && !it.all(Char::isDigit) },
+                    tableName = tableName,
+                )
+            },
             onBack = { popRoute() },
         )
 

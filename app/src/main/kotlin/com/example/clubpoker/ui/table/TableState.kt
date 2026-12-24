@@ -560,6 +560,28 @@ data class PreActionOption(
     val expectedBet: Long = 0L,
 )
 
+data class RailModeSummary(
+    val leaderName: String,
+    val leaderStack: Long,
+    val activePlayerCount: Int,
+    val isFinalTable: Boolean,
+)
+
+fun computeRailModeSummary(state: TableUiState): RailModeSummary? {
+    if (!state.isTournamentMode || state.heroSeat != null || state.tableTerminated) return null
+    val activeSeats = state.seats.filter { it.status != SeatStatus.EMPTY && it.userId > 0L }
+    if (activeSeats.isEmpty()) return null
+    val leader = activeSeats.maxByOrNull { it.stack } ?: return null
+    val leaderName = leader.displayName.takeIf { it.isNotBlank() } ?: "Player"
+    val activeCount = activeSeats.size
+    return RailModeSummary(
+        leaderName = leaderName,
+        leaderStack = leader.stack,
+        activePlayerCount = activeCount,
+        isFinalTable = activeCount in 2..9,
+    )
+}
+
 fun TableUiState.canShowPreActions(): Boolean {
     val hero = heroSeat ?: return false
     if (isPaused || tableTerminated || handId == 0L || isAllInRunout) return false

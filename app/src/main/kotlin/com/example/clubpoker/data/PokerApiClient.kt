@@ -2162,9 +2162,46 @@ class PokerApiClient(
                 netCheck = obj.optLongOrNull("net_check") ?: 0L,
                 totalClubPoolChips = obj.optLongOrNull("total_club_pool_chips"),
                 showSummaryTotals = obj.optBool("show_summary_totals", true),
+                ownerId = obj.optLongOrNull("owner_id"),
+                isTournamentMode = obj.optBool("is_tournament_mode", false),
+                isQuickSeat = obj.optBool("is_quick_seat", false),
                 rows = rows,
             )
         },
+    )
+
+    suspend fun getTableAwards(
+        baseUrl: String,
+        authJwt: String,
+        tableIdOrCode: String,
+    ): Result<TableAwardsResponse> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/awards")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+        },
+        parseResponse = { _, body -> parseTableAwardsResponse(body) },
+    )
+
+    suspend fun rematchTable(
+        baseUrl: String,
+        authJwt: String,
+        tableIdOrCode: String,
+    ): Result<RematchTableResponse> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            Request.Builder()
+                .url("$root/v1/tables/${encodeSegment(tableIdOrCode)}/rematch")
+                .header("Authorization", "Bearer $jwt")
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseRematchTableResponse(body) },
     )
 
     suspend fun seatPlayer(

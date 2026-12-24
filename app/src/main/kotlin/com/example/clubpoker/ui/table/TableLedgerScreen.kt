@@ -2,10 +2,13 @@ package com.example.clubpoker.ui.table
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -14,23 +17,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,10 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ScreenDataCache
+import com.example.clubpoker.data.TableAwardItem
+import com.example.clubpoker.data.TableAwardsResponse
 import com.example.clubpoker.data.TableLedgerPlayerRow
 import com.example.clubpoker.data.TableLedgerResponse
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.TopBannerTone
+import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -70,6 +85,7 @@ fun TableLedgerScreen(
     tableIdOrCode: String,
     initialTableName: String,
     onOpenHandHistory: (tableIdOrCode: String, tableName: String) -> Unit = { _, _ -> },
+    onOpenTable: ((tableIdOrCode: String, tableName: String) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -81,15 +97,26 @@ fun TableLedgerScreen(
     var ledger by remember(session.userId, session.serverUrl, tableIdOrCode) {
         mutableStateOf(cachedLedger)
     }
+    var awardsResponse by remember(session.userId, session.serverUrl, tableIdOrCode) {
+        mutableStateOf<TableAwardsResponse?>(null)
+    }
     var loading by remember(session.userId, session.serverUrl, tableIdOrCode) {
         mutableStateOf(cachedLedger == null)
     }
+    var sharingAwards by remember { mutableStateOf(false) }
+    var rematchBusy by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     fun loadLedger() {
         scope.launch {
             loading = true
             errorMessage = null
+            // Fetch Awards Night recap concurrently — silent fallback on 404 or error (N-1 safe).
+            launch {
+                api.getTableAwards(session.serverUrl, session.accessToken, tableIdOrCode)
+                    .onSuccess { awardsResponse = it }
+            }
             api.getTableLedger(session.serverUrl, session.accessToken, tableIdOrCode)
                 .onSuccess {
                     ledger = it
@@ -194,10 +221,19 @@ fun TableLedgerScreen(
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (statusMessage != null) {
+                TopMessageBanner(
+                    message = statusMessage,
+                    tone = TopBannerTone.SUCCESS,
+                    maxWidth = 720.dp,
+                    onDismiss = { statusMessage = null },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
             if (errorMessage != null && ledger != null) {
-                com.example.clubpoker.ui.common.TopMessageBanner(
+                TopMessageBanner(
                     message = errorMessage,
-                    tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
+                    tone = TopBannerTone.ERROR,
                     maxWidth = 720.dp,
                     onDismiss = { errorMessage = null },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -286,13 +322,109 @@ fun TableLedgerScreen(
                                 )
                             }
                         }
-                        if (data.clubId != null) {
-                            Text(
-                                text = data.clubName?.takeIf { it.isNotBlank() } ?: "Club",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = PokerColors.Gold,
-                            )
+                        val canRunItBack = data.ownerId == session.userId &&
+                            !data.isTournamentMode &&
+                            !data.isQuickSeat &&
+                            onOpenTable != null
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (canRunItBack) {
+                                Button(
+                                    onClick = {
+                                        if (rematchBusy) return@Button
+                                        rematchBusy = true
+                                        errorMessage = null
+                                        statusMessage = null
+                                        scope.launch {
+                                            api.rematchTable(
+                                                baseUrl = session.serverUrl,
+                                                authJwt = session.accessToken,
+                                                tableIdOrCode = data.roomCode ?: data.tableId.toString(),
+                                            ).onSuccess { rematch ->
+                                                val invited = rematch.invitedCount
+                                                statusMessage = if (invited == 1) {
+                                                    "Rematch started — invited 1 player"
+                                                } else {
+                                                    "Rematch started — invited $invited players"
+                                                }
+                                                val target = rematch.roomCode?.takeIf { it.isNotBlank() }
+                                                    ?: rematch.tableId.toString()
+                                                onOpenTable?.invoke(target, rematch.tableName.ifBlank { data.tableName })
+                                            }.onFailure { err ->
+                                                errorMessage = err.message?.takeIf { it.isNotBlank() }
+                                                    ?: "Could not start rematch"
+                                            }
+                                            rematchBusy = false
+                                        }
+                                    },
+                                    enabled = !rematchBusy,
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PokerColors.Gold,
+                                        contentColor = Color(0xFF1A1304),
+                                    ),
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .testTag("ledger_run_it_back_btn"),
+                                ) {
+                                    if (rematchBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color(0xFF1A1304),
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Default.Replay,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Run It Back",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            if (data.clubId != null) {
+                                Text(
+                                    text = data.clubName?.takeIf { it.isNotBlank() } ?: "Club",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PokerColors.Gold,
+                                )
+                            }
                         }
+                    }
+
+                    // Awards Night Recap card strip (N-1 safe: hidden when empty or unsupported)
+                    val awardsData = awardsResponse
+                    if (awardsData != null && awardsData.awards.isNotEmpty()) {
+                        AwardsNightSection(
+                            awardsResponse = awardsData,
+                            sharing = sharingAwards,
+                            onShareAwards = {
+                                if (sharingAwards) return@AwardsNightSection
+                                sharingAwards = true
+                                errorMessage = null
+                                scope.launch {
+                                    try {
+                                        val uri = renderAwardsPosterUri(context, awardsData)
+                                        shareAwardsPosterIntent(context, uri, awardsData.tableName)
+                                    } catch (err: Exception) {
+                                        errorMessage = err.message?.takeIf { it.isNotBlank() }
+                                            ?: "Could not share awards poster"
+                                    } finally {
+                                        sharingAwards = false
+                                    }
+                                }
+                            },
+                        )
                     }
 
                     // Summary KPI card
@@ -372,6 +504,155 @@ fun TableLedgerScreen(
             }
         }
         }
+        }
+    }
+}
+
+@Composable
+private fun AwardsNightSection(
+    awardsResponse: TableAwardsResponse,
+    sharing: Boolean,
+    onShareAwards: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, PokerColors.Gold.copy(alpha = 0.72f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ledger_awards_section"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = "🏆", fontSize = 15.sp)
+                    Column {
+                        Text(
+                            text = "Awards Night",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.Gold,
+                        )
+                        if (awardsResponse.totalHands > 0) {
+                            Text(
+                                text = "${awardsResponse.totalHands} hands • Play Chips",
+                                fontSize = 10.sp,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onShareAwards,
+                    enabled = !sharing,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.75f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(30.dp)
+                        .testTag("ledger_share_awards_btn"),
+                ) {
+                    if (sharing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 2.dp,
+                            color = PokerColors.Gold,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Share,
+                            contentDescription = null,
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Share Awards",
+                        color = PokerColors.Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                awardsResponse.awards.forEachIndexed { idx, award ->
+                    AwardBadgeCard(award = award, index = idx)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AwardBadgeCard(award: TableAwardItem, index: Int) {
+    Column(
+        modifier = Modifier
+            .width(156.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(PokerColors.SurfaceElevated)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = awardEmojiForKey(award.key, index), fontSize = 12.sp)
+            Text(
+                text = award.title.uppercase(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = PokerColors.Gold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = award.winnerName,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = PokerColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (award.statLabel.isNotBlank()) {
+            Text(
+                text = award.statLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (award.statLabel.startsWith("+")) PokerColors.SignalGood else PokerColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (award.subtitle.isNotBlank()) {
+            Text(
+                text = award.subtitle,
+                fontSize = 10.sp,
+                color = PokerColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
