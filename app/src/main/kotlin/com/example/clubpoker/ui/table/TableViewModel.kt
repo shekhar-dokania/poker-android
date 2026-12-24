@@ -423,6 +423,10 @@ class TableViewModel(
         ws.connect(session.serverUrl, tableIdOrCode, initialJwt, wsTokenProvider)
     }
 
+    fun refreshTableMetadata() {
+        loadTableMetadata()
+    }
+
     private fun loadTableMetadata() {
         val idOrCode = _uiState.value.tableIdOrCode
         viewModelScope.launch {
@@ -438,6 +442,9 @@ class TableViewModel(
                             serverCanManageFloor = detail.canManageFloor,
                             serverCanManageCoHosts = detail.canManageCoHosts,
                             coHostUserIds = detail.coHostUserIds.toSet(),
+                            launchedByUserId = detail.launchedByUserId.takeIf { it > 0L },
+                            launchedByName = detail.launchedByName?.takeIf { it.isNotBlank() },
+                            clubManagerUserIds = detail.clubManagerUserIds.toSet(),
                             isQuickSeat = detail.isQuickSeat,
                             minBuyin = detail.minBuyin.coerceAtLeast(1L),
                             maxBuyin = detail.maxBuyin.coerceAtLeast(detail.minBuyin.coerceAtLeast(1L)),
@@ -505,6 +512,7 @@ class TableViewModel(
             _uiState.update { it.copy(rttMs = 0) }
         }
         ws.reconnectIfDisconnectedOrStale()
+        loadTableMetadata()
     }
 
     private fun startCountdownTicker() {

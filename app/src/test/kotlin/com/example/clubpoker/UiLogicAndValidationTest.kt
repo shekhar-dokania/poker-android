@@ -1835,4 +1835,59 @@ class UiLogicAndValidationTest {
             com.example.clubpoker.data.extractGameScheduleInviteCode("https://acekicker.app/tourney/ABCD2345"),
         )
     }
+
+    @Test
+    fun tableHostIdentificationAndCoHostToggleEligibility() {
+        // Club table launched by regular Member (user 20), viewed by Club Owner (user 1).
+        // Seated Club Manager (user 5) must NOT show a Make Co-Host toggle.
+        val clubState = com.example.clubpoker.ui.table.TableUiState(
+            heroUserId = 1L,
+            clubId = 99L,
+            ownerId = 1L,
+            launchedByUserId = 20L,
+            launchedByName = "MemberHost",
+            coHostUserIds = setOf(20L),
+            clubManagerUserIds = setOf(1L, 5L),
+            serverCanManageFloor = true,
+            serverCanManageCoHosts = true,
+        )
+        assertTrue(clubState.isTableHostUser(20L))
+        assertFalse(clubState.isTableHostUser(5L))
+        assertTrue(clubState.canToggleCoHostFor(20L)) // Club Owner can revoke/re-promote Member launcher.
+        assertFalse(clubState.canToggleCoHostFor(1L)) // Never self.
+        assertFalse(clubState.canToggleCoHostFor(5L)) // Never Club Manager.
+        assertTrue(clubState.canToggleCoHostFor(30L)) // Regular member eligible.
+
+        // Private/standalone table: launcher is immutable primary host.
+        val privateState = clubState.copy(clubId = null, clubManagerUserIds = emptySet())
+        assertTrue(privateState.isTableHostUser(20L))
+        assertFalse(privateState.canToggleCoHostFor(20L))
+        assertTrue(privateState.canToggleCoHostFor(30L))
+
+        // Quick Seat never reports a host or allows co-host toggles.
+        val quickSeat = clubState.copy(isQuickSeat = true)
+        assertFalse(quickSeat.isTableHostUser(20L))
+        assertFalse(quickSeat.canToggleCoHostFor(30L))
+
+        val parsed = com.example.clubpoker.data.PokerApiClient.parseActiveTablesResponse(
+            """
+            {"tables":[{
+              "table_id": 42,
+              "table_name": "Friday Night",
+              "variant": "Nlh",
+              "small_blind": 10,
+              "big_blind": 20,
+              "min_buyin": 400,
+              "max_buyin": 2000,
+              "max_seats": 6,
+              "seated_players": 2,
+              "launched_by_user_id": 20,
+              "launched_by_name": "MemberHost"
+            }]}
+            """.trimIndent(),
+        )
+        assertEquals(1, parsed.size)
+        assertEquals(20L, parsed[0].launchedByUserId)
+        assertEquals("MemberHost", parsed[0].launchedByName)
+    }
 }

@@ -224,6 +224,8 @@ data class ActiveTableSummary(
     val isQuickSeat: Boolean = false,
     val tournamentId: Long? = null,
     val tournamentName: String? = null,
+    val launchedByUserId: Long = 0L,
+    val launchedByName: String? = null,
 )
 
 data class CreateTableParams(
@@ -1730,6 +1732,8 @@ class PokerApiClient(
                     isQuickSeat = t.optBool("is_quick_seat", false),
                     tournamentId = t.optLongOrNull("tournament_id"),
                     tournamentName = t.optStringOrNull("tournament_name"),
+                    launchedByUserId = t.optLongOrNull("launched_by_user_id") ?: 0L,
+                    launchedByName = t.optStringOrNull("launched_by_name")?.takeIf { it.isNotBlank() }?.let { formatPlayerDisplayName(it) },
                 )
             }
         }
@@ -1997,6 +2001,9 @@ class PokerApiClient(
                 },
                 canManageCoHosts = obj.optBool("can_manage_co_hosts", false),
                 coHostUserIds = obj.optLongList("co_host_user_ids"),
+                launchedByUserId = obj.optLongOrNull("launched_by_user_id") ?: 0L,
+                launchedByName = obj.optStringOrNull("launched_by_name")?.takeIf { it.isNotBlank() }?.let { formatPlayerDisplayName(it) },
+                clubManagerUserIds = obj.optLongList("club_manager_user_ids"),
                 isQuickSeat = obj.optBool("is_quick_seat", false),
                 tournamentId = obj.optLongOrNull("tournament_id"),
                 tournamentName = obj.optStringOrNull("tournament_name"),
@@ -2767,6 +2774,8 @@ class PokerApiClient(
                     isHeroTurn = t.optBool("is_hero_turn", false),
                     canTerminate = t.optBool("can_terminate", false),
                     terminating = t.optBool("terminating", false),
+                    launchedByUserId = t.optLongOrNull("launched_by_user_id") ?: 0L,
+                    launchedByName = t.optStringOrNull("launched_by_name")?.takeIf { it.isNotBlank() }?.let { formatPlayerDisplayName(it) },
                 )
             }
         },

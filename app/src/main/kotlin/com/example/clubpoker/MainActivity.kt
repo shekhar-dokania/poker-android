@@ -1315,6 +1315,7 @@ private fun ClubPokerRoot(
             onOpenBilling = { pushRoute(AppRoute.BillingRunway) },
             onOpenStats = { pushRoute(AppRoute.PlayerStats) },
             onOpenSavedHands = { pushRoute(AppRoute.SavedHands) },
+            onOpenHandReplay = { handId -> pushRoute(AppRoute.HandReplay(handId)) },
             onOpenGrievance = { pushRoute(AppRoute.Grievance("Gameplay")) },
             onOpenHandHistory = { idOrCode, tableName ->
                 pushRoute(AppRoute.TableHands(tableIdOrCode = idOrCode, tableName = tableName))

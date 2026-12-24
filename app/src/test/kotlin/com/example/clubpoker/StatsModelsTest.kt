@@ -456,4 +456,55 @@ class StatsModelsTest {
             assertComplianceClean("${opt.title} ${opt.subtitle} ${opt.badge.orEmpty()}")
         }
     }
+
+    @Test
+    fun statGlossaryCoverageComplianceAndSmallSampleGuidance() {
+        val requiredKeys = listOf(
+            "hands", "vpip", "pfr", "bb_per_100", "af", "afq", "wtsd", "wsd", "wwsf",
+            "archetype", "sample_confidence",
+            "profit_split", "showdown_bb_per_100", "non_showdown_bb_per_100", "recent_showdowns",
+            "preflop_frequencies", "threebet", "fold_to_3bet", "fourbet", "limp", "limp_fold",
+            "ats", "fold_bb_steal", "squeeze", "straddle",
+            "postflop_frequencies", "saw_flop", "cbet_flop", "fold_cbet_flop", "xr_flop",
+            "turn_barrel", "fold_turn", "river_bet", "fold_river", "donk_flop",
+            "river_bluff", "rit_accept", "bet_sizing",
+            "positions", "stack_depth", "top_leaks", "h2h", "h2h_net_chips", "h2h_3bet", "h2h_cbet_win",
+            "tournament_career", "itm", "wins", "avg_rank", "chip_prizes", "kos", "bounties",
+            "entries", "rebuys_addons",
+        )
+        for (key in requiredKeys) {
+            val entry = com.example.clubpoker.data.StatGlossary.byKey(key)
+            assertNotNull("Missing glossary key: $key", entry)
+            assertTrue("Blank badge for $key", entry!!.badge.isNotBlank())
+            assertTrue("Blank fullName for $key", entry.fullName.isNotBlank())
+            assertTrue("Blank summary for $key", entry.summary.isNotBlank())
+            assertTrue("Blank typicalRange for $key", entry.typicalRange.isNotBlank())
+            assertTrue("Blank tip for $key", entry.tip.isNotBlank())
+        }
+        for (entry in com.example.clubpoker.data.StatGlossary.entries) {
+            assertComplianceClean("${entry.fullName} ${entry.summary} ${entry.typicalRange} ${entry.tip}")
+        }
+
+        val earlyBb = com.example.clubpoker.data.StatGlossary.interpretValue("bb_per_100", 310.0, handsDealt = 18L)
+        assertNotNull(earlyBb)
+        assertTrue(earlyBb!!.contains("Early sample", ignoreCase = true))
+
+        val strongBb = com.example.clubpoker.data.StatGlossary.interpretValue("bb_per_100", 12.5, handsDealt = 500L)
+        assertNotNull(strongBb)
+        assertTrue(strongBb!!.contains("strong", ignoreCase = true))
+
+        val balancedVpip = com.example.clubpoker.data.StatGlossary.interpretValue("vpip", 24.0)
+        assertNotNull(balancedVpip)
+        assertTrue(balancedVpip!!.contains("Balanced", ignoreCase = true))
+
+        val hint = com.example.clubpoker.data.StatGlossary.smallSampleHint(18L, 310.0)
+        assertNotNull(hint)
+        assertTrue(hint!!.contains("18"))
+        assertTrue(hint.contains("+310"))
+        assertTrue(hint.contains("+5 to +15"))
+        assertComplianceClean(hint)
+
+        assertNull(com.example.clubpoker.data.StatGlossary.smallSampleHint(0L, 0.0))
+        assertNull(com.example.clubpoker.data.StatGlossary.smallSampleHint(120L, 12.0))
+    }
 }

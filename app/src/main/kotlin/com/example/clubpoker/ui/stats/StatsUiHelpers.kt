@@ -19,8 +19,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -34,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,6 +131,7 @@ fun formatShortTimestampMs(tsMs: Long): String {
 fun SampleConfidenceBadge(
     confidence: String?,
     handsDealt: Long?,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val accent = sampleConfidenceColor(confidence)
@@ -135,12 +143,15 @@ fun SampleConfidenceBadge(
             append("h")
         }
     }
-    Box(
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(accent.copy(alpha = 0.14f))
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
             text = label,
@@ -149,6 +160,14 @@ fun SampleConfidenceBadge(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = "About sample confidence",
+                tint = accent.copy(alpha = 0.9f),
+                modifier = Modifier.size(11.dp),
+            )
+        }
     }
 }
 
@@ -156,15 +175,19 @@ fun SampleConfidenceBadge(
 fun ArchetypePill(
     label: String,
     key: String?,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val accent = archetypeAccentColor(key)
-    Box(
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(accent.copy(alpha = 0.16f))
             .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
             text = label,
@@ -173,7 +196,29 @@ fun ArchetypePill(
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
         )
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = "About archetype",
+                tint = accent.copy(alpha = 0.9f),
+                modifier = Modifier.size(11.dp),
+            )
+        }
     }
+}
+
+@Composable
+fun StatsProPillBadge(modifier: Modifier = Modifier) {
+    Text(
+        text = "PRO",
+        fontSize = 9.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = Color(0xFF1A1405),
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(PokerColors.Gold)
+            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+    )
 }
 
 @Composable
@@ -182,25 +227,44 @@ fun StatsKpiTile(
     value: String,
     valueColor: Color = PokerColors.TextPrimary,
     sublabel: String? = null,
+    onInfoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(PokerColors.DeepBg)
-            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(12.dp))
+            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp))
+            .then(if (onInfoClick != null) Modifier.clickable(onClick = onInfoClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = PokerColors.TextMuted,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = PokerColors.TextMuted,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (onInfoClick != null) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = "About $label",
+                    tint = PokerColors.TextMuted.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .padding(start = 3.dp)
+                        .size(11.dp),
+                )
+            }
+        }
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
@@ -212,7 +276,7 @@ fun StatsKpiTile(
         if (!sublabel.isNullOrBlank()) {
             Text(
                 text = sublabel,
-                fontSize = 9.sp,
+                fontSize = 9.5.sp,
                 color = PokerColors.TextMuted.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -222,10 +286,70 @@ fun StatsKpiTile(
 }
 
 @Composable
+fun StatsHandsSummaryTile(
+    handsDealt: Long?,
+    confidence: String?,
+    onInfoClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val confColor = sampleConfidenceColor(confidence)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(PokerColors.DeepBg)
+            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp))
+            .then(if (onInfoClick != null) Modifier.clickable(onClick = onInfoClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Hands Played",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PokerColors.TextMuted,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                if (onInfoClick != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "About Hands Played",
+                        tint = PokerColors.TextMuted.copy(alpha = 0.72f),
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+            Text(
+                text = "Sample: ${formatSampleConfidenceLabel(confidence)}",
+                fontSize = 9.5.sp,
+                color = confColor,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+        Text(
+            text = handsDealt?.let { formatCompactNumber(it) } ?: "—",
+            style = MaterialTheme.typography.titleMedium,
+            color = PokerColors.TextPrimary,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 fun StatsLockedTeaserCard(
     title: String,
     description: String,
     ctaLabel: String = "Unlock Table Intel Pro",
+    isProBadge: Boolean = true,
+    onInfoClick: (() -> Unit)? = null,
     onUpgrade: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -250,14 +374,30 @@ fun StatsLockedTeaserCard(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
                     tint = PokerColors.Gold,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                 )
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = PokerColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (isProBadge) {
+                    StatsProPillBadge()
+                }
+                if (onInfoClick != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "About $title",
+                        tint = PokerColors.Gold.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable(onClick = onInfoClick),
+                    )
+                }
             }
             Text(
                 text = description,
@@ -286,38 +426,54 @@ fun StatsLockedTeaserCard(
     }
 }
 
+private data class MetricPillSpec(
+    val key: String,
+    val label: String,
+    val value: String,
+    val numeric: Double?,
+)
+
 @Composable
 fun AdvancedStatsGridCard(
     title: String,
     advanced: AdvancedStats,
+    isProBadge: Boolean = false,
+    onSectionInfoClick: (() -> Unit)? = null,
+    onStatInfoClick: ((key: String, value: String, numeric: Double?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val preflopItems = listOf(
-        "3-Bet" to formatStatsPct(advanced.threebetPct),
-        "Fold 3B" to formatStatsPct(advanced.foldTo3betPct),
-        "4-Bet" to formatStatsPct(advanced.fourbetPct),
-        "Limp" to formatStatsPct(advanced.limpPct),
-        "Limp-Fold" to formatStatsPct(advanced.limpFoldPct),
-        "ATS" to formatStatsPct(advanced.atsPct),
-        "Fold BB Steal" to formatStatsPct(advanced.foldBbVsStealPct),
-        "Squeeze" to formatStatsPct(advanced.squeezePct),
-        "Straddle" to formatStatsPct(advanced.straddlePct),
+        MetricPillSpec("threebet", "3-Bet", formatStatsPct(advanced.threebetPct), advanced.threebetPct),
+        MetricPillSpec("fold_to_3bet", "Fold 3B", formatStatsPct(advanced.foldTo3betPct), advanced.foldTo3betPct),
+        MetricPillSpec("fourbet", "4-Bet", formatStatsPct(advanced.fourbetPct), advanced.fourbetPct),
+        MetricPillSpec("limp", "Limp", formatStatsPct(advanced.limpPct), advanced.limpPct),
+        MetricPillSpec("limp_fold", "Limp-Fold", formatStatsPct(advanced.limpFoldPct), advanced.limpFoldPct),
+        MetricPillSpec("squeeze", "Squeeze", formatStatsPct(advanced.squeezePct), advanced.squeezePct),
+        MetricPillSpec("ats", "ATS", formatStatsPct(advanced.atsPct), advanced.atsPct),
+        MetricPillSpec("fold_bb_steal", "Fold BB Steal", formatStatsPct(advanced.foldBbVsStealPct), advanced.foldBbVsStealPct),
+        MetricPillSpec("straddle", "Straddle", formatStatsPct(advanced.straddlePct), advanced.straddlePct),
     )
     val postflopItems = listOf(
-        "Saw Flop" to formatStatsPct(advanced.sawFlopPct),
-        "Flop C-Bet" to formatStatsPct(advanced.cbetFlopPct),
-        "Fold C-Bet" to formatStatsPct(advanced.foldCbetFlopPct),
-        "Flop X/R" to formatStatsPct(advanced.xrFlopPct),
-        "Turn Barrel" to formatStatsPct(advanced.turnBarrelPct),
-        "Fold Turn" to formatStatsPct(advanced.foldTurnBarrelPct),
-        "River Bet" to formatStatsPct(advanced.riverBetPct),
-        "Fold River" to formatStatsPct(advanced.foldRiverBetPct),
-        "Donk Flop" to formatStatsPct(advanced.donkFlopPct),
-        "River Bluff" to formatStatsPct(advanced.riverBluffPct),
-        "RIT Accept" to formatStatsPct(advanced.ritAcceptPct),
+        MetricPillSpec("saw_flop", "Saw Flop", formatStatsPct(advanced.sawFlopPct), advanced.sawFlopPct),
+        MetricPillSpec("cbet_flop", "Flop C-Bet", formatStatsPct(advanced.cbetFlopPct), advanced.cbetFlopPct),
+        MetricPillSpec("fold_cbet_flop", "Fold C-Bet", formatStatsPct(advanced.foldCbetFlopPct), advanced.foldCbetFlopPct),
+        MetricPillSpec("xr_flop", "Flop X/R", formatStatsPct(advanced.xrFlopPct), advanced.xrFlopPct),
+        MetricPillSpec("turn_barrel", "Turn Barrel", formatStatsPct(advanced.turnBarrelPct), advanced.turnBarrelPct),
+        MetricPillSpec("fold_turn", "Fold Turn", formatStatsPct(advanced.foldTurnBarrelPct), advanced.foldTurnBarrelPct),
+        MetricPillSpec("river_bet", "River Bet", formatStatsPct(advanced.riverBetPct), advanced.riverBetPct),
+        MetricPillSpec("fold_river", "Fold River", formatStatsPct(advanced.foldRiverBetPct), advanced.foldRiverBetPct),
+        MetricPillSpec("donk_flop", "Donk Flop", formatStatsPct(advanced.donkFlopPct), advanced.donkFlopPct),
+        MetricPillSpec("river_bluff", "River Bluff", formatStatsPct(advanced.riverBluffPct), advanced.riverBluffPct),
+        MetricPillSpec("rit_accept", "RIT Accept", formatStatsPct(advanced.ritAcceptPct), advanced.ritAcceptPct),
     )
 
-    StatsSectionCard(title = title, modifier = modifier) {
+    StatsSectionCard(
+        title = title,
+        leadingIcon = Icons.Default.Style,
+        isProBadge = isProBadge,
+        onInfoClick = onSectionInfoClick,
+        modifier = modifier,
+    ) {
         Text(
             text = "PREFLOP",
             style = MaterialTheme.typography.labelSmall,
@@ -325,7 +481,7 @@ fun AdvancedStatsGridCard(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.7.sp,
         )
-        MetricPillGrid(items = preflopItems)
+        MetricPillGrid(items = preflopItems, onStatInfoClick = onStatInfoClick)
         HorizontalDivider(color = PokerColors.SurfaceElevated)
         Text(
             text = "POSTFLOP & SHOWDOWN",
@@ -334,37 +490,61 @@ fun AdvancedStatsGridCard(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.7.sp,
         )
-        MetricPillGrid(items = postflopItems)
+        MetricPillGrid(items = postflopItems, onStatInfoClick = onStatInfoClick)
     }
 }
 
 @Composable
-private fun MetricPillGrid(items: List<Pair<String, String>>) {
+private fun MetricPillGrid(
+    items: List<MetricPillSpec>,
+    onStatInfoClick: ((key: String, value: String, numeric: Double?) -> Unit)? = null,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items.chunked(3).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                rowItems.forEach { (label, value) ->
+                rowItems.forEach { item ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(PokerColors.DeepBg)
                             .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp))
+                            .then(
+                                if (onStatInfoClick != null) {
+                                    Modifier.clickable { onStatInfoClick(item.key, item.value, item.numeric) }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .padding(horizontal = 6.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.label,
+                                fontSize = 10.sp,
+                                color = PokerColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (onStatInfoClick != null) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = "About ${item.label}",
+                                    tint = PokerColors.TextMuted.copy(alpha = 0.68f),
+                                    modifier = Modifier.size(10.dp),
+                                )
+                            }
+                        }
                         Text(
-                            text = label,
-                            fontSize = 10.sp,
-                            color = PokerColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = value,
+                            text = item.value,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = PokerColors.TextPrimary,
@@ -383,6 +563,9 @@ private fun MetricPillGrid(items: List<Pair<String, String>>) {
 @Composable
 fun ProfitSplitCard(
     split: ProfitSplitStats,
+    isProBadge: Boolean = false,
+    onSectionInfoClick: (() -> Unit)? = null,
+    onRowInfoClick: ((key: String, value: String, numeric: Double) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val maxMag = maxOf(
@@ -392,13 +575,40 @@ fun ProfitSplitCard(
         abs(split.nonShowdownBbPer100),
     )
     StatsSectionCard(
-        title = "Virtual Chip Win Rate Split (BB/100)",
-        subtitle = "Play Chips • No Cash Value",
+        title = "Showdown vs Non-Showdown",
+        subtitle = "BB/100 • Play Chips",
+        leadingIcon = Icons.AutoMirrored.Filled.ShowChart,
+        isProBadge = isProBadge,
+        onInfoClick = onSectionInfoClick,
         modifier = modifier,
     ) {
-        ProfitBarRow("Total", split.bbPer100, maxMag, PokerColors.Gold)
-        ProfitBarRow("Showdown", split.showdownBbPer100, maxMag, Color(0xFF38BDF8))
-        ProfitBarRow("Non-Showdown", split.nonShowdownBbPer100, maxMag, Color(0xFFF87171))
+        ProfitBarRow(
+            label = "Total",
+            bbPer100 = split.bbPer100,
+            maxMag = maxMag,
+            neutralAccent = PokerColors.Gold,
+            onClick = onRowInfoClick?.let { cb ->
+                { cb("bb_per_100", "${formatBbPer100(split.bbPer100)} BB/100", split.bbPer100) }
+            },
+        )
+        ProfitBarRow(
+            label = "Showdown",
+            bbPer100 = split.showdownBbPer100,
+            maxMag = maxMag,
+            neutralAccent = Color(0xFF38BDF8),
+            onClick = onRowInfoClick?.let { cb ->
+                { cb("showdown_bb_per_100", "${formatBbPer100(split.showdownBbPer100)} BB/100", split.showdownBbPer100) }
+            },
+        )
+        ProfitBarRow(
+            label = "Non-Showdown",
+            bbPer100 = split.nonShowdownBbPer100,
+            maxMag = maxMag,
+            neutralAccent = Color(0xFFF87171),
+            onClick = onRowInfoClick?.let { cb ->
+                { cb("non_showdown_bb_per_100", "${formatBbPer100(split.nonShowdownBbPer100)} BB/100", split.nonShowdownBbPer100) }
+            },
+        )
     }
 }
 
@@ -408,6 +618,7 @@ private fun ProfitBarRow(
     bbPer100: Double,
     maxMag: Double,
     neutralAccent: Color,
+    onClick: (() -> Unit)? = null,
 ) {
     val valueColor = when {
         bbPer100 > 0.05 -> PokerColors.SignalGood
@@ -415,12 +626,31 @@ private fun ProfitBarRow(
         else -> PokerColors.TextMuted
     }
     val frac = (abs(bbPer100) / maxMag).toFloat().coerceIn(0f, 1f)
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
+                if (onClick != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "About $label",
+                        tint = PokerColors.TextMuted.copy(alpha = 0.68f),
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
             Text(
                 text = "${formatBbPer100(bbPer100)} BB/100",
                 style = MaterialTheme.typography.bodySmall,
@@ -451,15 +681,23 @@ private fun ProfitBarRow(
 @Composable
 fun BetSizingBreakdownCard(
     sizing: BetSizingStats,
+    isProBadge: Boolean = false,
+    onSectionInfoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val buckets = listOf(
-        Triple("Small (≤40%)", sizing.smallPct, PokerColors.SignalGood),
-        Triple("Medium (41–75%)", sizing.medPct, Color(0xFF38BDF8)),
-        Triple("Large (76–100%)", sizing.largePct, PokerColors.Gold),
-        Triple("Overbet (>100%)", sizing.overbetPct, Color(0xFFF97316)),
+        Triple("Small (≤40%)", sizing.smallPct to sizing.smallCnt, PokerColors.SignalGood),
+        Triple("Medium (41–75%)", sizing.medPct to sizing.medCnt, Color(0xFF38BDF8)),
+        Triple("Large (76–100%)", sizing.largePct to sizing.largeCnt, PokerColors.Gold),
+        Triple("Overbet (>100%)", sizing.overbetPct to sizing.overbetCnt, Color(0xFFF97316)),
     )
-    StatsSectionCard(title = "Postflop Bet Sizing", modifier = modifier) {
+    StatsSectionCard(
+        title = "Postflop Bet Sizing",
+        leadingIcon = Icons.Default.BarChart,
+        isProBadge = isProBadge,
+        onInfoClick = onSectionInfoClick,
+        modifier = modifier,
+    ) {
         val totalCnt = sizing.smallCnt + sizing.medCnt + sizing.largeCnt + sizing.overbetCnt
         if (totalCnt == 0L) {
             Text(
@@ -468,7 +706,8 @@ fun BetSizingBreakdownCard(
                 color = PokerColors.TextMuted,
             )
         } else {
-            buckets.forEach { (label, pct, color) ->
+            buckets.forEach { (label, pctAndCnt, color) ->
+                val (pct, cnt) = pctAndCnt
                 val frac = ((pct ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
@@ -477,7 +716,7 @@ fun BetSizingBreakdownCard(
                     ) {
                         Text(label, style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
                         Text(
-                            text = formatStatsPct(pct),
+                            text = "${formatStatsPct(pct)} ($cnt)",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                             color = PokerColors.TextPrimary,
@@ -509,6 +748,8 @@ fun BetSizingBreakdownCard(
 @Composable
 fun PositionBreakdownCard(
     rows: List<PositionStatRow>,
+    isProBadge: Boolean = false,
+    onSectionInfoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ordered = listOf("ep", "mp", "co", "btn", "sb", "bb")
@@ -516,7 +757,13 @@ fun PositionBreakdownCard(
         val idx = ordered.indexOf(row.position.lowercase(Locale.US))
         if (idx >= 0) idx else 99
     }
-    StatsSectionCard(title = "Positional Breakdown", modifier = modifier) {
+    StatsSectionCard(
+        title = "Positional Breakdown",
+        leadingIcon = Icons.Default.GridView,
+        isProBadge = isProBadge,
+        onInfoClick = onSectionInfoClick,
+        modifier = modifier,
+    ) {
         if (sorted.isEmpty()) {
             Text("No positional samples yet.", style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
         } else {
@@ -561,6 +808,8 @@ fun PositionBreakdownCard(
 @Composable
 fun StackDepthBreakdownCard(
     rows: List<StackStatRow>,
+    isProBadge: Boolean = false,
+    onSectionInfoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ordered = listOf("lt15", "b15_30", "b30_60", "b60_100", "gt100")
@@ -568,7 +817,13 @@ fun StackDepthBreakdownCard(
         val idx = ordered.indexOf(row.stackBucket.lowercase(Locale.US))
         if (idx >= 0) idx else 99
     }
-    StatsSectionCard(title = "Stack-Depth Splits", modifier = modifier) {
+    StatsSectionCard(
+        title = "Stack-Depth Splits",
+        leadingIcon = Icons.Default.Layers,
+        isProBadge = isProBadge,
+        onInfoClick = onSectionInfoClick,
+        modifier = modifier,
+    ) {
         if (sorted.isEmpty()) {
             Text("No stack-depth samples yet.", style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
         } else {
@@ -723,6 +978,9 @@ private fun FallbackCardChip(code: String) {
 fun StatsSectionCard(
     title: String,
     subtitle: String? = null,
+    leadingIcon: ImageVector? = null,
+    isProBadge: Boolean = false,
+    onInfoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -743,17 +1001,50 @@ fun StatsSectionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = PokerColors.TextPrimary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (leadingIcon != null) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = null,
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PokerColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isProBadge) {
+                        StatsProPillBadge()
+                    }
+                    if (onInfoClick != null) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "About $title",
+                            tint = PokerColors.Gold.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable(onClick = onInfoClick),
+                        )
+                    }
+                }
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         fontSize = 10.sp,
                         color = PokerColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp),
                     )
                 }
             }

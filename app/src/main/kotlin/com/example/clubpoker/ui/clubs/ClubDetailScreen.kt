@@ -1130,6 +1130,9 @@ fun ClubDetailScreen(
                                         val game = formatReadableVariantName(table.variant)
                                         val subtitle = buildString {
                                             append("$game • ${table.smallBlind}/${table.bigBlind}")
+                                            if (!table.launchedByName.isNullOrBlank()) {
+                                                append(" • Host: ${table.launchedByName}")
+                                            }
                                             if (!table.isLive && table.playerCount > 0) {
                                                 append(" • ${table.playerCount} ${if (table.playerCount == 1) "player" else "players"}")
                                             }

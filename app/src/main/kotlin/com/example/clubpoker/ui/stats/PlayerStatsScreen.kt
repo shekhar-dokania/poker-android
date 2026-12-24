@@ -24,9 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,6 +71,7 @@ import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.MyStatsResponse
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.RemoteConfig
+import com.example.clubpoker.data.StatGlossary
 import com.example.clubpoker.data.StatsEntitlement
 import com.example.clubpoker.data.TournamentCareerStats
 import com.example.clubpoker.data.UserPreferencesStore
@@ -136,6 +141,8 @@ fun PlayerStatsScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var noticeMsg by remember { mutableStateOf<String?>(null) }
     var showPaywall by remember { mutableStateOf(false) }
+    var activeStatInfo by remember { mutableStateOf<ActiveStatInfo?>(null) }
+    var showStatGuide by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
     suspend fun loadData(userPull: Boolean = false, reloadClubs: Boolean = false) {
@@ -235,38 +242,70 @@ fun PlayerStatsScreen(
                         }
                     },
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "My Stats",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PokerColors.TextPrimary,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (isPro) PokerColors.Gold.copy(alpha = 0.2f) else PokerColors.SurfaceElevated)
-                                    .border(
-                                        1.dp,
-                                        if (isPro) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.4f),
-                                        RoundedCornerShape(999.dp),
-                                    )
-                                    .clickable { showPaywall = true }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = if (isPro) "PRO" else "FREE",
-                                    color = if (isPro) PokerColors.Gold else PokerColors.TextMuted,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    text = "My Stats",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.TextPrimary,
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isPro) PokerColors.Gold.copy(alpha = 0.2f) else PokerColors.SurfaceElevated)
+                                        .border(
+                                            1.dp,
+                                            if (isPro) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.4f),
+                                            RoundedCornerShape(999.dp),
+                                        )
+                                        .clickable { showPaywall = true }
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = if (isPro) "PRO" else "FREE",
+                                        color = if (isPro) PokerColors.Gold else PokerColors.TextMuted,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
                             }
+                            Text(
+                                text = "Play Chips • Virtual Chip Win Rate (BB/100)",
+                                fontSize = 10.sp,
+                                color = PokerColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     },
                     actions = {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .clickable { showStatGuide = true }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = "Open stat guide",
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Guide",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PokerColors.Gold,
+                            )
+                        }
                         IconButton(onClick = { scope.launch { loadData(userPull = false, reloadClubs = true) } }) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -462,31 +501,48 @@ fun PlayerStatsScreen(
                             val selectedClubName = selectedClubId?.let { id ->
                                 availableClubs.firstOrNull { it.clubId == id }?.name
                             }
-                            // Archetype & Sample Confidence + Career KPIs
+                            // Unified Career Overview (Archetype + Sample Confidence + 2x4 KPIs)
                             item {
                                 StatsSectionCard(
                                     title = "Career Overview",
-                                    subtitle = selectedClubName?.let { "$it • Virtual Chip Win Rate" }
-                                        ?: "Virtual Chip Win Rate • Play Chips",
+                                    subtitle = selectedClubName ?: "Play Chips • No Cash Value",
+                                    leadingIcon = Icons.Default.Speed,
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo(
+                                            key = "bb_per_100",
+                                            currentValue = "${formatBbPer100(data.basics.bbPer100)} BB/100",
+                                            numericValue = data.basics.bbPer100,
+                                            handsDealt = data.handsDealt,
+                                        )
+                                    },
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            ArchetypePill(
-                                                label = data.archetype.label,
-                                                key = data.archetype.key,
-                                            )
-                                            SampleConfidenceBadge(
-                                                confidence = data.sampleConfidence,
-                                                handsDealt = data.handsDealt,
-                                            )
-                                        }
+                                        ArchetypePill(
+                                            label = data.archetype.label,
+                                            key = data.archetype.key,
+                                            onClick = {
+                                                activeStatInfo = ActiveStatInfo(
+                                                    key = "archetype",
+                                                    currentValue = data.archetype.label,
+                                                    handsDealt = data.handsDealt,
+                                                )
+                                            },
+                                        )
+                                        SampleConfidenceBadge(
+                                            confidence = data.sampleConfidence,
+                                            handsDealt = data.handsDealt,
+                                            onClick = {
+                                                activeStatInfo = ActiveStatInfo(
+                                                    key = "sample_confidence",
+                                                    currentValue = "${formatCompactNumber(data.handsDealt)} hands",
+                                                    handsDealt = data.handsDealt,
+                                                )
+                                            },
+                                        )
                                     }
                                     if (data.archetype.summary.isNotBlank()) {
                                         Text(
@@ -553,18 +609,39 @@ fun PlayerStatsScreen(
                                             )
                                         }
                                     }
+
+                                    StatGuideHintRow()
+
+                                    StatsHandsSummaryTile(
+                                        handsDealt = data.handsDealt,
+                                        confidence = data.sampleConfidence,
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo(
+                                                key = "hands",
+                                                currentValue = "${formatCompactNumber(data.handsDealt)} hands",
+                                                handsDealt = data.handsDealt,
+                                            )
+                                        },
+                                    )
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        StatsKpiTile("Hands", formatCompactNumber(data.handsDealt), modifier = Modifier.weight(1f))
-                                        StatsKpiTile("VPIP", formatStatsPct(data.basics.vpip), modifier = Modifier.weight(1f))
-                                        StatsKpiTile("PFR", formatStatsPct(data.basics.pfr), modifier = Modifier.weight(1f))
                                         StatsKpiTile(
-                                            label = "BB/100",
-                                            value = formatBbPer100(data.basics.bbPer100),
-                                            valueColor = bbColor(data.basics.bbPer100),
-                                            sublabel = "Win Rate",
+                                            label = "VPIP",
+                                            value = formatStatsPct(data.basics.vpip),
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("vpip", formatStatsPct(data.basics.vpip), data.basics.vpip, data.handsDealt)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StatsKpiTile(
+                                            label = "PFR",
+                                            value = formatStatsPct(data.basics.pfr),
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("pfr", formatStatsPct(data.basics.pfr), data.basics.pfr, data.handsDealt)
+                                            },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
@@ -572,10 +649,87 @@ fun PlayerStatsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        StatsKpiTile("WTSD", formatStatsPct(data.basics.wtsd), modifier = Modifier.weight(1f))
-                                        StatsKpiTile("W\$SD", formatStatsPct(data.basics.wsd), modifier = Modifier.weight(1f)) // compliance-allow: standard poker stat acronym W$SD (Won at Showdown)
-                                        StatsKpiTile("WWSF", formatStatsPct(data.basics.wwsf), modifier = Modifier.weight(1f))
-                                        StatsKpiTile("AF", formatAggressionFactor(data.basics.af), valueColor = PokerColors.Gold, modifier = Modifier.weight(1f))
+                                        StatsKpiTile(
+                                            label = "Virtual Chip Win Rate",
+                                            value = formatBbPer100(data.basics.bbPer100),
+                                            valueColor = bbColor(data.basics.bbPer100),
+                                            sublabel = "BB/100 • No Cash Value",
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo(
+                                                    "bb_per_100",
+                                                    "${formatBbPer100(data.basics.bbPer100)} BB/100",
+                                                    data.basics.bbPer100,
+                                                    data.handsDealt,
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StatsKpiTile(
+                                            label = "Aggression (AF)",
+                                            value = formatAggressionFactor(data.basics.af),
+                                            valueColor = PokerColors.Gold,
+                                            sublabel = "Bets + Raises ÷ Calls",
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("af", formatAggressionFactor(data.basics.af), data.basics.af, data.handsDealt)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        StatsKpiTile(
+                                            label = "WTSD",
+                                            value = formatStatsPct(data.basics.wtsd),
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("wtsd", formatStatsPct(data.basics.wtsd), data.basics.wtsd, data.handsDealt)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StatsKpiTile(
+                                            label = "W\$SD", // compliance-allow: standard poker stat acronym W$SD (Won at Showdown)
+                                            value = formatStatsPct(data.basics.wsd),
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("wsd", formatStatsPct(data.basics.wsd), data.basics.wsd, data.handsDealt)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        StatsKpiTile(
+                                            label = "WWSF",
+                                            value = formatStatsPct(data.basics.wwsf),
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("wwsf", formatStatsPct(data.basics.wwsf), data.basics.wwsf, data.handsDealt)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StatsKpiTile(
+                                            label = "AFq",
+                                            value = formatStatsPct(data.basics.afq),
+                                            onInfoClick = {
+                                                activeStatInfo = ActiveStatInfo("afq", formatStatsPct(data.basics.afq), data.basics.afq, data.handsDealt)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+
+                                    StatGlossary.smallSampleHint(data.handsDealt, data.basics.bbPer100)?.let { hint ->
+                                        EarlySampleExplainerBanner(
+                                            hint = hint,
+                                            onClick = {
+                                                activeStatInfo = ActiveStatInfo(
+                                                    key = "bb_per_100",
+                                                    currentValue = "${formatBbPer100(data.basics.bbPer100)} BB/100",
+                                                    numericValue = data.basics.bbPer100,
+                                                    handsDealt = data.handsDealt,
+                                                )
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -583,11 +737,22 @@ fun PlayerStatsScreen(
                             // Profit Split (Showdown vs Non-Showdown)
                             item {
                                 if (!proLocked && data.profitSplit != null) {
-                                    ProfitSplitCard(data.profitSplit)
+                                    ProfitSplitCard(
+                                        split = data.profitSplit,
+                                        isProBadge = true,
+                                        onSectionInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("profit_split", handsDealt = data.handsDealt)
+                                        },
+                                        onRowInfoClick = { key, formatted, numeric ->
+                                            activeStatInfo = ActiveStatInfo(key, formatted, numeric, data.handsDealt)
+                                        },
+                                    )
                                 } else {
                                     StatsLockedTeaserCard(
-                                        title = "Showdown vs Non-Showdown BB/100",
-                                        description = "Separate your showdown Play Chips win rate from non-showdown red-line pressure.",
+                                        title = "Showdown vs Non-Showdown",
+                                        description = "Separate your showdown Play Chips win rate from non-showdown pressure.",
+                                        isProBadge = true,
+                                        onInfoClick = { activeStatInfo = ActiveStatInfo("profit_split") },
                                         onUpgrade = { showPaywall = true },
                                     )
                                 }
@@ -599,11 +764,20 @@ fun PlayerStatsScreen(
                                     AdvancedStatsGridCard(
                                         title = "Preflop & Postflop Tendencies",
                                         advanced = data.advanced,
+                                        isProBadge = true,
+                                        onSectionInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("preflop_frequencies", handsDealt = data.handsDealt)
+                                        },
+                                        onStatInfoClick = { key, formatted, numeric ->
+                                            activeStatInfo = ActiveStatInfo(key, formatted, numeric, data.handsDealt)
+                                        },
                                     )
                                 } else {
                                     StatsLockedTeaserCard(
                                         title = "Preflop, Postflop & Bet Sizing",
                                         description = "Track 3-Bet, Fold to C-Bet, Turn Barrel, River Bluff, and sizing buckets across your Play Chips hands.",
+                                        isProBadge = true,
+                                        onInfoClick = { activeStatInfo = ActiveStatInfo("preflop_frequencies") },
                                         onUpgrade = { showPaywall = true },
                                     )
                                 }
@@ -611,18 +785,32 @@ fun PlayerStatsScreen(
 
                             if (!proLocked && data.sizing != null) {
                                 item {
-                                    BetSizingBreakdownCard(data.sizing)
+                                    BetSizingBreakdownCard(
+                                        sizing = data.sizing,
+                                        isProBadge = true,
+                                        onSectionInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("bet_sizing", handsDealt = data.handsDealt)
+                                        },
+                                    )
                                 }
                             }
 
                             // Positional Grid (EP/MP/CO/BTN/SB/BB)
                             item {
                                 if (!proLocked) {
-                                    PositionBreakdownCard(data.byPosition)
+                                    PositionBreakdownCard(
+                                        rows = data.byPosition,
+                                        isProBadge = true,
+                                        onSectionInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("positions", handsDealt = data.handsDealt)
+                                        },
+                                    )
                                 } else {
                                     StatsLockedTeaserCard(
-                                        title = "Positional Breakdown (EP / MP / CO / BTN / SB / BB)",
-                                        description = "Compare VPIP, PFR, 3-Bet, and Virtual Chip Win Rate (BB/100) from every seat.",
+                                        title = "Positional Breakdown",
+                                        description = "Compare VPIP, PFR, 3-Bet, and Virtual Chip Win Rate (BB/100) from every seat (EP / MP / CO / BTN / SB / BB).",
+                                        isProBadge = true,
+                                        onInfoClick = { activeStatInfo = ActiveStatInfo("positions") },
                                         onUpgrade = { showPaywall = true },
                                     )
                                 }
@@ -631,11 +819,19 @@ fun PlayerStatsScreen(
                             // Stack-Depth Splits
                             item {
                                 if (!proLocked) {
-                                    StackDepthBreakdownCard(data.byStack)
+                                    StackDepthBreakdownCard(
+                                        rows = data.byStack,
+                                        isProBadge = true,
+                                        onSectionInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("stack_depth", handsDealt = data.handsDealt)
+                                        },
+                                    )
                                 } else {
                                     StatsLockedTeaserCard(
                                         title = "Stack-Depth Splits",
                                         description = "Measure how your play shifts from short stacks (<15 BB) to deep Play Chips games (100+ BB).",
+                                        isProBadge = true,
+                                        onInfoClick = { activeStatInfo = ActiveStatInfo("stack_depth") },
                                         onUpgrade = { showPaywall = true },
                                     )
                                 }
@@ -643,7 +839,12 @@ fun PlayerStatsScreen(
 
                             // Tournament Career Card (Always visible)
                             item {
-                                TournamentCareerCard(career = data.tournamentCareer)
+                                TournamentCareerCard(
+                                    career = data.tournamentCareer,
+                                    onInfoClick = { key, currentVal ->
+                                        activeStatInfo = ActiveStatInfo(key, currentVal)
+                                    },
+                                )
                             }
 
                             // Top Leaks Card
@@ -651,7 +852,12 @@ fun PlayerStatsScreen(
                                 if (!proLocked) {
                                     StatsSectionCard(
                                         title = "Top Leaks",
-                                        subtitle = "Auto-detected from Play Chips history",
+                                        subtitle = "Auto-detected",
+                                        leadingIcon = Icons.Default.Warning,
+                                        isProBadge = true,
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("top_leaks", handsDealt = data.handsDealt)
+                                        },
                                     ) {
                                         if (data.leaks.isEmpty()) {
                                             Text(
@@ -704,6 +910,8 @@ fun PlayerStatsScreen(
                                     StatsLockedTeaserCard(
                                         title = "Top Leaks Finder",
                                         description = "Surface actionable leaks with estimated BB/100 impact from your Play Chips history.",
+                                        isProBadge = true,
+                                        onInfoClick = { activeStatInfo = ActiveStatInfo("top_leaks") },
                                         onUpgrade = { showPaywall = true },
                                     )
                                 }
@@ -715,6 +923,11 @@ fun PlayerStatsScreen(
                                     StatsSectionCard(
                                         title = "Recent Showdowns",
                                         subtitle = "${data.showdowns.size} revealed",
+                                        leadingIcon = Icons.Default.Favorite,
+                                        isProBadge = true,
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("recent_showdowns", handsDealt = data.handsDealt)
+                                        },
                                     ) {
                                         if (data.showdowns.isEmpty()) {
                                             Text(
@@ -734,6 +947,8 @@ fun PlayerStatsScreen(
                                     StatsLockedTeaserCard(
                                         title = "Recent Revealed Showdowns",
                                         description = "Review your publicly revealed showdown hands with board textures and Play Chips results.",
+                                        isProBadge = true,
+                                        onInfoClick = { activeStatInfo = ActiveStatInfo("recent_showdowns") },
                                         onUpgrade = { showPaywall = true },
                                     )
                                 }
@@ -777,6 +992,21 @@ fun PlayerStatsScreen(
             },
             onDismiss = { showPaywall = false },
         )
+    }
+
+    activeStatInfo?.let { info ->
+        StatInfoBottomSheet(
+            info = info,
+            onOpenFullGuide = {
+                activeStatInfo = null
+                showStatGuide = true
+            },
+            onDismiss = { activeStatInfo = null },
+        )
+    }
+
+    if (showStatGuide) {
+        StatGuideBottomSheet(onDismiss = { showStatGuide = false })
     }
 }
 
@@ -864,34 +1094,38 @@ private fun ProStatusBannerCard(
 }
 
 @Composable
-private fun TournamentCareerCard(career: TournamentCareerStats) {
-    StatsSectionCard(title = "Tournament Career", subtitle = "Play Chips • No Cash Value") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.EmojiEvents,
-                contentDescription = null,
-                tint = PokerColors.Gold,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = "${career.tournamentsPlayed} played • ${career.totalEntries} entries",
-                style = MaterialTheme.typography.bodySmall,
-                color = PokerColors.TextMuted,
-            )
-        }
+private fun TournamentCareerCard(
+    career: TournamentCareerStats,
+    onInfoClick: (key: String, currentValue: String?) -> Unit,
+) {
+    StatsSectionCard(
+        title = "Tournament Career",
+        subtitle = "Play Chips • No Cash Value",
+        leadingIcon = Icons.Default.EmojiEvents,
+        onInfoClick = { onInfoClick("tournament_career", "${career.tournamentsPlayed} played") },
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StatsKpiTile("ITM%", formatStatsPct(career.itmPct), modifier = Modifier.weight(1f))
-            StatsKpiTile("Wins", career.wins.toString(), valueColor = PokerColors.Gold, modifier = Modifier.weight(1f))
             StatsKpiTile(
-                "Avg Rank",
-                career.avgFinishRank?.let { String.format(Locale.US, "#%.1f", it) } ?: "—",
+                label = "Played",
+                value = career.tournamentsPlayed.toString(),
+                onInfoClick = { onInfoClick("tournament_career", career.tournamentsPlayed.toString()) },
+                modifier = Modifier.weight(1f),
+            )
+            StatsKpiTile(
+                label = "Wins",
+                value = career.wins.toString(),
+                valueColor = PokerColors.Gold,
+                onInfoClick = { onInfoClick("wins", career.wins.toString()) },
+                modifier = Modifier.weight(1f),
+            )
+            StatsKpiTile(
+                label = "ITM%",
+                value = formatStatsPct(career.itmPct),
+                sublabel = "${career.itmCount} finishes",
+                onInfoClick = { onInfoClick("itm", formatStatsPct(career.itmPct)) },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -900,13 +1134,50 @@ private fun TournamentCareerCard(career: TournamentCareerStats) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             StatsKpiTile(
-                "Chip Prizes",
-                formatCompactNumber(career.totalPayoutChips),
+                label = "Chip Prizes",
+                value = formatCompactNumber(career.totalPayoutChips),
                 valueColor = PokerColors.SignalGood,
+                sublabel = "Play Chips",
+                onInfoClick = { onInfoClick("chip_prizes", formatCompactNumber(career.totalPayoutChips)) },
                 modifier = Modifier.weight(1f),
             )
-            StatsKpiTile("KOs", career.totalKnockouts.toString(), modifier = Modifier.weight(1f))
-            StatsKpiTile("Bounties", formatCompactNumber(career.bountiesWonChips), modifier = Modifier.weight(1f))
+            StatsKpiTile(
+                label = "KOs",
+                value = career.totalKnockouts.toString(),
+                onInfoClick = { onInfoClick("kos", career.totalKnockouts.toString()) },
+                modifier = Modifier.weight(1f),
+            )
+            StatsKpiTile(
+                label = "Bounties",
+                value = formatCompactNumber(career.bountiesWonChips),
+                onInfoClick = { onInfoClick("bounties", formatCompactNumber(career.bountiesWonChips)) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val avgText = career.avgFinishRank?.let { String.format(Locale.US, "#%.1f", it) } ?: "—"
+            val rebuyAddonText = "${career.totalRebuys} / ${career.totalAddons}"
+            StatsKpiTile(
+                label = "Avg Finish",
+                value = avgText,
+                onInfoClick = { onInfoClick("avg_rank", avgText) },
+                modifier = Modifier.weight(1f),
+            )
+            StatsKpiTile(
+                label = "Entries",
+                value = career.totalEntries.toString(),
+                onInfoClick = { onInfoClick("entries", career.totalEntries.toString()) },
+                modifier = Modifier.weight(1f),
+            )
+            StatsKpiTile(
+                label = "Rebuys / Add",
+                value = rebuyAddonText,
+                onInfoClick = { onInfoClick("rebuys_addons", rebuyAddonText) },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

@@ -691,6 +691,9 @@ fun TableScreen(
                                 onTapEmptySeat = { seatIdx -> if (!state.inTournamentMode) buyInSeatTarget = seatIdx },
                                 onTapHeroSeat = { heroSeatActionsOpen = true },
                                 onTapOpponentSeat = { seat ->
+                                    if (canManage) {
+                                        viewModel.refreshTableMetadata()
+                                    }
                                     if (remoteConfig.stats.enabled) {
                                         selectedIntelSeat = seat
                                     } else if (canManage) {
@@ -1317,10 +1320,14 @@ fun TableScreen(
 
     // Unified Table Settings Sheet
     if (settingsOpen) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            viewModel.refreshTableMetadata()
+        }
         TableSettingsBottomSheet(
             displayPrefs = displayPrefs,
             currentAvatarId = currentAvatarId,
             heroDisplayName = state.heroSeat?.displayName?.ifBlank { heroDisplayName } ?: heroDisplayName,
+            hostedByName = if (!state.isQuickSeat && !state.inTournamentMode) state.launchedByName else null,
             onOpenAvatarPicker = if (onSaveProfile != null) {
                 {
                     settingsOpen = false
@@ -1454,6 +1461,9 @@ fun TableScreen(
         val hud = state.tableHud
         val hudPlayer = hud?.players?.firstOrNull { it.userId == liveSeat.userId }
         val resolvedClubId = hud?.clubId ?: state.clubId
+        val isTargetCoHost = liveSeat.userId in state.coHostUserIds
+        val isTargetHost = state.isTableHostUser(liveSeat.userId)
+        val isTargetClubManager = liveSeat.userId in state.clubManagerUserIds
         com.example.clubpoker.ui.stats.OpponentIntelBottomSheet(
             seat = liveSeat,
             clubId = resolvedClubId,
@@ -1462,12 +1472,17 @@ fun TableScreen(
             isProHint = hud?.isPro ?: false,
             fourColorDeck = displayPrefs.fourColorDeck,
             canManage = canManage,
+            canManageCoHosts = state.canToggleCoHostFor(liveSeat.userId),
+            isTableHost = isTargetHost,
+            isClubManager = isTargetClubManager,
+            isCoHost = isTargetCoHost,
+            coHostBusy = state.coHostBusyUserId == liveSeat.userId,
             refreshNonce = intelRefreshNonce,
-            onLoadIntel = {
+            onLoadIntel = { variant ->
                 viewModel.getOpponentIntel(
                     targetUserId = liveSeat.userId,
                     clubId = resolvedClubId,
-                    variant = state.variant.name.lowercase().replaceFirstChar { it.uppercase() },
+                    variant = variant,
                 )
             },
             onSaveNote = { colorTag, noteText ->
@@ -1477,6 +1492,9 @@ fun TableScreen(
                 viewModel.updatePlayerNoteInHud(liveSeat.userId, updatedNote)
             },
             onOpenPaywall = { showStatsPaywall = true },
+            onToggleCoHost = {
+                viewModel.setCoHost(liveSeat.userId, promote = !isTargetCoHost)
+            },
             onRequestKick = {
                 selectedIntelSeat = null
                 kickConfirmTarget = liveSeat
@@ -1519,9 +1537,13 @@ fun TableScreen(
     val manageTarget = selectedManageSeat
     if (manageTarget != null && canManage) {
         val isTargetCoHost = manageTarget.userId in state.coHostUserIds
+        val isTargetHost = state.isTableHostUser(manageTarget.userId)
+        val isTargetClubManager = manageTarget.userId in state.clubManagerUserIds
         ManagerSeatActionSheet(
             seat = manageTarget,
-            canManageCoHosts = state.canManageCoHosts && manageTarget.userId != state.heroUserId,
+            canManageCoHosts = state.canToggleCoHostFor(manageTarget.userId),
+            isTableHost = isTargetHost,
+            isClubManager = isTargetClubManager,
             isCoHost = isTargetCoHost,
             coHostBusy = state.coHostBusyUserId == manageTarget.userId,
             onToggleCoHost = {
@@ -1574,6 +1596,9 @@ fun TableScreen(
     }
 
     if (floorControlsOpen && canManage) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            viewModel.refreshTableMetadata()
+        }
         FloorControlsSheet(
             state = state,
             onToggleCoHost = { userId, promote -> viewModel.setCoHost(userId, promote) },
@@ -5875,6 +5900,7 @@ private fun TableSettingsBottomSheet(
     displayPrefs: GameplayDisplayPrefs,
     currentAvatarId: String? = null,
     heroDisplayName: String = "",
+    hostedByName: String? = null,
     onOpenAvatarPicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     straddleEnabled: Boolean = false,
@@ -5936,6 +5962,20 @@ private fun TableSettingsBottomSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
                 )
+                if (!hostedByName.isNullOrBlank()) {
+                    Text(
+                        text = "Hosted by $hostedByName",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PokerColors.Gold,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(PokerColors.Gold.copy(alpha = 0.14f))
+                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
 
             if (onShareCode != null) {
@@ -6319,6 +6359,8 @@ private fun TableSettingSwitchRow(
 private fun ManagerSeatActionSheet(
     seat: SeatView,
     canManageCoHosts: Boolean = false,
+    isTableHost: Boolean = false,
+    isClubManager: Boolean = false,
     isCoHost: Boolean = false,
     coHostBusy: Boolean = false,
     onToggleCoHost: () -> Unit = {},
@@ -6361,15 +6403,46 @@ private fun ManagerSeatActionSheet(
                             fontWeight = FontWeight.Bold,
                             color = PokerColors.TextPrimary,
                         )
-                        if (isCoHost) {
+                        if (isTableHost) {
                             Text(
-                                text = "CO-HOST",
+                                text = "HOST",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF1A1304),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(PokerColors.Gold)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        } else if (isClubManager) {
+                            Text(
+                                text = "MANAGER",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PokerColors.SignalGood,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(PokerColors.SignalGood.copy(alpha = 0.16f))
+                                    .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (isCoHost) {
+                            Text(
+                                text = "CO-HOST",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isTableHost) PokerColors.Gold else Color(0xFF1A1304),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isTableHost) PokerColors.Gold.copy(alpha = 0.16f) else PokerColors.Gold)
+                                    .then(
+                                        if (isTableHost) {
+                                            Modifier.border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
@@ -6423,63 +6496,6 @@ private fun ManagerSeatActionSheet(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text("Force Sit Out", color = PokerColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-            }
-
-            OutlinedButton(
-                onClick = { showAdjust = !showAdjust },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text("Adjust Stack", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)
-            }
-
-            if (showAdjust) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0E1B16))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = deltaText,
-                            onValueChange = { deltaText = it },
-                            label = { Text("Delta (e.g. 500 or -200)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(
-                            onClick = {
-                                val parsed = deltaText.trim().toLongOrNull()
-                                if (parsed != null && parsed != 0L) {
-                                    onAdjustStack(parsed, adjustReason)
-                                }
-                            },
-                            enabled = (deltaText.trim().toLongOrNull() ?: 0L) != 0L,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PokerColors.Gold,
-                                contentColor = Color(0xFF1A1304),
-                            ),
-                        ) {
-                            Text("Apply", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = adjustReason,
-                        onValueChange = { adjustReason = it },
-                        label = { Text("Reason") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -6753,12 +6769,22 @@ private fun FloorControlsSheet(
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                text = "Floor Player Controls",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = PokerColors.TextPrimary,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Floor Player Controls",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PokerColors.TextPrimary,
+                )
+                if (!state.isQuickSeat && !state.inTournamentMode && !state.launchedByName.isNullOrBlank()) {
+                    Text(
+                        text = "Hosted by ${state.launchedByName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PokerColors.Gold,
+                    )
+                }
+            }
 
             // 1. Seated Players & Co-Host Delegation
             Text(
@@ -6771,8 +6797,10 @@ private fun FloorControlsSheet(
                 Text("No seated players.", style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
             } else {
                 seatedPlayers.forEach { seat ->
+                    val isSeatHost = state.isTableHostUser(seat.userId)
+                    val isSeatClubManager = seat.userId in state.clubManagerUserIds
                     val isSeatCoHost = seat.userId in state.coHostUserIds
-                    val canToggleSeatCoHost = state.canManageCoHosts && seat.userId != state.heroUserId
+                    val canToggleSeatCoHost = state.canToggleCoHostFor(seat.userId)
                     val coHostBusy = state.coHostBusyUserId == seat.userId
                     Column(
                         modifier = Modifier
@@ -6799,16 +6827,48 @@ private fun FloorControlsSheet(
                                     color = PokerColors.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (isSeatCoHost) {
+                                if (isSeatHost) {
                                     Text(
-                                        text = "CO-HOST",
+                                        text = "HOST",
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF1A1304),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(5.dp))
                                             .background(PokerColors.Gold)
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                } else if (isSeatClubManager) {
+                                    Text(
+                                        text = "MANAGER",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PokerColors.SignalGood,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(PokerColors.SignalGood.copy(alpha = 0.16f))
+                                            .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                }
+                                if (isSeatCoHost) {
+                                    Text(
+                                        text = "CO-HOST",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isSeatHost) PokerColors.Gold else Color(0xFF1A1304),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(if (isSeatHost) PokerColors.Gold.copy(alpha = 0.16f) else PokerColors.Gold)
+                                            .then(
+                                                if (isSeatHost) {
+                                                    Modifier.border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
                                             .padding(horizontal = 5.dp, vertical = 2.dp),
                                     )
                                 }
@@ -6846,15 +6906,6 @@ private fun FloorControlsSheet(
                             ) {
                                 Text("Force Sit-Out", fontSize = 11.sp, color = PokerColors.TextPrimary)
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    selectedSeatForAdjust = if (selectedSeatForAdjust == seat.seat) null else seat.seat
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp),
-                            ) {
-                                Text("Adjust Stack", fontSize = 11.sp, color = PokerColors.Gold)
-                            }
                             Spacer(modifier = Modifier.weight(1f))
                             Button(
                                 onClick = { onRequestKickPlayer(seat) },
@@ -6866,47 +6917,6 @@ private fun FloorControlsSheet(
                                 modifier = Modifier.height(32.dp),
                             ) {
                                 Text("Kick (Allow Rejoin)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        if (selectedSeatForAdjust == seat.seat) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    OutlinedTextField(
-                                        value = stackDeltaText,
-                                        onValueChange = { stackDeltaText = it },
-                                        label = { Text("Delta (e.g. 500 or -200)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Button(
-                                        onClick = {
-                                            val delta = stackDeltaText.trim().toLongOrNull()
-                                            if (delta != null && delta != 0L) {
-                                                onAdjustStack(seat.seat, delta, stackReason)
-                                                stackDeltaText = ""
-                                                selectedSeatForAdjust = null
-                                            }
-                                        },
-                                        enabled = (stackDeltaText.trim().toLongOrNull() ?: 0L) != 0L,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = PokerColors.Gold,
-                                            contentColor = Color(0xFF1A1304),
-                                        ),
-                                    ) {
-                                        Text("Apply", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                OutlinedTextField(
-                                    value = stackReason,
-                                    onValueChange = { stackReason = it },
-                                    label = { Text("Reason") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
                             }
                         }
                     }
@@ -6933,8 +6943,13 @@ private fun FloorControlsSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val unseatedLabel = if (uid == state.launchedByUserId && !state.launchedByName.isNullOrBlank()) {
+                                "${state.launchedByName} (Host)"
+                            } else {
+                                "Player #$uid"
+                            }
                             Text(
-                                text = "Player #$uid",
+                                text = unseatedLabel,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = PokerColors.TextPrimary,
                             )

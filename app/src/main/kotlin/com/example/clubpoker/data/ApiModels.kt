@@ -629,6 +629,8 @@ data class ClubTableSummary(
     val isHeroTurn: Boolean = false,
     val canTerminate: Boolean = false,
     val terminating: Boolean = false,
+    val launchedByUserId: Long = 0L,
+    val launchedByName: String? = null,
 ) {
     val isLive: Boolean
         get() = status.equals("Running", ignoreCase = true) ||
@@ -868,6 +870,9 @@ data class TableDetailView(
     val canManageFloor: Boolean? = null,
     val canManageCoHosts: Boolean = false,
     val coHostUserIds: List<Long> = emptyList(),
+    val launchedByUserId: Long = 0L,
+    val launchedByName: String? = null,
+    val clubManagerUserIds: List<Long> = emptyList(),
     val isQuickSeat: Boolean = false,
     val tournamentId: Long? = null,
     val tournamentName: String? = null,

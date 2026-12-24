@@ -3,6 +3,7 @@ package com.example.clubpoker.ui.stats
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -32,10 +38,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -61,6 +63,7 @@ import com.example.clubpoker.data.H2hStats
 import com.example.clubpoker.data.OpponentIntelResponse
 import com.example.clubpoker.data.PRO_PLAYER_NOTE_TAGS
 import com.example.clubpoker.data.PlayerNote
+import com.example.clubpoker.data.StatGlossary
 import com.example.clubpoker.data.TableHudPlayer
 import com.example.clubpoker.data.UpsertNoteResponse
 import com.example.clubpoker.data.formatAggressionFactor
@@ -85,11 +88,17 @@ fun OpponentIntelBottomSheet(
     isProHint: Boolean,
     fourColorDeck: Boolean = true,
     canManage: Boolean = false,
+    canManageCoHosts: Boolean = false,
+    isTableHost: Boolean = false,
+    isClubManager: Boolean = false,
+    isCoHost: Boolean = false,
+    coHostBusy: Boolean = false,
     refreshNonce: Int = 0,
-    onLoadIntel: suspend () -> Result<OpponentIntelResponse>,
+    onLoadIntel: suspend (variant: String) -> Result<OpponentIntelResponse>,
     onSaveNote: suspend (colorTag: String, noteText: String?) -> Result<UpsertNoteResponse>,
     onNoteSaved: (PlayerNote) -> Unit = {},
     onOpenPaywall: () -> Unit,
+    onToggleCoHost: () -> Unit = {},
     onRequestKick: () -> Unit = {},
     onForceSitOut: () -> Unit = {},
     onAdjustStack: (delta: Long, reason: String) -> Unit = { _, _ -> },
@@ -101,6 +110,7 @@ fun OpponentIntelBottomSheet(
     var loading by remember(seat.userId) { mutableStateOf(clubId != null) }
     var loadError by remember(seat.userId) { mutableStateOf<String?>(null) }
     var selectedTab by remember(seat.userId) { mutableIntStateOf(0) }
+    var selectedVariant by remember(seat.userId) { mutableStateOf("all") }
 
     var noteColorDraft by remember(seat.userId) { mutableStateOf(hudPlayer?.note?.colorTag ?: "none") }
     var noteTextDraft by remember(seat.userId) { mutableStateOf(hudPlayer?.note?.noteText.orEmpty()) }
@@ -108,18 +118,17 @@ fun OpponentIntelBottomSheet(
     var noteBanner by remember { mutableStateOf<String?>(null) }
     var noteBannerTone by remember { mutableStateOf(TopBannerTone.SUCCESS) }
 
-    var showManageAdjust by remember(seat.seat) { mutableStateOf(false) }
-    var adjustDeltaText by remember(seat.seat) { mutableStateOf("") }
-    var adjustReason by remember(seat.seat) { mutableStateOf("Floor adjustment") }
+    var activeStatInfo by remember(seat.userId) { mutableStateOf<ActiveStatInfo?>(null) }
+    var showStatGuide by remember(seat.userId) { mutableStateOf(false) }
 
-    LaunchedEffect(seat.userId, clubId, refreshNonce) {
+    LaunchedEffect(seat.userId, clubId, selectedVariant, refreshNonce) {
         if (clubId == null) {
             loading = false
             return@LaunchedEffect
         }
         loading = true
         loadError = null
-        onLoadIntel()
+        onLoadIntel(selectedVariant)
             .onSuccess { res ->
                 intel = res
                 noteColorDraft = res.note?.colorTag ?: noteColorDraft
@@ -201,14 +210,66 @@ fun OpponentIntelBottomSheet(
                     borderWidth = 2.dp,
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = seat.displayName.ifBlank { "Seat ${seat.seat + 1}" },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = PokerColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = seat.displayName.ifBlank { "Seat ${seat.seat + 1}" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PokerColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isTableHost) {
+                            Text(
+                                text = "HOST",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF1A1304),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(PokerColors.Gold)
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        } else if (isClubManager) {
+                            Text(
+                                text = "MANAGER",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PokerColors.SignalGood,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(PokerColors.SignalGood.copy(alpha = 0.16f))
+                                    .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (isCoHost) {
+                            Text(
+                                text = "CO-HOST",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isTableHost) PokerColors.Gold else Color(0xFF1A1304),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (isTableHost) PokerColors.Gold.copy(alpha = 0.16f) else PokerColors.Gold)
+                                    .then(
+                                        if (isTableHost) {
+                                            Modifier.border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (isPro) {
+                            StatsProPillBadge()
+                        }
+                    }
                     Text(
                         text = "Seat ${seat.seat + 1} • ${formatCompactNumber(seat.stack)} Play Chips",
                         style = MaterialTheme.typography.labelSmall,
@@ -219,10 +280,30 @@ fun OpponentIntelBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!statsSuppressed && clubId != null) {
-                            SampleConfidenceBadge(confidence = confidence, handsDealt = handsDealt)
+                            SampleConfidenceBadge(
+                                confidence = confidence,
+                                handsDealt = handsDealt,
+                                onClick = {
+                                    activeStatInfo = ActiveStatInfo(
+                                        key = "sample_confidence",
+                                        currentValue = handsDealt?.let { "${formatCompactNumber(it)} hands" },
+                                        handsDealt = handsDealt,
+                                    )
+                                },
+                            )
                         }
                         if (!statsSuppressed && archetype != null && archetype.key != "unknown") {
-                            ArchetypePill(label = archetype.label, key = archetype.key)
+                            ArchetypePill(
+                                label = archetype.label,
+                                key = archetype.key,
+                                onClick = {
+                                    activeStatInfo = ActiveStatInfo(
+                                        key = "archetype",
+                                        currentValue = archetype.label,
+                                        handsDealt = handsDealt,
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -251,101 +332,83 @@ fun OpponentIntelBottomSheet(
                 onDismiss = { loadError = null },
             )
 
-            if (clubId == null) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
-                ) {
-                    Text(
-                        text = "Opponent HUD stats are scoped to Club tables. Your color tag and private notes still apply at every table.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PokerColors.TextMuted,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            } else if (statsSuppressed) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                    border = BorderStroke(1.dp, PokerColors.GoldSoft),
-                ) {
-                    Text(
-                        text = "This club has Opponent Stats HUD turned off. Your private tags & notes still work.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PokerColors.TextMuted,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            } else {
-                // 3 Key Stat Tiles
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StatsKpiTile(
-                        label = "VPIP",
-                        value = formatStatsPct(vpipValue),
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatsKpiTile(
-                        label = "PFR",
-                        value = formatStatsPct(pfrValue),
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (afValue != null) {
-                        StatsKpiTile(
-                            label = "AF",
-                            value = formatAggressionFactor(afValue),
-                            valueColor = PokerColors.Gold,
-                            modifier = Modifier.weight(1f),
+            // Tabs right below tags (1:1 parity with iOS): Stats | Vs You | Showdowns | Note
+            val tabLabels = listOf("Stats", "Vs You", "Showdowns", "Note")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PokerColors.DeepBg)
+                    .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp)),
+            ) {
+                tabLabels.forEachIndexed { idx, label ->
+                    val isSelected = selectedTab == idx
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = idx }
+                            .padding(top = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) PokerColors.Gold else PokerColors.TextMuted,
+                            maxLines = 1,
                         )
-                    } else {
-                        StatsKpiTile(
-                            label = "BB/100",
-                            value = formatBbPer100(bbPer100),
-                            valueColor = if (bbPer100 != null) bbColor(bbPer100) else PokerColors.TextMuted,
-                            modifier = Modifier.weight(1f),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (isSelected) PokerColors.Gold else Color.Transparent),
                         )
                     }
                 }
+            }
 
-                // How to Exploit card
-                if (isPro) {
-                    val tips = intel?.exploitTips.orEmpty()
-                    if (tips.isNotEmpty()) {
-                        StatsSectionCard(title = "How to Exploit", subtitle = "Historical tendencies") {
-                            tips.forEach { tip ->
-                                val accent = exploitToneColor(tip.tone, tip.severity)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(accent.copy(alpha = 0.1f))
-                                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = tip.title,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = accent,
-                                        )
-                                        Text(
-                                            text = tip.body,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = PokerColors.TextPrimary,
-                                        )
-                                    }
-                                }
+            when (selectedTab) {
+                0 -> {
+                    // Variant filter pills (All / NLH / PLO4) matching iOS
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        STATS_VARIANT_OPTIONS.forEach { (key, label) ->
+                            val active = selectedVariant == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) PokerColors.Gold else PokerColors.DeepBg)
+                                    .border(
+                                        1.dp,
+                                        if (active) PokerColors.Gold else PokerColors.SurfaceElevated,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .clickable { selectedVariant = key }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) Color(0xFF1A1405) else PokerColors.TextPrimary,
+                                )
                             }
                         }
-                    } else if (!loading && (archetype?.summary?.isNotBlank() == true)) {
+                    }
+
+                    if (loading && intel == null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = PokerColors.Gold, modifier = Modifier.size(22.dp))
+                        }
+                    } else if (clubId == null) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
@@ -353,101 +416,258 @@ fun OpponentIntelBottomSheet(
                             border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
                         ) {
                             Text(
-                                text = archetype.summary,
+                                text = "Opponent HUD stats are scoped to Club tables. Your color tag and private notes still apply at every table.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PokerColors.TextMuted,
                                 modifier = Modifier.padding(12.dp),
                             )
                         }
-                    }
-                } else {
-                    StatsLockedTeaserCard(
-                        title = "How to Exploit",
-                        description = "Unlock tailored historical adjustments, leak reads, Vs You metrics, and revealed showdowns with Pro.",
-                        onUpgrade = onOpenPaywall,
-                    )
-                }
-            }
-
-            if (loading && intel == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = PokerColors.Gold, modifier = Modifier.size(22.dp))
-                }
-            }
-
-            // Tabs: Stats, Vs You, Showdowns, Note
-            val tabLabels = listOf("Stats", "Vs You", "Showdowns", "Note")
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = PokerColors.DeepBg,
-                contentColor = PokerColors.Gold,
-                indicator = { tabPositions ->
-                    TabRowDefaults.SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                        color = PokerColors.Gold,
-                    )
-                },
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)),
-            ) {
-                tabLabels.forEachIndexed { idx, label ->
-                    Tab(
-                        selected = selectedTab == idx,
-                        onClick = { selectedTab = idx },
-                        text = {
+                    } else if (statsSuppressed) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
+                            border = BorderStroke(1.dp, PokerColors.GoldSoft),
+                        ) {
                             Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selectedTab == idx) PokerColors.Gold else PokerColors.TextMuted,
-                                maxLines = 1,
+                                text = "Opponent stats HUD is disabled for this table or club. Your private color tag and notes are still saved below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.TextMuted,
+                                modifier = Modifier.padding(12.dp),
                             )
-                        },
-                    )
-                }
-            }
-
-            when (selectedTab) {
-                0 -> {
-                    if (clubId == null || statsSuppressed) {
-                        Text(
-                            text = "Stats are unavailable in this view.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PokerColors.TextMuted,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
+                        }
                     } else {
-                        basics?.let { b ->
+                        // Unified Core Stats Card (all 8 KPIs in 2x4 grid, identical to iOS)
+                        StatsSectionCard(
+                            title = "Core Stats",
+                            leadingIcon = Icons.Default.BarChart,
+                            onInfoClick = {
+                                activeStatInfo = ActiveStatInfo("vpip", formatStatsPct(vpipValue), vpipValue, handsDealt)
+                            },
+                        ) {
+                            if (archetype?.summary?.isNotBlank() == true) {
+                                Text(
+                                    text = archetype.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                            }
+                            StatGuideHintRow(text = "Tap any stat for a plain-English guide")
+                            StatsHandsSummaryTile(
+                                handsDealt = handsDealt,
+                                confidence = confidence,
+                                onInfoClick = {
+                                    activeStatInfo = ActiveStatInfo(
+                                        key = "hands",
+                                        currentValue = handsDealt?.let { "${formatCompactNumber(it)} hands" },
+                                        handsDealt = handsDealt,
+                                    )
+                                },
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                StatsKpiTile("WTSD", formatStatsPct(b.wtsd), modifier = Modifier.weight(1f))
-                                StatsKpiTile("W\$SD", formatStatsPct(b.wsd), modifier = Modifier.weight(1f)) // compliance-allow: standard poker stat acronym W$SD (Won at Showdown)
-                                StatsKpiTile("WWSF", formatStatsPct(b.wwsf), modifier = Modifier.weight(1f))
-                                StatsKpiTile("AFQ", formatStatsPct(b.afq), modifier = Modifier.weight(1f))
+                                StatsKpiTile(
+                                    label = "VPIP",
+                                    value = formatStatsPct(vpipValue),
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("vpip", formatStatsPct(vpipValue), vpipValue, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatsKpiTile(
+                                    label = "PFR",
+                                    value = formatStatsPct(pfrValue),
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("pfr", formatStatsPct(pfrValue), pfrValue, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                StatsKpiTile(
+                                    label = "BB/100",
+                                    value = formatBbPer100(bbPer100),
+                                    valueColor = if (bbPer100 != null) bbColor(bbPer100) else PokerColors.TextMuted,
+                                    sublabel = "Play Chips",
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo(
+                                            "bb_per_100",
+                                            "${formatBbPer100(bbPer100)} BB/100",
+                                            bbPer100,
+                                            handsDealt,
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatsKpiTile(
+                                    label = "Aggression (AF)",
+                                    value = formatAggressionFactor(afValue),
+                                    valueColor = PokerColors.Gold,
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("af", formatAggressionFactor(afValue), afValue, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                StatsKpiTile(
+                                    label = "WTSD",
+                                    value = formatStatsPct(basics?.wtsd ?: hudPlayer?.wtsd),
+                                    onInfoClick = {
+                                        val w = basics?.wtsd ?: hudPlayer?.wtsd
+                                        activeStatInfo = ActiveStatInfo("wtsd", formatStatsPct(w), w, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatsKpiTile(
+                                    label = "W\$SD", // compliance-allow: standard poker stat acronym W$SD (Won at Showdown)
+                                    value = formatStatsPct(basics?.wsd ?: hudPlayer?.wsd),
+                                    onInfoClick = {
+                                        val w = basics?.wsd ?: hudPlayer?.wsd
+                                        activeStatInfo = ActiveStatInfo("wsd", formatStatsPct(w), w, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                StatsKpiTile(
+                                    label = "WWSF",
+                                    value = formatStatsPct(basics?.wwsf),
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("wwsf", formatStatsPct(basics?.wwsf), basics?.wwsf, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatsKpiTile(
+                                    label = "AFq",
+                                    value = formatStatsPct(basics?.afq),
+                                    onInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("afq", formatStatsPct(basics?.afq), basics?.afq, handsDealt)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (handsDealt != null) {
+                                StatGlossary.smallSampleHint(handsDealt, bbPer100)?.let { hint ->
+                                    EarlySampleExplainerBanner(
+                                        hint = hint,
+                                        onClick = {
+                                            activeStatInfo = ActiveStatInfo(
+                                                "bb_per_100",
+                                                "${formatBbPer100(bbPer100)} BB/100",
+                                                bbPer100,
+                                                handsDealt,
+                                            )
+                                        },
+                                    )
+                                }
                             }
                         }
+
                         if (isPro) {
-                            intel?.advanced?.let { adv ->
-                                AdvancedStatsGridCard(title = "Full Tendency Breakdown", advanced = adv)
+                            val tips = intel?.exploitTips.orEmpty()
+                            if (tips.isNotEmpty()) {
+                                StatsSectionCard(
+                                    title = "Historical Tendencies",
+                                    leadingIcon = Icons.Default.Lightbulb,
+                                    isProBadge = true,
+                                ) {
+                                    tips.forEach { tip ->
+                                        val accent = exploitToneColor(tip.tone, tip.severity)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(PokerColors.DeepBg)
+                                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Text(
+                                                text = tip.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent,
+                                            )
+                                            Text(
+                                                text = tip.body,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = PokerColors.TextPrimary.copy(alpha = 0.9f),
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            intel?.profitSplit?.let { ProfitSplitCard(it) }
-                            intel?.sizing?.let { BetSizingBreakdownCard(it) }
+                            intel?.advanced?.let { adv ->
+                                AdvancedStatsGridCard(
+                                    title = "Preflop & Postflop Tendencies",
+                                    advanced = adv,
+                                    isProBadge = true,
+                                    onSectionInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("preflop_frequencies", handsDealt = handsDealt)
+                                    },
+                                    onStatInfoClick = { key, formatted, numeric ->
+                                        activeStatInfo = ActiveStatInfo(key, formatted, numeric, handsDealt)
+                                    },
+                                )
+                            }
+                            intel?.profitSplit?.let { split ->
+                                ProfitSplitCard(
+                                    split = split,
+                                    isProBadge = true,
+                                    onSectionInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("profit_split", handsDealt = handsDealt)
+                                    },
+                                    onRowInfoClick = { key, formatted, numeric ->
+                                        activeStatInfo = ActiveStatInfo(key, formatted, numeric, handsDealt)
+                                    },
+                                )
+                            }
+                            intel?.sizing?.let { sizing ->
+                                BetSizingBreakdownCard(
+                                    sizing = sizing,
+                                    isProBadge = true,
+                                    onSectionInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("bet_sizing", handsDealt = handsDealt)
+                                    },
+                                )
+                            }
                             if (intel?.byPosition?.isNotEmpty() == true) {
-                                PositionBreakdownCard(intel!!.byPosition)
+                                PositionBreakdownCard(
+                                    rows = intel!!.byPosition,
+                                    isProBadge = true,
+                                    onSectionInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("positions", handsDealt = handsDealt)
+                                    },
+                                )
                             }
                             if (intel?.byStack?.isNotEmpty() == true) {
-                                StackDepthBreakdownCard(intel!!.byStack)
+                                StackDepthBreakdownCard(
+                                    rows = intel!!.byStack,
+                                    isProBadge = true,
+                                    onSectionInfoClick = {
+                                        activeStatInfo = ActiveStatInfo("stack_depth", handsDealt = handsDealt)
+                                    },
+                                )
                             }
                         } else {
                             StatsLockedTeaserCard(
-                                title = "Advanced Opponent Breakdown",
-                                description = "View 3-Bet, Fold to C-Bet, Turn Barrel, Bet Sizing, and Position splits with Table Intel Pro.",
+                                title = "Unlock H2H, Tendencies & Sizing",
+                                description = "See Head-to-Head results, Historical Tendencies, 3-Bet/C-Bet splits, Bet Sizing, Position splits, and revealed Showdowns.",
+                                ctaLabel = "Upgrade to Table Intel Pro",
+                                isProBadge = true,
+                                onInfoClick = { activeStatInfo = ActiveStatInfo("preflop_frequencies") },
                                 onUpgrade = onOpenPaywall,
                             )
                         }
@@ -463,8 +683,11 @@ fun OpponentIntelBottomSheet(
                         )
                     } else if (!isPro) {
                         StatsLockedTeaserCard(
-                            title = "Vs You (Head-to-Head)",
-                            description = "See hands played together, net Play Chips BB/100, biggest pot won/lost, and mutual bluff tendencies.",
+                            title = "Head-to-Head vs You",
+                            description = "See hands played together, net Play Chips BB/100, biggest pot won/lost, and mutual tendencies.",
+                            ctaLabel = "Upgrade to Table Intel Pro",
+                            isProBadge = true,
+                            onInfoClick = { activeStatInfo = ActiveStatInfo("h2h") },
                             onUpgrade = onOpenPaywall,
                         )
                     } else {
@@ -479,22 +702,39 @@ fun OpponentIntelBottomSheet(
                         } else {
                             StatsSectionCard(
                                 title = "Head-to-Head vs You",
-                                subtitle = "${formatCompactNumber(h2h.handsTogether)} hands",
+                                subtitle = "${formatCompactNumber(h2h.handsTogether)}h",
+                                leadingIcon = Icons.AutoMirrored.Filled.CompareArrows,
+                                isProBadge = true,
+                                onInfoClick = {
+                                    activeStatInfo = ActiveStatInfo("h2h", "${formatCompactNumber(h2h.handsTogether)} hands", handsDealt = h2h.handsTogether)
+                                },
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
+                                    val netChipsStr = (if (h2h.heroNetChips > 0) "+" else "") + formatCompactNumber(h2h.heroNetChips)
                                     StatsKpiTile(
                                         label = "Net Chips",
-                                        value = (if (h2h.heroNetChips > 0) "+" else "") + formatCompactNumber(h2h.heroNetChips),
+                                        value = netChipsStr,
                                         valueColor = if (h2h.heroNetChips > 0) PokerColors.SignalGood else if (h2h.heroNetChips < 0) PokerColors.SignalPoor else PokerColors.TextMuted,
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("h2h_net_chips", netChipsStr, handsDealt = h2h.handsTogether)
+                                        },
                                         modifier = Modifier.weight(1f),
                                     )
                                     StatsKpiTile(
-                                        label = "BB/100",
+                                        label = "Net BB/100",
                                         value = formatBbPer100(h2h.heroNetBbPer100),
                                         valueColor = bbColor(h2h.heroNetBbPer100),
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo(
+                                                "bb_per_100",
+                                                "${formatBbPer100(h2h.heroNetBbPer100)} BB/100",
+                                                h2h.heroNetBbPer100,
+                                                h2h.handsTogether,
+                                            )
+                                        },
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -503,13 +743,13 @@ fun OpponentIntelBottomSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     StatsKpiTile(
-                                        label = "Biggest Won",
+                                        label = "Best Won",
                                         value = "+${formatCompactNumber(h2h.biggestPotWon)}",
                                         valueColor = PokerColors.SignalGood,
                                         modifier = Modifier.weight(1f),
                                     )
                                     StatsKpiTile(
-                                        label = "Biggest Lost",
+                                        label = "Worst Lost",
                                         value = formatCompactNumber(-kotlin.math.abs(h2h.biggestPotLost)),
                                         valueColor = PokerColors.SignalPoor,
                                         modifier = Modifier.weight(1f),
@@ -519,9 +759,30 @@ fun OpponentIntelBottomSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    StatsKpiTile("Hero 3B%", formatStatsPct(h2h.hero3betVsPct), modifier = Modifier.weight(1f))
-                                    StatsKpiTile("C-Bet Win", formatStatsPct(h2h.heroCbetWinPct), modifier = Modifier.weight(1f))
-                                    StatsKpiTile("V Bluff", formatStatsPct(h2h.villainRiverBluffPct), modifier = Modifier.weight(1f))
+                                    StatsKpiTile(
+                                        label = "3-Bet vs",
+                                        value = formatStatsPct(h2h.hero3betVsPct),
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("h2h_3bet", formatStatsPct(h2h.hero3betVsPct), h2h.hero3betVsPct, h2h.handsTogether)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatsKpiTile(
+                                        label = "C-Bet Win",
+                                        value = formatStatsPct(h2h.heroCbetWinPct),
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("h2h_cbet_win", formatStatsPct(h2h.heroCbetWinPct), h2h.heroCbetWinPct, h2h.handsTogether)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatsKpiTile(
+                                        label = "V Bluff",
+                                        value = formatStatsPct(h2h.villainRiverBluffPct),
+                                        onInfoClick = {
+                                            activeStatInfo = ActiveStatInfo("river_bluff", formatStatsPct(h2h.villainRiverBluffPct), h2h.villainRiverBluffPct, h2h.handsTogether)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
                             }
                         }
@@ -537,36 +798,45 @@ fun OpponentIntelBottomSheet(
                         )
                     } else if (!isPro) {
                         StatsLockedTeaserCard(
-                            title = "Revealed Showdowns",
+                            title = "Recent Showdowns",
                             description = "Review this player's publicly revealed showdown hands and sizing lines with Table Intel Pro.",
+                            ctaLabel = "Upgrade to Table Intel Pro",
+                            isProBadge = true,
+                            onInfoClick = { activeStatInfo = ActiveStatInfo("recent_showdowns") },
                             onUpgrade = onOpenPaywall,
                         )
                     } else {
                         val samples = intel?.showdowns.orEmpty()
-                        if (samples.isEmpty()) {
-                            Text(
-                                text = "No revealed showdowns recorded yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokerColors.TextMuted,
-                                modifier = Modifier.padding(vertical = 8.dp),
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                samples.forEach { sample ->
-                                    ShowdownSampleRow(sample = sample, fourColorDeck = fourColorDeck)
+                        StatsSectionCard(
+                            title = "Recent Showdowns",
+                            subtitle = "${samples.size} revealed",
+                            leadingIcon = Icons.Default.Favorite,
+                            isProBadge = true,
+                            onInfoClick = {
+                                activeStatInfo = ActiveStatInfo("recent_showdowns", handsDealt = handsDealt)
+                            },
+                        ) {
+                            if (samples.isEmpty()) {
+                                Text(
+                                    text = "No revealed showdowns recorded yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    samples.forEach { sample ->
+                                        ShowdownSampleRow(sample = sample, fourColorDeck = fourColorDeck)
+                                    }
                                 }
                             }
                         }
                     }
                 }
                 3 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Private Note (only visible to you)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PokerColors.TextPrimary,
-                        )
+                    StatsSectionCard(
+                        title = "Private Note (only visible to you)",
+                        leadingIcon = Icons.Default.NoteAlt,
+                    ) {
                         if (isPro) {
                             OutlinedTextField(
                                 value = noteTextDraft,
@@ -648,6 +918,22 @@ fun OpponentIntelBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.8.sp,
                 )
+                if (canManageCoHosts) {
+                    OutlinedButton(
+                        onClick = onToggleCoHost,
+                        enabled = !coHostBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(
+                            text = if (isCoHost) "Remove Co-Host" else "Make Co-Host",
+                            color = PokerColors.Gold,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 Button(
                     onClick = onRequestKick,
                     modifier = Modifier
@@ -668,72 +954,11 @@ fun OpponentIntelBottomSheet(
                     OutlinedButton(
                         onClick = onForceSitOut,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("Force Sit Out", color = PokerColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { showManageAdjust = !showManageAdjust },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("Adjust Stack", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                }
-                if (showManageAdjust) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0E1B16))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = adjustDeltaText,
-                            onValueChange = { raw ->
-                                adjustDeltaText = raw.filter { it.isDigit() || it == '-' }.take(9)
-                            },
-                            label = { Text("Chip delta (e.g. 500 or -200)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = PokerColors.TextPrimary,
-                                unfocusedTextColor = PokerColors.TextPrimary,
-                                focusedBorderColor = PokerColors.Gold,
-                                unfocusedBorderColor = PokerColors.SurfaceElevated,
-                            ),
-                        )
-                        OutlinedTextField(
-                            value = adjustReason,
-                            onValueChange = { adjustReason = it.take(80) },
-                            label = { Text("Reason") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = PokerColors.TextPrimary,
-                                unfocusedTextColor = PokerColors.TextPrimary,
-                                focusedBorderColor = PokerColors.Gold,
-                                unfocusedBorderColor = PokerColors.SurfaceElevated,
-                            ),
-                        )
-                        Button(
-                            onClick = {
-                                val delta = adjustDeltaText.toLongOrNull() ?: return@Button
-                                if (delta != 0L) {
-                                    onAdjustStack(delta, adjustReason.ifBlank { "Floor adjustment" })
-                                }
-                            },
-                            enabled = (adjustDeltaText.toLongOrNull() ?: 0L) != 0L,
-                            colors = ButtonDefaults.buttonColors(containerColor = PokerColors.Gold, contentColor = PokerColors.DeepBg),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Apply Adjustment", fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }
@@ -746,5 +971,20 @@ fun OpponentIntelBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+
+    activeStatInfo?.let { info ->
+        StatInfoBottomSheet(
+            info = info,
+            onOpenFullGuide = {
+                activeStatInfo = null
+                showStatGuide = true
+            },
+            onDismiss = { activeStatInfo = null },
+        )
+    }
+
+    if (showStatGuide) {
+        StatGuideBottomSheet(onDismiss = { showStatGuide = false })
     }
 }
