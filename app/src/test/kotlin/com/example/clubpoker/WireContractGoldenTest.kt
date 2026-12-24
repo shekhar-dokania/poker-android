@@ -418,9 +418,9 @@ class WireContractGoldenTest {
         assertTrue(cfg.maintenance.allowActiveTables)
 
         assertEquals(1, cfg.android.minSupportedBuild)
-        assertEquals(41, cfg.android.recommendedBuild)
+        assertEquals(42, cfg.android.recommendedBuild)
         assertEquals("1.0.37", cfg.android.minSupportedVersion)
-        assertEquals("1.0.40", cfg.android.latestVersion)
+        assertEquals("1.0.41", cfg.android.latestVersion)
         assertEquals("https://acekicker.app", cfg.urls.shareWebBaseUrl)
         assertEquals(3, cfg.billing.packs.size)
 
