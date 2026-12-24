@@ -87,7 +87,11 @@ fun formatUserFriendlyError(
             "display_name_taken" -> return "That player name is already taken. Try one of the suggestions below."
             "display_name_reserved" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "That player name is reserved. Please pick another name."
             "display_name_cooldown" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "You can change your player name once every 30 days."
-            "seated_at_active_table" -> return "Stand up from your active table before changing your player name."
+            "club_nickname_taken" -> return "That club nickname is already taken. Try one of the suggestions below."
+            "club_nickname_reserved" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "That club nickname is reserved. Please pick another name."
+            "nickname_locked" -> return "Club nicknames are locked by the club admin."
+            "invalid_nickname" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Club nickname must be 2 to 24 letters or numbers."
+            "seated_at_active_table" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Stand up from your active table before changing your name."
             "pro_required" -> return "Upgrade to Table Intel Pro to unlock this feature."
             "not_found" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped) && !stripped.equals("not found", ignoreCase = true)) stripped else "This item could not be found."
         }
@@ -1376,11 +1380,44 @@ class PokerApiClient(
                 status = m.optStringOrNull("status") ?: "Active",
                 joinedAtSecs = m.optLongOrNull("joined_at_secs") ?: 0L,
                 avatarId = m.optStringOrNull("avatar_id")?.takeIf { it.isNotBlank() },
+                nicknameLocked = m.optBool("nickname_locked", false),
             )
             ClubMembersResponse(
                 clubId = obj.optLongOrNull("club_id") ?: clubId,
                 members = obj.optObjList("members").map(::parseMember),
                 pendingRequests = obj.optObjList("pending_requests").map(::parseMember),
+            )
+        },
+    )
+
+    suspend fun updateClubNickname(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        targetUserId: Long,
+        nickname: String,
+    ): Result<ClubNicknameUpdateResult> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                MiniJson.objOf("nickname" to nickname.trim()),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/members/$targetUserId/nickname")
+                .header("Authorization", "Bearer $jwt")
+                .put(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            ClubNicknameUpdateResult(
+                clubId = obj.optLongOrNull("club_id") ?: clubId,
+                userId = obj.optLongOrNull("user_id") ?: targetUserId,
+                nickname = formatPlayerDisplayName(
+                    obj.optStringOrNull("nickname")?.takeIf { it.isNotBlank() } ?: nickname.trim(),
+                ),
+                nicknameLocked = obj.optBool("nickname_locked", false),
             )
         },
     )

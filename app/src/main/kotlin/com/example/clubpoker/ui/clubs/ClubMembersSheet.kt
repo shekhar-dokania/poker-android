@@ -4,6 +4,7 @@ import com.example.clubpoker.data.userFriendlyMessage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -35,6 +39,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -52,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.data.ApiHttpException
 import com.example.clubpoker.data.ClubMemberItem
 import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.PokerApiClient
@@ -68,6 +75,7 @@ fun ClubMembersSheet(
     club: ClubSummary,
     embedded: Boolean = false,
     onPendingCountChanged: (Int) -> Unit = {},
+    onOwnNicknameChanged: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -80,6 +88,7 @@ fun ClubMembersSheet(
     var busyUserId by remember { mutableStateOf<Long?>(null) }
     var removeTarget by remember { mutableStateOf<ClubMemberItem?>(null) }
     var roleChangeTarget by remember { mutableStateOf<ClubMemberItem?>(null) }
+    var nicknameEditTarget by remember { mutableStateOf<ClubMemberItem?>(null) }
 
     fun loadRoster() {
         scope.launch {
@@ -239,6 +248,106 @@ fun ClubMembersSheet(
                         }
                     }
 
+                    val selfMember = members.firstOrNull { it.userId == session.userId }
+                        ?: ClubMemberItem(
+                            userId = session.userId,
+                            nickname = club.nickname.ifBlank { session.displayName.ifBlank { "Player" } },
+                            role = club.role,
+                            status = club.status,
+                            avatarId = session.avatarId,
+                            nicknameLocked = false,
+                        )
+                    val selfNickLocked = selfMember.nicknameLocked && !club.isOwner && !club.isManager
+                    item(key = "self_nickname_card") {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceElevated),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PokerAvatarBadge(
+                                    avatarId = selfMember.avatarId ?: session.avatarId,
+                                    displayName = selfMember.nickname,
+                                    size = 38.dp,
+                                    borderColor = PokerColors.Gold,
+                                    borderWidth = 1.5.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Your Club Nickname",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PokerColors.TextMuted,
+                                    )
+                                    Text(
+                                        text = selfMember.nickname,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PokerColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = if (selfNickLocked) {
+                                            "Locked by club admin"
+                                        } else {
+                                            "Shown at tables & leaderboards in ${club.name}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selfNickLocked) PokerColors.TextMuted else PokerColors.Gold.copy(alpha = 0.85f),
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                                if (selfNickLocked) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(PokerColors.SurfaceDark)
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = "Locked",
+                                            tint = PokerColors.TextMuted,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = "Locked",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = PokerColors.TextMuted,
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(PokerColors.GoldSoft)
+                                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                            .clickable(enabled = busyUserId == null) {
+                                                nicknameEditTarget = selfMember
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = "Edit",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PokerColors.Gold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Text(
                             text = "Active Members (${members.size})",
@@ -249,12 +358,15 @@ fun ClubMembersSheet(
                     }
 
                     items(members, key = { "member_${it.userId}" }) { member ->
+                        val isSelf = member.userId == session.userId
                         val isTargetOwner = member.role.equals("Owner", ignoreCase = true)
                         val isTargetManager = member.role.equals("Manager", ignoreCase = true)
+                        val canEditNickname = (isSelf && (!member.nicknameLocked || club.isOwner || club.isManager)) ||
+                            (!isSelf && !isTargetOwner && (club.isOwner || (club.isManager && !isTargetManager)))
                         val canChangeRole = club.isOwner &&
-                            member.userId != session.userId &&
+                            !isSelf &&
                             !isTargetOwner
-                        val canRemove = member.userId != session.userId &&
+                        val canRemove = !isSelf &&
                             !isTargetOwner &&
                             (club.isOwner || (club.isManager && !isTargetManager))
 
@@ -277,7 +389,7 @@ fun ClubMembersSheet(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
@@ -286,6 +398,22 @@ fun ClubMembersSheet(
                                             fontWeight = FontWeight.SemiBold,
                                             color = PokerColors.TextPrimary,
                                         )
+                                        if (isSelf) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(PokerColors.Gold.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            ) {
+                                                Text(
+                                                    text = "You",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    color = PokerColors.Gold,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
@@ -309,6 +437,21 @@ fun ClubMembersSheet(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                         }
+                                    }
+                                }
+
+                                if (canEditNickname) {
+                                    IconButton(
+                                        onClick = { nicknameEditTarget = member },
+                                        enabled = busyUserId == null,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit club nickname",
+                                            tint = PokerColors.Gold,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
 
@@ -458,4 +601,198 @@ fun ClubMembersSheet(
             },
         )
     }
+
+    val editTarget = nicknameEditTarget
+    if (editTarget != null) {
+        EditClubNicknameDialog(
+            api = api,
+            session = session,
+            club = club,
+            target = editTarget,
+            onDismiss = { nicknameEditTarget = null },
+            onSaved = { updatedNick ->
+                nicknameEditTarget = null
+                if (editTarget.userId == session.userId) {
+                    onOwnNicknameChanged(updatedNick)
+                }
+                loadRoster()
+            },
+        )
+    }
+}
+
+@Composable
+private fun EditClubNicknameDialog(
+    api: PokerApiClient,
+    session: UserSession,
+    club: ClubSummary,
+    target: ClubMemberItem,
+    onDismiss: () -> Unit,
+    onSaved: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val isSelf = target.userId == session.userId
+    var input by remember(target.userId, target.nickname) { mutableStateOf(target.nickname.take(24)) }
+    var saving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val trimmed = input.trim()
+    val isValid = trimmed.length in 2..24
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = PokerColors.SurfaceDark,
+        title = {
+            Text(
+                text = if (isSelf) "Edit Club Nickname" else "Rename ${target.nickname}",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Shown at tables & leaderboards in ${club.name}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokerColors.TextMuted,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { next ->
+                        if (next.length <= 24) {
+                            input = next
+                            errorMsg = null
+                            suggestions = emptyList()
+                        }
+                    },
+                    enabled = !saving,
+                    singleLine = true,
+                    label = { Text("Club Nickname") },
+                    supportingText = {
+                        Text(
+                            text = if (trimmed.length < 2) {
+                                "Enter 2 to 24 characters"
+                            } else {
+                                "${trimmed.length}/24 • Unique in ${club.name}"
+                            },
+                            color = if (trimmed.length < 2) Color(0xFFFF8A80) else PokerColors.TextMuted,
+                        )
+                    },
+                    isError = trimmed.length < 2,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PokerColors.Gold,
+                        unfocusedBorderColor = PokerColors.TextMuted.copy(alpha = 0.4f),
+                        focusedLabelColor = PokerColors.Gold,
+                        unfocusedLabelColor = PokerColors.TextMuted,
+                        focusedTextColor = PokerColors.TextPrimary,
+                        unfocusedTextColor = PokerColors.TextPrimary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (isSelf && session.displayName.isNotBlank() && !session.displayName.equals(trimmed, ignoreCase = true)) {
+                    TextButton(
+                        enabled = !saving,
+                        onClick = {
+                            input = session.displayName.take(24)
+                            errorMsg = null
+                            suggestions = emptyList()
+                        },
+                    ) {
+                        Text(
+                            text = "Use global name (${session.displayName})",
+                            color = PokerColors.Gold,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+                if (suggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Try:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted,
+                        )
+                        suggestions.take(3).forEach { suggestion ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !saving) {
+                                        input = suggestion.take(24)
+                                        errorMsg = null
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PokerColors.Gold,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        color = Color(0xFFFF8A80),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !saving && isValid,
+                onClick = {
+                    scope.launch {
+                        saving = true
+                        errorMsg = null
+                        api.updateClubNickname(
+                            serverUrl = session.serverUrl,
+                            token = session.accessToken,
+                            clubId = club.clubId,
+                            targetUserId = target.userId,
+                            nickname = trimmed,
+                        )
+                            .onSuccess { res -> onSaved(res.nickname) }
+                            .onFailure { err ->
+                                errorMsg = err.userFriendlyMessage("Failed to update club nickname")
+                                if (err is ApiHttpException && err.suggestions.isNotEmpty()) {
+                                    suggestions = err.suggestions
+                                }
+                            }
+                        saving = false
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+            ) {
+                if (saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF1A1304),
+                    )
+                } else {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) {
+                Text("Cancel", color = PokerColors.TextMuted)
+            }
+        },
+    )
 }

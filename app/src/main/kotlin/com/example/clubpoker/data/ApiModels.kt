@@ -138,6 +138,14 @@ data class ClubMemberItem(
     val status: String,
     val joinedAtSecs: Long = 0L,
     val avatarId: String? = null,
+    val nicknameLocked: Boolean = false,
+)
+
+data class ClubNicknameUpdateResult(
+    val clubId: Long,
+    val userId: Long,
+    val nickname: String,
+    val nicknameLocked: Boolean = false,
 )
 
 data class ClubMembersResponse(

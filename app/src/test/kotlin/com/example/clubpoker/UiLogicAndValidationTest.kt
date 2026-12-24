@@ -1890,4 +1890,38 @@ class UiLogicAndValidationTest {
         assertEquals(20L, parsed[0].launchedByUserId)
         assertEquals("MemberHost", parsed[0].launchedByName)
     }
+
+    @Test
+    fun clubNicknameModelsAndErrorFormatting() {
+        val member = com.example.clubpoker.data.ClubMemberItem(
+            userId = 7L,
+            nickname = "BossMan",
+            role = "Member",
+            status = "Active",
+        )
+        assertFalse(member.nicknameLocked)
+
+        val taken = com.example.clubpoker.data.ApiHttpException(
+            statusCode = 409,
+            errorCode = "club_nickname_taken",
+            message = "That nickname is already taken.",
+            suggestions = listOf("BossMan 2", "BossManPro"),
+        )
+        assertTrue(taken.userFriendlyMessage("Fallback").contains("already taken", ignoreCase = true))
+        assertEquals(listOf("BossMan 2", "BossManPro"), taken.suggestions)
+
+        val locked = com.example.clubpoker.data.ApiHttpException(
+            statusCode = 403,
+            errorCode = "nickname_locked",
+            message = "Club nicknames are locked.",
+        )
+        assertTrue(locked.userFriendlyMessage("Fallback").contains("locked", ignoreCase = true))
+
+        val seated = com.example.clubpoker.data.ApiHttpException(
+            statusCode = 409,
+            errorCode = "seated_at_active_table",
+            message = "Stand up from active club tables before changing your club nickname.",
+        )
+        assertTrue(seated.userFriendlyMessage("Fallback").contains("Stand up", ignoreCase = true))
+    }
 }

@@ -896,7 +896,7 @@ private fun JoinClubDialog(
 ) {
     val scope = rememberCoroutineScope()
     var codeOrIdInput by remember(initialCode) { mutableStateOf(initialCode.orEmpty()) }
-    var nickname by remember { mutableStateOf(session.displayName.take(32)) }
+    var nickname by remember { mutableStateOf(session.displayName.take(24)) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -921,7 +921,7 @@ private fun JoinClubDialog(
                 )
                 OutlinedTextField(
                     value = nickname,
-                    onValueChange = { nickname = it.take(32) },
+                    onValueChange = { nickname = it.take(24) },
                     label = { Text("Club Nickname (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
