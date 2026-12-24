@@ -1417,7 +1417,7 @@ class UiLogicAndValidationTest {
         }
         val nowMs = nowCal.timeInMillis
 
-        val formatted = com.example.clubpoker.data.formatScheduleTime(nowMs, java.util.Locale.US)
+        val formatted = com.example.clubpoker.data.formatScheduleTime(nowMs, locale = java.util.Locale.US)
         assertTrue("Expected month/day in formatted schedule time, got: $formatted", formatted.contains(Regex("[A-Za-z]{3}, [A-Za-z]{3} \\d+")))
         assertEquals("TBD", com.example.clubpoker.data.formatScheduleTime(0L))
 
@@ -1923,5 +1923,102 @@ class UiLogicAndValidationTest {
             message = "Stand up from active club tables before changing your club nickname.",
         )
         assertTrue(seated.userFriendlyMessage("Fallback").contains("Stand up", ignoreCase = true))
+    }
+
+    @Test
+    fun smartEventTimeFormattingAndCrossZoneDetection() {
+        val laTz = java.util.TimeZone.getTimeZone("America/Los_Angeles")
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        // 2026-12-26T05:00:00Z == Fri Dec 25, 2026 9:00 PM PST == Sat Dec 26, 2026 12:00 AM EST
+        val eventMs = 1_798_261_200_000L
+        val nowMs = eventMs - 45L * 60_000L // 45 mins before
+
+        val sameZone = com.example.clubpoker.data.formatSmartEventTime(
+            scheduledStartMs = eventMs,
+            eventTimeZoneId = "America/Los_Angeles",
+            viewerTimeZone = laTz,
+            nowMs = nowMs,
+            locale = java.util.Locale.US,
+        )
+        assertFalse(sameZone.isCrossTimezone)
+        assertNull(sameZone.hostZoneNote)
+        assertTrue(sameZone.primaryLocalLabel.contains("9:00 PM PST"))
+        assertEquals("In 45m", sameZone.countdownLabel)
+        assertTrue(sameZone.shareLabel.contains("9:00 PM PST (UTC-8)"))
+
+        val crossZone = com.example.clubpoker.data.formatSmartEventTime(
+            scheduledStartMs = eventMs,
+            eventTimeZoneId = "America/Los_Angeles",
+            viewerTimeZone = nyTz,
+            nowMs = nowMs,
+            locale = java.util.Locale.US,
+        )
+        assertTrue(crossZone.isCrossTimezone)
+        assertTrue(crossZone.primaryLocalLabel.contains("12:00 AM EST"))
+        assertEquals("Host: Fri 9:00 PM PST", crossZone.hostZoneNote)
+        assertTrue(crossZone.shareLabel.contains("PST (UTC-8)"))
+
+        val todayStart = com.example.clubpoker.data.formatSmartEventTime(
+            scheduledStartMs = eventMs,
+            eventTimeZoneId = "America/Los_Angeles",
+            viewerTimeZone = laTz,
+            nowMs = eventMs - 2L * 3_600_000L,
+            locale = java.util.Locale.US,
+        )
+        assertTrue(todayStart.primaryLocalLabel.startsWith("Today"))
+        assertEquals("In 2h", todayStart.countdownLabel)
+
+        val liveNow = com.example.clubpoker.data.formatSmartEventTime(
+            scheduledStartMs = eventMs,
+            eventTimeZoneId = "America/Los_Angeles",
+            viewerTimeZone = laTz,
+            nowMs = eventMs + 5L * 60_000L,
+            locale = java.util.Locale.US,
+        )
+        assertEquals("Started 5m ago", liveNow.countdownLabel)
+
+        // DST spring-forward skipped time in America/Los_Angeles: Sunday March 8, 2026 2:30 AM
+        val dstNote = com.example.clubpoker.data.detectDstTransitionNote(
+            year = 2026,
+            month = java.util.Calendar.MARCH,
+            day = 8,
+            hour = 2,
+            minute = 30,
+            tz = laTz,
+        )
+        assertNotNull(dstNote)
+        assertTrue(dstNote!!.contains("DST"))
+
+        // Backward-compatible schedule parsing without timezone field defaults to UTC
+        val withoutTz = com.example.clubpoker.data.parseClubGameSchedule(
+            mapOf(
+                "id" to 1L,
+                "club_id" to 2L,
+                "title" to "Friday Game",
+                "variant" to "NLH",
+                "small_blind" to 5L,
+                "big_blind" to 10L,
+                "max_seats" to 9L,
+                "scheduled_start_ms" to eventMs,
+                "recurrence" to "once",
+            ),
+        )
+        assertEquals("UTC", withoutTz.timezone)
+
+        val withTz = com.example.clubpoker.data.parseClubGameSchedule(
+            mapOf(
+                "id" to 1L,
+                "club_id" to 2L,
+                "title" to "Friday Game",
+                "variant" to "NLH",
+                "small_blind" to 5L,
+                "big_blind" to 10L,
+                "max_seats" to 9L,
+                "scheduled_start_ms" to eventMs,
+                "recurrence" to "weekly",
+                "timezone" to "Asia/Kolkata",
+            ),
+        )
+        assertEquals("Asia/Kolkata", withTz.timezone)
     }
 }

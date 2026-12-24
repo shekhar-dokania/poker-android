@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
@@ -240,6 +241,10 @@ fun TournamentLobbyScreen(
         val text = buildString {
             appendLine("🃏 ${targetLobby.name}")
             appendLine("Hosted by $hostClub • $variantLabel ${targetLobby.config.tableSize}-Max • $stackTxt starting chips")
+            targetLobby.config.scheduledStartMs?.takeIf { it > 0L }?.let { startMs ->
+                val smart = com.example.clubpoker.data.formatSmartEventTime(startMs, targetLobby.config.timezone)
+                appendLine("Starts: ${smart.shareLabel}")
+            }
             appendLine()
             appendLine("Seats are open — tap to jump in on Ace Kicker:")
             append(url)
@@ -546,6 +551,33 @@ fun TournamentLobbyScreen(
                 },
                 actions = {
                     val res = results
+                    val scheduledStartMs = currentLobby?.config?.scheduledStartMs
+                    if (currentLobby != null &&
+                        currentLobby.status != TournamentStatus.FINISHED &&
+                        scheduledStartMs != null &&
+                        scheduledStartMs > 0L
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val calDesc = buildString {
+                                    append("${formatTournamentVariantLabel(currentLobby.config.variant)} ${currentLobby.config.tableSize}-Max • ${nf.format(currentLobby.config.startingStack)} starting chips")
+                                    currentLobby.inviteUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                        append("\n\nJoin on Ace Kicker: $url")
+                                    }
+                                }
+                                val intent = com.example.clubpoker.data.buildAddToCalendarIntent(
+                                    title = currentLobby.name,
+                                    description = calDesc,
+                                    startMs = scheduledStartMs,
+                                    timezoneId = currentLobby.config.timezone ?: "UTC",
+                                    isWeekly = false,
+                                )
+                                runCatching { context.startActivity(intent) }
+                            },
+                        ) {
+                            Icon(Icons.Default.Event, contentDescription = "Add to Calendar", tint = PokerColors.Gold)
+                        }
+                    }
                     if (currentLobby?.status == TournamentStatus.FINISHED && res != null) {
                         IconButton(onClick = { shareResultsText(res) }) {
                             Icon(Icons.Default.Share, contentDescription = "Share Results", tint = PokerColors.Gold)
@@ -1536,7 +1568,13 @@ private fun OverviewTabContent(
                     InfoRow("Chip Prize Split", lobby.config.payoutScheme.label)
                     InfoRow("Late Registration", if (lobby.lateRegClosed) "Closed" else "Open (${lobby.config.lateRegLevels} lvls)")
                     if (lobby.config.scheduledStartMs != null && lobby.config.scheduledStartMs > 0L) {
-                        InfoRow("Scheduled Start", timeFmt.format(Date(lobby.config.scheduledStartMs)))
+                        val smart = com.example.clubpoker.data.formatSmartEventTime(
+                            lobby.config.scheduledStartMs,
+                            lobby.config.timezone,
+                        )
+                        InfoRow("Scheduled Start", smart.primaryLocalLabel)
+                        smart.countdownLabel?.let { InfoRow("Countdown", it) }
+                        smart.hostZoneNote?.let { InfoRow("Host Time", it) }
                     }
                 }
             }

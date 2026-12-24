@@ -1221,6 +1221,7 @@ fun ClubDetailScreen(
 
     if (showCreateScheduleSheet && club.isAdminOrManager) {
         CreateClubScheduleSheet(
+            clubId = club.clubId,
             clubName = clubName,
             isSubmitting = creatingSchedule,
             submitError = scheduleSubmitError,
@@ -2417,7 +2418,8 @@ private fun ClubTournamentCard(
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     val infoLine = when {
                         summary.status.isLive -> "Lvl ${summary.currentLevel} • ${formatBlindsSummary(summary.smallBlind, summary.bigBlind, summary.ante, summary.bigBlindAnte)}"
-                        summary.scheduledStartMs != null && summary.scheduledStartMs > 0L -> timeFmt.format(Date(summary.scheduledStartMs))
+                        summary.scheduledStartMs != null && summary.scheduledStartMs > 0L ->
+                            com.example.clubpoker.data.formatSmartEventTime(summary.scheduledStartMs, summary.timezone).primaryLocalLabel
                         else -> "Buy-in ${nf.format(summary.buyinChips)} • Stack ${formatCompactNumber(summary.startingStack)}"
                     }
                     Text(infoLine, color = PokerColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

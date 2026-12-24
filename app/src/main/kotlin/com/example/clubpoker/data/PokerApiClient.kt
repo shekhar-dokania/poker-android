@@ -3571,6 +3571,7 @@ class PokerApiClient(
                 "max_seats" to request.maxSeats,
                 "scheduled_start_ms" to request.scheduledStartMs,
                 "recurrence" to request.recurrence.trim().lowercase(Locale.US),
+                "timezone" to request.timezone.trim(),
             )
             Request.Builder()
                 .url("$root/v1/clubs/$clubId/schedules")

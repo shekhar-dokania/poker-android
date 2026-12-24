@@ -2102,6 +2102,7 @@ data class TournamentConfig(
     val buyinChips: Long = 1_000L,
     val startMode: TournamentStartMode = TournamentStartMode.SNG,
     val scheduledStartMs: Long? = null,
+    val timezone: String? = null,
     val entryMode: TournamentEntryMode = TournamentEntryMode.FREEZEOUT,
     val maxReentries: Int = 0,
     val lateRegLevels: Int = 0,
@@ -2131,6 +2132,7 @@ data class TournamentConfig(
             "buyin_chips" to buyinChips,
             "start_mode" to startMode.wire,
             "scheduled_start_ms" to if (startMode == TournamentStartMode.SCHEDULED) scheduledStartMs else null,
+            "timezone" to if (startMode == TournamentStartMode.SCHEDULED) timezone else null,
             "entry_mode" to entryMode.wire,
             "max_reentries" to maxReentries,
             "late_reg_levels" to lateRegLevels,
@@ -2182,6 +2184,7 @@ data class TournamentSummary(
     val startingStack: Long,
     val startMode: TournamentStartMode,
     val scheduledStartMs: Long?,
+    val timezone: String? = null,
     val entryMode: TournamentEntryMode,
     val bountyMode: BountyMode,
     val bountyChips: Long,
@@ -2484,6 +2487,7 @@ internal fun parseTournamentConfig(obj: Map<String, Any?>): TournamentConfig = T
     buyinChips = obj.optLongOrNull("buyin_chips") ?: 1_000L,
     startMode = TournamentStartMode.fromWire(obj.optStringOrNull("start_mode")),
     scheduledStartMs = obj.optLongOrNull("scheduled_start_ms"),
+    timezone = obj.optStringOrNull("timezone")?.takeIf { it.isNotBlank() },
     entryMode = TournamentEntryMode.fromWire(obj.optStringOrNull("entry_mode")),
     maxReentries = obj.optIntOrNull("max_reentries") ?: 0,
     lateRegLevels = obj.optIntOrNull("late_reg_levels") ?: 0,
@@ -2518,6 +2522,7 @@ internal fun parseTournamentSummary(obj: Map<String, Any?>): TournamentSummary =
     startingStack = obj.optLongOrNull("starting_stack") ?: 0L,
     startMode = TournamentStartMode.fromWire(obj.optStringOrNull("start_mode")),
     scheduledStartMs = obj.optLongOrNull("scheduled_start_ms"),
+    timezone = obj.optStringOrNull("timezone")?.takeIf { it.isNotBlank() },
     entryMode = TournamentEntryMode.fromWire(obj.optStringOrNull("entry_mode")),
     bountyMode = BountyMode.fromWire(obj.optStringOrNull("bounty_mode")),
     bountyChips = obj.optLongOrNull("bounty_chips") ?: 0L,
@@ -2694,6 +2699,7 @@ data class MyTournamentItem(
     val playersRemaining: Int,
     val totalEntries: Int,
     val scheduledStartMs: Long?,
+    val timezone: String? = null,
     val updatedAtMs: Long,
     val endedAtMs: Long?,
 )
@@ -2715,6 +2721,7 @@ fun parseMyTournamentsResponse(rawJson: String): List<MyTournamentItem> {
             playersRemaining = t.optIntOrNull("players_remaining") ?: 0,
             totalEntries = t.optIntOrNull("total_entries") ?: 0,
             scheduledStartMs = t.optLongOrNull("scheduled_start_ms"),
+            timezone = t.optStringOrNull("timezone")?.takeIf { it.isNotBlank() },
             updatedAtMs = t.optLongOrNull("updated_at_ms") ?: 0L,
             endedAtMs = t.optLongOrNull("ended_at_ms"),
         )
@@ -3745,6 +3752,7 @@ data class ClubGameSchedule(
     val maxSeats: Int = 9,
     val scheduledStartMs: Long = 0L,
     val recurrence: String = "once",
+    val timezone: String = "UTC",
     val inCount: Long = 0L,
     val maybeCount: Long = 0L,
     val outCount: Long = 0L,
@@ -3771,6 +3779,7 @@ data class CreateClubScheduleRequest(
     val maxSeats: Int,
     val scheduledStartMs: Long,
     val recurrence: String = "once",
+    val timezone: String = "UTC",
 )
 
 data class CreateClubScheduleResponse(
@@ -3795,6 +3804,7 @@ fun parseClubGameSchedule(obj: Map<String, Any?>): ClubGameSchedule = ClubGameSc
     maxSeats = (obj.optIntOrNull("max_seats") ?: 9).coerceIn(2, 10),
     scheduledStartMs = obj.optLongOrNull("scheduled_start_ms") ?: 0L,
     recurrence = obj.optString("recurrence", "once").lowercase(Locale.US),
+    timezone = obj.optStringOrNull("timezone")?.takeIf { it.isNotBlank() } ?: "UTC",
     inCount = (obj.optLongOrNull("in_count") ?: 0L).coerceAtLeast(0L),
     maybeCount = (obj.optLongOrNull("maybe_count") ?: 0L).coerceAtLeast(0L),
     outCount = (obj.optLongOrNull("out_count") ?: 0L).coerceAtLeast(0L),
@@ -3824,9 +3834,241 @@ fun parseCancelClubScheduleResponse(json: String): CancelClubScheduleResponse {
     return CancelClubScheduleResponse(cancelled = obj.optBool("cancelled", false))
 }
 
-fun formatScheduleTime(scheduledStartMs: Long, locale: Locale = Locale.getDefault()): String {
+fun formatScheduleTime(
+    scheduledStartMs: Long,
+    eventTimeZoneId: String? = null,
+    locale: Locale = Locale.getDefault(),
+): String {
     if (scheduledStartMs <= 0L) return "TBD"
-    return SimpleDateFormat("EEE, MMM d \u00b7 h:mm a", locale).format(Date(scheduledStartMs))
+    return if (!eventTimeZoneId.isNullOrBlank()) {
+        formatSmartEventTime(
+            scheduledStartMs = scheduledStartMs,
+            eventTimeZoneId = eventTimeZoneId,
+            locale = locale,
+        ).primaryLocalLabel
+    } else {
+        SimpleDateFormat("EEE, MMM d \u00b7 h:mm a", locale).format(Date(scheduledStartMs))
+    }
+}
+
+data class PokerTimeZoneOption(
+    val id: String,
+    val cityLabel: String,
+    val regionHint: String,
+)
+
+val CURATED_POKER_TIMEZONES: List<PokerTimeZoneOption> = listOf(
+    PokerTimeZoneOption("America/Los_Angeles", "Los Angeles (PT)", "US West"),
+    PokerTimeZoneOption("America/Denver", "Denver (MT)", "US Mountain"),
+    PokerTimeZoneOption("America/Chicago", "Chicago (CT)", "US Central"),
+    PokerTimeZoneOption("America/New_York", "New York (ET)", "US East"),
+    PokerTimeZoneOption("Europe/London", "London (UK)", "GMT / BST"),
+    PokerTimeZoneOption("Europe/Berlin", "Berlin / Paris (CET)", "Central Europe"),
+    PokerTimeZoneOption("Asia/Kolkata", "India (IST)", "Mumbai / Delhi"),
+    PokerTimeZoneOption("Asia/Bangkok", "Bangkok (ICT)", "Thailand / Vietnam"),
+    PokerTimeZoneOption("Asia/Singapore", "Singapore (SGT)", "Singapore / HK"),
+    PokerTimeZoneOption("Asia/Tokyo", "Tokyo (JST)", "Japan"),
+    PokerTimeZoneOption("Australia/Sydney", "Sydney (AEST)", "Australia"),
+    PokerTimeZoneOption("UTC", "UTC", "Coordinated Universal Time"),
+)
+
+data class SmartEventTime(
+    val primaryLocalLabel: String,
+    val countdownLabel: String?,
+    val hostZoneNote: String?,
+    val shareLabel: String,
+    val eventTzShort: String,
+    val isCrossTimezone: Boolean,
+)
+
+private val AVAILABLE_TZ_IDS: Set<String> by lazy {
+    TimeZone.getAvailableIDs().toSet()
+}
+
+fun resolveSafeTimeZone(id: String?): TimeZone {
+    val trimmed = id?.trim().orEmpty()
+    if (trimmed.isEmpty()) return TimeZone.getTimeZone("UTC")
+    val match = if (trimmed in AVAILABLE_TZ_IDS) {
+        trimmed
+    } else {
+        AVAILABLE_TZ_IDS.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+    }
+    return if (match != null) TimeZone.getTimeZone(match) else TimeZone.getTimeZone("UTC")
+}
+
+fun formatUtcOffset(tz: TimeZone, atMs: Long): String {
+    val offsetSecs = tz.getOffset(atMs) / 1000
+    if (offsetSecs == 0) return "UTC"
+    val sign = if (offsetSecs >= 0) "+" else "-"
+    val abs = kotlin.math.abs(offsetSecs)
+    val h = abs / 3600
+    val m = (abs % 3600) / 60
+    return if (m == 0) "UTC$sign$h" else String.format(Locale.US, "UTC%s%d:%02d", sign, h, m)
+}
+
+fun formatShortTzAbbrev(tz: TimeZone, atMs: Long): String {
+    val offsetSecs = tz.getOffset(atMs) / 1000
+    return when (tz.id to offsetSecs) {
+        "America/Los_Angeles" to -28_800, "US/Pacific" to -28_800 -> "PST"
+        "America/Los_Angeles" to -25_200, "US/Pacific" to -25_200 -> "PDT"
+        "America/Denver" to -25_200, "US/Mountain" to -25_200, "America/Phoenix" to -25_200 -> "MST"
+        "America/Denver" to -21_600, "US/Mountain" to -21_600 -> "MDT"
+        "America/Chicago" to -21_600, "US/Central" to -21_600 -> "CST"
+        "America/Chicago" to -18_000, "US/Central" to -18_000 -> "CDT"
+        "America/New_York" to -18_000, "US/Eastern" to -18_000 -> "EST"
+        "America/New_York" to -14_400, "US/Eastern" to -14_400 -> "EDT"
+        "Europe/London" to 0 -> "GMT"
+        "Europe/London" to 3_600 -> "BST"
+        "Europe/Berlin" to 3_600, "Europe/Paris" to 3_600, "Europe/Amsterdam" to 3_600, "Europe/Madrid" to 3_600 -> "CET"
+        "Europe/Berlin" to 7_200, "Europe/Paris" to 7_200, "Europe/Amsterdam" to 7_200, "Europe/Madrid" to 7_200 -> "CEST"
+        "Asia/Kolkata" to 19_800, "Asia/Calcutta" to 19_800 -> "IST"
+        "Asia/Bangkok" to 25_200 -> "ICT"
+        "Asia/Singapore" to 28_800 -> "SGT"
+        "Asia/Tokyo" to 32_400 -> "JST"
+        "Australia/Sydney" to 36_000 -> "AEST"
+        "Australia/Sydney" to 39_600 -> "AEDT"
+        "UTC" to 0, "Etc/UTC" to 0 -> "UTC"
+        else -> formatUtcOffset(tz, atMs)
+    }
+}
+
+fun friendlyTimeZoneCityLabel(tzId: String): String {
+    CURATED_POKER_TIMEZONES.firstOrNull { it.id.equals(tzId, ignoreCase = true) }?.let {
+        return it.cityLabel
+    }
+    return tzId.substringAfterLast('/').replace('_', ' ').ifBlank { tzId }
+}
+
+private fun smartDayPrefix(targetMs: Long, nowMs: Long, tz: TimeZone, locale: Locale): String {
+    val targetCal = Calendar.getInstance(tz).apply { timeInMillis = targetMs }
+    val nowCal = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
+    val sameDay = targetCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+        targetCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
+    if (sameDay) return "Today"
+    val tomorrowCal = Calendar.getInstance(tz).apply {
+        timeInMillis = nowMs
+        add(Calendar.DAY_OF_YEAR, 1)
+    }
+    val isTomorrow = targetCal.get(Calendar.YEAR) == tomorrowCal.get(Calendar.YEAR) &&
+        targetCal.get(Calendar.DAY_OF_YEAR) == tomorrowCal.get(Calendar.DAY_OF_YEAR)
+    if (isTomorrow) return "Tomorrow"
+    return SimpleDateFormat("EEE, MMM d", locale).apply { timeZone = tz }.format(Date(targetMs))
+}
+
+fun formatCountdownLabel(scheduledStartMs: Long, nowMs: Long = System.currentTimeMillis()): String? {
+    val diffMin = ((scheduledStartMs - nowMs) / 60_000L)
+    return when {
+        diffMin in 0L..2L -> "Starting soon"
+        diffMin in 3L..59L -> "In ${diffMin}m"
+        diffMin in 60L..1439L -> {
+            val h = diffMin / 60L
+            val m = diffMin % 60L
+            if (m > 0L) "In ${h}h ${m}m" else "In ${h}h"
+        }
+        diffMin in 1440L..2879L -> {
+            val d = diffMin / 1440L
+            val h = (diffMin % 1440L) / 60L
+            if (h > 0L) "In ${d}d ${h}h" else "In ${d}d"
+        }
+        diffMin in -120L..-1L -> "Started ${-diffMin}m ago"
+        else -> null
+    }
+}
+
+fun formatSmartEventTime(
+    scheduledStartMs: Long,
+    eventTimeZoneId: String?,
+    viewerTimeZone: TimeZone = TimeZone.getDefault(),
+    nowMs: Long = System.currentTimeMillis(),
+    locale: Locale = Locale.getDefault(),
+): SmartEventTime {
+    if (scheduledStartMs <= 0L) {
+        return SmartEventTime(
+            primaryLocalLabel = "TBD",
+            countdownLabel = null,
+            hostZoneNote = null,
+            shareLabel = "TBD",
+            eventTzShort = "UTC",
+            isCrossTimezone = false,
+        )
+    }
+    val eventTz = resolveSafeTimeZone(eventTimeZoneId)
+    val viewerAbbrev = formatShortTzAbbrev(viewerTimeZone, scheduledStartMs)
+    val eventAbbrev = formatShortTzAbbrev(eventTz, scheduledStartMs)
+    val eventOffset = formatUtcOffset(eventTz, scheduledStartMs)
+
+    val viewerDay = smartDayPrefix(scheduledStartMs, nowMs, viewerTimeZone, locale)
+    val viewerClock = SimpleDateFormat("h:mm a", locale).apply { timeZone = viewerTimeZone }.format(Date(scheduledStartMs))
+    val primary = "$viewerDay \u00b7 $viewerClock $viewerAbbrev"
+
+    val hostFullDay = SimpleDateFormat("EEE, MMM d", locale).apply { timeZone = eventTz }.format(Date(scheduledStartMs))
+    val hostClock = SimpleDateFormat("h:mm a", locale).apply { timeZone = eventTz }.format(Date(scheduledStartMs))
+    val hostShortDay = SimpleDateFormat("EEE", locale).apply { timeZone = eventTz }.format(Date(scheduledStartMs))
+    val shareLabel = "$hostFullDay \u00b7 $hostClock $eventAbbrev ($eventOffset)"
+
+    val isCross = viewerTimeZone.getOffset(scheduledStartMs) != eventTz.getOffset(scheduledStartMs)
+    val hostNote = if (isCross) {
+        "Host: $hostShortDay $hostClock $eventAbbrev"
+    } else {
+        null
+    }
+
+    return SmartEventTime(
+        primaryLocalLabel = primary,
+        countdownLabel = formatCountdownLabel(scheduledStartMs, nowMs),
+        hostZoneNote = hostNote,
+        shareLabel = shareLabel,
+        eventTzShort = eventAbbrev,
+        isCrossTimezone = isCross,
+    )
+}
+
+fun detectDstTransitionNote(
+    year: Int,
+    month: Int,
+    day: Int,
+    hour: Int,
+    minute: Int,
+    tz: TimeZone,
+): String? {
+    val cal = Calendar.getInstance(tz).apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, month)
+        set(Calendar.DAY_OF_MONTH, day)
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    if (cal.get(Calendar.HOUR_OF_DAY) != hour || cal.get(Calendar.MINUTE) != minute) {
+        return "Heads up: ${formatShortTzAbbrev(tz, cal.timeInMillis)} skips this clock time for DST — adjusted to ${SimpleDateFormat("h:mm a", Locale.US).apply { timeZone = tz }.format(cal.time)}."
+    }
+    val ms = cal.timeInMillis
+    val beforeDst = tz.inDaylightTime(Date(ms - 3_600_000L))
+    val afterDst = tz.inDaylightTime(Date(ms + 3_600_000L))
+    if (beforeDst != afterDst && tz.getOffset(ms - 3_600_000L) > tz.getOffset(ms + 3_600_000L)) {
+        return "Heads up: clocks fall back for DST near this time in ${friendlyTimeZoneCityLabel(tz.id)}."
+    }
+    return null
+}
+
+fun buildAddToCalendarIntent(
+    title: String,
+    description: String,
+    startMs: Long,
+    durationMs: Long = 3L * 3_600_000L,
+    timezoneId: String = "UTC",
+    isWeekly: Boolean = false,
+): android.content.Intent = android.content.Intent(android.content.Intent.ACTION_INSERT).apply {
+    data = android.provider.CalendarContract.Events.CONTENT_URI
+    putExtra(android.provider.CalendarContract.Events.TITLE, title)
+    putExtra(android.provider.CalendarContract.Events.DESCRIPTION, description)
+    putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
+    putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, startMs + durationMs)
+    putExtra(android.provider.CalendarContract.Events.EVENT_TIMEZONE, resolveSafeTimeZone(timezoneId).id)
+    if (isWeekly) {
+        putExtra(android.provider.CalendarContract.Events.RRULE, "FREQ=WEEKLY")
+    }
 }
 
 fun formatScheduleSubtitle(schedule: ClubGameSchedule): String =

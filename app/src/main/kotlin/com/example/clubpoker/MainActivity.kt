@@ -1739,8 +1739,11 @@ private fun ClubPokerRoot(
 
     activeGameInvite?.let { detail ->
         val inviteSched = detail.schedule
-        val inviteTime = remember(inviteSched.scheduledStartMs) {
-            formatScheduleTime(inviteSched.scheduledStartMs)
+        val inviteTime = remember(inviteSched.scheduledStartMs, inviteSched.timezone) {
+            com.example.clubpoker.data.formatSmartEventTime(
+                inviteSched.scheduledStartMs,
+                inviteSched.timezone,
+            ).primaryLocalLabel
         }
         val inviteSub = remember(inviteSched.variant, inviteSched.smallBlind, inviteSched.bigBlind, inviteSched.maxSeats) {
             "${inviteSched.variant} • ${inviteSched.smallBlind}/${inviteSched.bigBlind} • ${inviteSched.maxSeats}-Max"

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,11 +84,20 @@ import com.example.clubpoker.data.TournamentConfig
 import com.example.clubpoker.data.TournamentEntryMode
 import com.example.clubpoker.data.TournamentLobbyResponse
 import com.example.clubpoker.data.TournamentStartMode
+import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.computePayoutPreviewChips
+import com.example.clubpoker.data.detectDstTransitionNote
 import com.example.clubpoker.data.formatBlindsSummary
+import com.example.clubpoker.data.formatShortTzAbbrev
+import com.example.clubpoker.data.formatSmartEventTime
+import com.example.clubpoker.data.formatUtcOffset
+import com.example.clubpoker.data.friendlyTimeZoneCityLabel
 import com.example.clubpoker.data.generatePreviewBlindLevels
+import com.example.clubpoker.data.resolveSafeTimeZone
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.TimezonePickerSheet
+import java.util.TimeZone
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
 import com.example.clubpoker.ui.theme.PokerColors
@@ -139,9 +149,19 @@ fun CreateTournamentSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val userPrefs = remember(context) { UserPreferencesStore(context) }
+    val lastUsedClubTz = remember(club.clubId) { userPrefs.getClubScheduleTimezone(club.clubId) }
+    val deviceTz = remember { TimeZone.getDefault() }
+    var selectedTzId by remember(club.clubId) { mutableStateOf(lastUsedClubTz ?: deviceTz.id) }
+    var showTzPicker by remember { mutableStateOf(false) }
+    var dstWarningNote by remember { mutableStateOf<String?>(null) }
+    val selectedTz = remember(selectedTzId) { resolveSafeTimeZone(selectedTzId) }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
-    val dateFmt = remember { SimpleDateFormat("EEE, MMM d • h:mm a", Locale.US) }
+    val dateFmt = remember(selectedTz.id) {
+        SimpleDateFormat("EEE, MMM d • h:mm a", Locale.US).apply { timeZone = selectedTz }
+    }
 
     val maxCap = remoteConfig.tournaments.maxPlayers.coerceIn(2, 500)
     val maxTablesCap = remoteConfig.tournaments.maxTablesPerTournament.coerceAtLeast(1)
@@ -317,7 +337,7 @@ fun CreateTournamentSheet(
     }
 
     fun pickScheduledDateTime() {
-        val cal = Calendar.getInstance().apply { timeInMillis = scheduledStartMs }
+        val cal = Calendar.getInstance(selectedTz).apply { timeInMillis = scheduledStartMs }
         DatePickerDialog(
             context,
             { _, year, month, day ->
@@ -330,6 +350,7 @@ fun CreateTournamentSheet(
                         cal.set(Calendar.HOUR_OF_DAY, hour)
                         cal.set(Calendar.MINUTE, minute)
                         cal.set(Calendar.SECOND, 0)
+                        dstWarningNote = detectDstTransitionNote(year, month, day, hour, minute, selectedTz)
                         scheduledStartMs = cal.timeInMillis
                     },
                     cal.get(Calendar.HOUR_OF_DAY),
@@ -485,6 +506,7 @@ fun CreateTournamentSheet(
                 buyinChips = buyin,
                 startMode = startMode,
                 scheduledStartMs = if (startMode == TournamentStartMode.SCHEDULED) scheduledStartMs else null,
+                timezone = if (startMode == TournamentStartMode.SCHEDULED) selectedTzId else null,
                 entryMode = effectiveEntryMode,
                 maxReentries = maxReentries,
                 lateRegLevels = lateRegLevels,
@@ -510,6 +532,9 @@ fun CreateTournamentSheet(
         scope.launch {
             api.createTournament(session.serverUrl, session.accessToken, club.clubId, req)
                 .onSuccess { created ->
+                    if (startMode == TournamentStartMode.SCHEDULED) {
+                        userPrefs.setClubScheduleTimezone(club.clubId, selectedTzId)
+                    }
                     submitting = false
                     onCreated(created)
                 }
@@ -673,8 +698,35 @@ fun CreateTournamentSheet(
                 }
 
                 AnimatedVisibility(visible = startMode == TournamentStartMode.SCHEDULED) {
+                    val previewSmart = remember(scheduledStartMs, selectedTz.id) {
+                        formatSmartEventTime(scheduledStartMs, selectedTz.id, viewerTimeZone = deviceTz)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SheetSectionLabel("START TIME")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            SheetSectionLabel("START TIME")
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                    .clickable { showTzPicker = true }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Default.Public, contentDescription = "Change timezone", tint = PokerColors.Gold, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "${friendlyTimeZoneCityLabel(selectedTz.id)} · ${formatShortTzAbbrev(selectedTz, scheduledStartMs)}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.Gold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         OutlinedButton(
                             onClick = { pickScheduledDateTime() },
                             shape = RoundedCornerShape(10.dp),
@@ -683,7 +735,26 @@ fun CreateTournamentSheet(
                         ) {
                             Icon(Icons.Default.Schedule, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(dateFmt.format(Date(scheduledStartMs)), color = PokerColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${dateFmt.format(Date(scheduledStartMs))} ${formatShortTzAbbrev(selectedTz, scheduledStartMs)}",
+                                color = PokerColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (previewSmart.isCrossTimezone) {
+                            Text(
+                                text = "Your time: ${previewSmart.primaryLocalLabel} (${formatUtcOffset(deviceTz, scheduledStartMs)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.Gold,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        dstWarningNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokerColors.Gold.copy(alpha = 0.9f),
+                            )
                         }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -692,7 +763,10 @@ fun CreateTournamentSheet(
                             listOf("+15m" to 15L, "+30m" to 30L, "+1h" to 60L, "+2h" to 120L, "+1d" to 1440L).forEach { (lbl, mins) ->
                                 FilterChip(
                                     selected = false,
-                                    onClick = { scheduledStartMs = System.currentTimeMillis() + mins * 60_000L },
+                                    onClick = {
+                                        scheduledStartMs = System.currentTimeMillis() + mins * 60_000L
+                                        dstWarningNote = null
+                                    },
                                     label = { Text(lbl, fontSize = 11.5.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = PokerColors.SurfaceElevated,
@@ -1502,6 +1576,20 @@ fun CreateTournamentSheet(
                 }
             }
         }
+    }
+
+    if (showTzPicker) {
+        TimezonePickerSheet(
+            selectedTimezoneId = selectedTzId,
+            referenceTimeMs = scheduledStartMs,
+            lastUsedClubTimezoneId = lastUsedClubTz,
+            onSelect = { newId ->
+                selectedTzId = newId
+                dstWarningNote = null
+                showTzPicker = false
+            },
+            onDismiss = { showTzPicker = false },
+        )
     }
 }
 

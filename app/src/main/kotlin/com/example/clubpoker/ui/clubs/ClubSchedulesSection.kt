@@ -30,7 +30,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -80,18 +82,27 @@ import com.example.clubpoker.data.CLUB_SCHEDULE_SEAT_OPTIONS
 import com.example.clubpoker.data.ClubGameSchedule
 import com.example.clubpoker.data.CreateClubScheduleRequest
 import com.example.clubpoker.data.UserPreferencesStore
+import com.example.clubpoker.data.buildAddToCalendarIntent
 import com.example.clubpoker.data.buildScheduleQuickTimeOptions
 import com.example.clubpoker.data.defaultNextFridayNinePmMs
+import com.example.clubpoker.data.detectDstTransitionNote
 import com.example.clubpoker.data.formatAutoScheduleTitle
 import com.example.clubpoker.data.formatScheduleSubtitle
 import com.example.clubpoker.data.formatScheduleTime
+import com.example.clubpoker.data.formatShortTzAbbrev
+import com.example.clubpoker.data.formatSmartEventTime
+import com.example.clubpoker.data.formatUtcOffset
+import com.example.clubpoker.data.friendlyTimeZoneCityLabel
+import com.example.clubpoker.data.resolveSafeTimeZone
 import com.example.clubpoker.data.validateClubScheduleInput
 import com.example.clubpoker.ui.common.NumericOutlinedTextField
+import com.example.clubpoker.ui.common.TimezonePickerSheet
 import com.example.clubpoker.ui.theme.PokerColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 @Composable
@@ -198,8 +209,9 @@ private fun ClubScheduleCard(
     onLaunchTable: () -> Unit,
 ) {
     var confirmCancel by remember { mutableStateOf(false) }
-    val timeLabel = remember(schedule.scheduledStartMs) {
-        formatScheduleTime(schedule.scheduledStartMs)
+    val cardContext = LocalContext.current
+    val smartTime = remember(schedule.scheduledStartMs, schedule.timezone) {
+        formatSmartEventTime(schedule.scheduledStartMs, schedule.timezone)
     }
     val subtitle = remember(schedule.variant, schedule.smallBlind, schedule.bigBlind, schedule.maxSeats) {
         formatScheduleSubtitle(schedule)
@@ -287,10 +299,12 @@ private fun ClubScheduleCard(
                             modifier = Modifier.size(13.dp),
                         )
                         Text(
-                            text = timeLabel,
+                            text = smartTime.primaryLocalLabel,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.Gold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         if (schedule.isWeekly) {
                             Box(
@@ -313,6 +327,37 @@ private fun ClubScheduleCard(
                             }
                         }
                     }
+                    if (smartTime.countdownLabel != null || smartTime.hostZoneNote != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            smartTime.countdownLabel?.let { cd ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(PokerColors.Gold.copy(alpha = 0.16f))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = cd,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PokerColors.Gold,
+                                    )
+                                }
+                            }
+                            smartTime.hostZoneNote?.let { hostNote ->
+                                Text(
+                                    text = hostNote,
+                                    fontSize = 10.5.sp,
+                                    color = PokerColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -323,14 +368,42 @@ private fun ClubScheduleCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    IconButton(
+                        onClick = {
+                            val calDesc = buildString {
+                                append(subtitle)
+                                schedule.resolvedInviteUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                    append("\n\nRSVP on Ace Kicker: $url")
+                                }
+                            }
+                            val intent = buildAddToCalendarIntent(
+                                title = schedule.title,
+                                description = calDesc,
+                                startMs = schedule.scheduledStartMs,
+                                timezoneId = schedule.timezone,
+                                isWeekly = schedule.isWeekly,
+                            )
+                            runCatching { cardContext.startActivity(intent) }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("club_schedule_calendar_${schedule.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Event,
+                            contentDescription = "Add to calendar",
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     val shareUrl = schedule.resolvedInviteUrl
                     if (!shareUrl.isNullOrBlank()) {
-                        val shareContext = LocalContext.current
                         IconButton(
                             onClick = {
                                 val text = buildString {
                                     append("Join \"${schedule.title}\" on Ace Kicker!\n")
-                                    append("${subtitle} • ${timeLabel}\n")
+                                    append("${subtitle} • ${smartTime.shareLabel}\n")
                                     append("${schedule.inCount}/${schedule.maxSeats} In — RSVP here:\n")
                                     append(shareUrl)
                                 }
@@ -338,7 +411,7 @@ private fun ClubScheduleCard(
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, text)
                                 }
-                                shareContext.startActivity(
+                                cardContext.startActivity(
                                     Intent.createChooser(sendIntent, "Share game invite"),
                                 )
                             },
@@ -492,6 +565,7 @@ private fun RsvpPillButton(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CreateClubScheduleSheet(
+    clubId: Long,
     clubName: String,
     isSubmitting: Boolean,
     submitError: String? = null,
@@ -502,6 +576,14 @@ internal fun CreateClubScheduleSheet(
     val context = LocalContext.current
     val userPrefs = remember(context) { UserPreferencesStore(context) }
     val saved = remember { userPrefs.loadTableCreationDefaults() }
+    val lastUsedClubTz = remember(clubId) { userPrefs.getClubScheduleTimezone(clubId) }
+    val deviceTz = remember { TimeZone.getDefault() }
+    var selectedTzId by remember(clubId) {
+        mutableStateOf(lastUsedClubTz ?: deviceTz.id)
+    }
+    var showTzPicker by remember { mutableStateOf(false) }
+    val selectedTz = remember(selectedTzId) { resolveSafeTimeZone(selectedTzId) }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -511,8 +593,8 @@ internal fun CreateClubScheduleSheet(
     }
 
     val initialVariant = saved.variant.wireValue
-    val initialStartMs = remember { defaultNextFridayNinePmMs() }
-    val quickTimes = remember { buildScheduleQuickTimeOptions() }
+    val initialStartMs = remember(selectedTz.id) { defaultNextFridayNinePmMs(timeZone = selectedTz) }
+    val quickTimes = remember(selectedTz.id) { buildScheduleQuickTimeOptions(timeZone = selectedTz) }
 
     var variant by remember { mutableStateOf(initialVariant) }
     var maxSeats by remember {
@@ -533,21 +615,25 @@ internal fun CreateClubScheduleSheet(
         mutableStateOf(saved.bigBlind != saved.smallBlind * 2L)
     }
     var scheduledStartMs by remember { mutableLongStateOf(initialStartMs) }
-    var title by remember { mutableStateOf(formatAutoScheduleTitle(initialStartMs, initialVariant)) }
+    var title by remember { mutableStateOf(formatAutoScheduleTitle(initialStartMs, initialVariant, timeZone = selectedTz)) }
     var hasEditedTitle by remember { mutableStateOf(false) }
     var repeatWeekly by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var dstWarningNote by remember { mutableStateOf<String?>(null) }
 
     val clearErrors: () -> Unit = {
         localError = null
         if (submitError != null) onClearSubmitError()
     }
 
-    val formattedDate = remember(scheduledStartMs) {
-        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(scheduledStartMs))
+    val formattedDate = remember(scheduledStartMs, selectedTz.id) {
+        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply { timeZone = selectedTz }.format(Date(scheduledStartMs))
     }
-    val formattedTime = remember(scheduledStartMs) {
-        SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(scheduledStartMs))
+    val formattedTime = remember(scheduledStartMs, selectedTz.id) {
+        SimpleDateFormat("h:mm a", Locale.getDefault()).apply { timeZone = selectedTz }.format(Date(scheduledStartMs))
+    }
+    val previewSmartTime = remember(scheduledStartMs, selectedTz.id) {
+        formatSmartEventTime(scheduledStartMs, selectedTz.id, viewerTimeZone = deviceTz)
     }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -599,7 +685,7 @@ internal fun CreateClubScheduleSheet(
                     clearErrors()
                 },
                 label = { Text("Game Title") },
-                placeholder = { Text(formatAutoScheduleTitle(scheduledStartMs, variant)) },
+                placeholder = { Text(formatAutoScheduleTitle(scheduledStartMs, variant, timeZone = selectedTz)) },
                 trailingIcon = {
                     if (title.isNotEmpty()) {
                         IconButton(onClick = {
@@ -636,7 +722,7 @@ internal fun CreateClubScheduleSheet(
                             dismissInput()
                             variant = v
                             if (!hasEditedTitle) {
-                                title = formatAutoScheduleTitle(scheduledStartMs, v)
+                                title = formatAutoScheduleTitle(scheduledStartMs, v, timeZone = selectedTz)
                             }
                             clearErrors()
                         },
@@ -772,13 +858,46 @@ internal fun CreateClubScheduleSheet(
                 }
             }
 
-            // Start Time quick chips + separate Date & Time buttons
+            // Start Time quick chips + timezone pill + separate Date & Time buttons
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Start Time",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PokerColors.TextMuted,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Start Time",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PokerColors.TextMuted,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(PokerColors.Gold.copy(alpha = 0.14f))
+                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .clickable {
+                                dismissInput()
+                                showTzPicker = true
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = "Change timezone",
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "${friendlyTimeZoneCityLabel(selectedTz.id)} · ${formatShortTzAbbrev(selectedTz, scheduledStartMs)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.Gold,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -792,8 +911,9 @@ internal fun CreateClubScheduleSheet(
                             onClick = {
                                 dismissInput()
                                 scheduledStartMs = option.startMs
+                                dstWarningNote = null
                                 if (!hasEditedTitle) {
-                                    title = formatAutoScheduleTitle(option.startMs, variant)
+                                    title = formatAutoScheduleTitle(option.startMs, variant, timeZone = selectedTz)
                                 }
                                 clearErrors()
                             },
@@ -813,19 +933,22 @@ internal fun CreateClubScheduleSheet(
                     OutlinedButton(
                         onClick = {
                             dismissInput()
-                            val cal = Calendar.getInstance().apply { timeInMillis = scheduledStartMs }
+                            val cal = Calendar.getInstance(selectedTz).apply { timeInMillis = scheduledStartMs }
                             DatePickerDialog(
                                 context,
                                 { _, year, month, day ->
-                                    val nextCal = Calendar.getInstance().apply {
+                                    val h = cal.get(Calendar.HOUR_OF_DAY)
+                                    val m = cal.get(Calendar.MINUTE)
+                                    val nextCal = Calendar.getInstance(selectedTz).apply {
                                         timeInMillis = scheduledStartMs
                                         set(Calendar.YEAR, year)
                                         set(Calendar.MONTH, month)
                                         set(Calendar.DAY_OF_MONTH, day)
                                     }
+                                    dstWarningNote = detectDstTransitionNote(year, month, day, h, m, selectedTz)
                                     scheduledStartMs = nextCal.timeInMillis
                                     if (!hasEditedTitle) {
-                                        title = formatAutoScheduleTitle(nextCal.timeInMillis, variant)
+                                        title = formatAutoScheduleTitle(nextCal.timeInMillis, variant, timeZone = selectedTz)
                                     }
                                     clearErrors()
                                 },
@@ -858,20 +981,24 @@ internal fun CreateClubScheduleSheet(
                     OutlinedButton(
                         onClick = {
                             dismissInput()
-                            val cal = Calendar.getInstance().apply { timeInMillis = scheduledStartMs }
+                            val cal = Calendar.getInstance(selectedTz).apply { timeInMillis = scheduledStartMs }
                             TimePickerDialog(
                                 context,
                                 { _, hour, minute ->
-                                    val nextCal = Calendar.getInstance().apply {
+                                    val y = cal.get(Calendar.YEAR)
+                                    val mo = cal.get(Calendar.MONTH)
+                                    val d = cal.get(Calendar.DAY_OF_MONTH)
+                                    val nextCal = Calendar.getInstance(selectedTz).apply {
                                         timeInMillis = scheduledStartMs
                                         set(Calendar.HOUR_OF_DAY, hour)
                                         set(Calendar.MINUTE, minute)
                                         set(Calendar.SECOND, 0)
                                         set(Calendar.MILLISECOND, 0)
                                     }
+                                    dstWarningNote = detectDstTransitionNote(y, mo, d, hour, minute, selectedTz)
                                     scheduledStartMs = nextCal.timeInMillis
                                     if (!hasEditedTitle) {
-                                        title = formatAutoScheduleTitle(nextCal.timeInMillis, variant)
+                                        title = formatAutoScheduleTitle(nextCal.timeInMillis, variant, timeZone = selectedTz)
                                     }
                                     clearErrors()
                                 },
@@ -899,6 +1026,21 @@ internal fun CreateClubScheduleSheet(
                             maxLines = 1,
                         )
                     }
+                }
+                if (previewSmartTime.isCrossTimezone) {
+                    Text(
+                        text = "Your time: ${previewSmartTime.primaryLocalLabel} (${formatUtcOffset(deviceTz, scheduledStartMs)})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.Gold,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                dstWarningNote?.let { note ->
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PokerColors.Gold.copy(alpha = 0.9f),
+                    )
                 }
             }
 
@@ -970,6 +1112,7 @@ internal fun CreateClubScheduleSheet(
                     }
                     localError = null
                     onClearSubmitError()
+                    userPrefs.setClubScheduleTimezone(clubId, selectedTzId)
                     onSubmit(
                         CreateClubScheduleRequest(
                             title = title.trim(),
@@ -979,6 +1122,7 @@ internal fun CreateClubScheduleSheet(
                             maxSeats = maxSeats,
                             scheduledStartMs = scheduledStartMs,
                             recurrence = if (repeatWeekly) "weekly" else "once",
+                            timezone = selectedTzId,
                         ),
                     )
                 },
@@ -1002,5 +1146,26 @@ internal fun CreateClubScheduleSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showTzPicker) {
+        TimezonePickerSheet(
+            selectedTimezoneId = selectedTzId,
+            referenceTimeMs = scheduledStartMs,
+            lastUsedClubTimezoneId = lastUsedClubTz,
+            onSelect = { newId ->
+                selectedTzId = newId
+                dstWarningNote = null
+                showTzPicker = false
+                if (!hasEditedTitle) {
+                    title = formatAutoScheduleTitle(
+                        scheduledStartMs,
+                        variant,
+                        timeZone = resolveSafeTimeZone(newId),
+                    )
+                }
+            },
+            onDismiss = { showTzPicker = false },
+        )
     }
 }

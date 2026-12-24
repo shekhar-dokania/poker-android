@@ -248,6 +248,16 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    fun getClubScheduleTimezone(clubId: Long): String? =
+        prefs.getString("$KEY_CLUB_SCHEDULE_TZ_PREFIX$clubId", null)?.takeIf { it.isNotBlank() }
+
+    fun setClubScheduleTimezone(clubId: Long, timezoneId: String) {
+        val trimmed = timezoneId.trim()
+        if (trimmed.isNotEmpty()) {
+            prefs.edit().putString("$KEY_CLUB_SCHEDULE_TZ_PREFIX$clubId", trimmed).apply()
+        }
+    }
+
     companion object {
         private const val KEY_FOUR_COLOR_DECK = "four_color_deck"
         private const val KEY_DISPLAY_IN_BB = "display_in_bb"
@@ -282,5 +292,6 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_TBL_TIMEBANK_INITIAL_MS = "tbl_timebank_initial_ms"
         private const val KEY_TBL_TIMEBANK_MAX_CHIPS = "tbl_timebank_max_chips"
         private const val KEY_TBL_REQUIRE_BUYIN_APPROVAL = "tbl_require_buyin_approval"
+        private const val KEY_CLUB_SCHEDULE_TZ_PREFIX = "club_schedule_tz_"
     }
 }
