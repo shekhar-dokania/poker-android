@@ -7,6 +7,8 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.clubpoker.BuildConfig
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 data class UserSession(
@@ -44,6 +46,8 @@ class SessionStore(private val prefs: SharedPreferences) {
 
     @Volatile
     private var cachedSession: UserSession? = null
+    @Volatile
+    private var cachedDeviceId: String? = null
     private val codesCache = mutableMapOf<String, List<String>>()
     private val clubsCache = mutableMapOf<String, List<ClubSummary>>()
     private val tablesCache = mutableMapOf<String, List<RecentTableEntry>>()
@@ -175,6 +179,26 @@ class SessionStore(private val prefs: SharedPreferences) {
             putString(KEY_DISPLAY_NAME, cleanName)
             if (cleanAvatar != null) putString(KEY_AVATAR_ID, cleanAvatar) else remove(KEY_AVATAR_ID)
         }.apply()
+    }
+
+    fun deviceId(): String = synchronized(lock) {
+        cachedDeviceId?.let { return it }
+        val existing = prefs.getString(KEY_DEVICE_ID, null)?.trim()?.lowercase(Locale.ROOT)
+        if (!existing.isNullOrEmpty() && isValidUuidV4(existing)) {
+            cachedDeviceId = existing
+            return existing
+        }
+        val generated = UUID.randomUUID().toString().lowercase(Locale.ROOT)
+        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        cachedDeviceId = generated
+        generated
+    }
+
+    fun clearAndRotateDeviceId(): String = synchronized(lock) {
+        val generated = UUID.randomUUID().toString().lowercase(Locale.ROOT)
+        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        cachedDeviceId = generated
+        generated
     }
 
     fun clearAuth(): Unit = synchronized(lock) {
@@ -440,6 +464,11 @@ class SessionStore(private val prefs: SharedPreferences) {
         private const val KEY_SAVED_CLUBS = "saved_clubs"
         private const val KEY_RECENT_TABLES = "recent_tables"
         private const val KEY_ACTIVE_TABLE = "active_table"
+        private const val KEY_DEVICE_ID = "install_device_id"
+
+        private val UUID_V4_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+        fun isValidUuidV4(value: String): Boolean = UUID_V4_REGEX.matches(value)
 
         private val SENSITIVE_AUTH_KEYS = listOf(
             KEY_TOKEN,

@@ -921,4 +921,17 @@ class UiLogicAndValidationTest {
             remainingOnSamsung412Dp >= 212,
         )
     }
+
+    @Test
+    fun statsVariantOptionsExcludeRoe() {
+        assertEquals(
+            listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4"),
+            com.example.clubpoker.ui.stats.STATS_VARIANT_OPTIONS,
+        )
+        assertFalse(
+            com.example.clubpoker.ui.stats.STATS_VARIANT_OPTIONS.any {
+                it.first.equals("roe", ignoreCase = true) || it.second.equals("roe", ignoreCase = true)
+            },
+        )
+    }
 }

@@ -53,6 +53,7 @@ class PokerWebSocketClient(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build(),
     private val defaultTokenProvider: (suspend (failedJwt: String?) -> String?)? = null,
+    private val deviceIdProvider: (() -> String?)? = null,
 ) {
     private val _connectionState = MutableStateFlow(WsConnectionState.DISCONNECTED)
     val connectionState: StateFlow<WsConnectionState> = _connectionState.asStateFlow()
@@ -327,7 +328,7 @@ class PokerWebSocketClient(
         if (closedByUser || openAttemptCounter.get() != attemptId) return
 
         val url = toWebSocketUrl(targetBaseUrl, targetTableId)
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("X-Platform", "android")
             .header("X-App-Platform", "android")
@@ -337,7 +338,12 @@ class PokerWebSocketClient(
                 "User-Agent",
                 "AceKicker-Android/${com.example.clubpoker.BuildConfig.VERSION_NAME} (${com.example.clubpoker.BuildConfig.VERSION_CODE})",
             )
-            .build()
+        (deviceIdProvider?.invoke() ?: PokerApiClient.currentDeviceId())
+            ?.trim()
+            ?.lowercase(java.util.Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { requestBuilder.header(PokerApiClient.HEADER_DEVICE_ID, it) }
+        val request = requestBuilder.build()
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -849,14 +855,15 @@ class TournamentLobbyWsClient(
         socket?.close(1000, "Reopening")
         if (closed || baseUrl.isBlank() || tournamentId <= 0L || authJwt.isBlank()) return
         val url = PokerWebSocketClient.toTournamentObserverUrl(baseUrl, tournamentId, inviteCode)
-        val req = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${authJwt.trim()}")
             .header("X-Platform", "android")
             .header("X-App-Platform", "android")
             .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
             .header("X-App-Build", com.example.clubpoker.BuildConfig.VERSION_CODE.toString())
-            .build()
+        PokerApiClient.currentDeviceId()?.let { reqBuilder.header(PokerApiClient.HEADER_DEVICE_ID, it) }
+        val req = reqBuilder.build()
         socket = okHttp.newWebSocket(
             req,
             object : WebSocketListener() {

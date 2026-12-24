@@ -77,6 +77,7 @@ data class GameplayDisplayPrefs(
     val hasSeenRealFeltGuide: Boolean = false,
     val showTableHud: Boolean = true,
     val showHandStrength: Boolean = true,
+    val tableScreenPrivacy: Boolean = false,
 )
 
 class UserPreferencesStore(private val prefs: SharedPreferences) {
@@ -99,6 +100,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         hasSeenRealFeltGuide = prefs.getBoolean(KEY_HAS_SEEN_REAL_FELT_GUIDE, false),
         showTableHud = prefs.getBoolean(KEY_SHOW_TABLE_HUD, true),
         showHandStrength = prefs.getBoolean(KEY_SHOW_HAND_STRENGTH, true),
+        tableScreenPrivacy = prefs.getBoolean(KEY_TABLE_SCREEN_PRIVACY, false),
     )
 
     fun setFourColorDeck(enabled: Boolean) {
@@ -163,6 +165,10 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
 
     fun setShowHandStrength(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SHOW_HAND_STRENGTH, enabled).apply()
+    }
+
+    fun setTableScreenPrivacy(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TABLE_SCREEN_PRIVACY, enabled).apply()
     }
 
     fun markRealFeltGuideSeen() {
@@ -251,6 +257,7 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_HAS_SEEN_REAL_FELT_GUIDE = "has_seen_real_felt_guide"
         private const val KEY_SHOW_TABLE_HUD = "show_table_hud"
         private const val KEY_SHOW_HAND_STRENGTH = "show_hand_strength"
+        const val KEY_TABLE_SCREEN_PRIVACY = "club_poker.prefs.table_screen_privacy"
         private const val KEY_BUYIN_PREF = "buyin_pref"
 
         private const val KEY_TBL_VARIANT = "tbl_variant"

@@ -3,6 +3,7 @@ package com.example.clubpoker.ui.table
 import com.example.clubpoker.data.userFriendlyMessage
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateColorAsState
@@ -277,6 +278,17 @@ fun TableScreen(
     }
 
     var displayPrefs by remember { mutableStateOf(effectivePrefs.loadDisplayPrefs()) }
+    androidx.compose.runtime.DisposableEffect(activity, displayPrefs.tableScreenPrivacy) {
+        val window = activity?.window
+        if (displayPrefs.tableScreenPrivacy) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
     val density = LocalDensity.current
     var settingsOpen by remember { mutableStateOf(false) }
     var floorControlsOpen by remember { mutableStateOf(false) }
@@ -1220,6 +1232,10 @@ fun TableScreen(
             onToggleHandStrength = { next ->
                 effectivePrefs.setShowHandStrength(next)
                 displayPrefs = displayPrefs.copy(showHandStrength = next)
+            },
+            onToggleScreenPrivacy = { next ->
+                effectivePrefs.setTableScreenPrivacy(next)
+                displayPrefs = displayPrefs.copy(tableScreenPrivacy = next)
             },
             statsEnabled = remoteConfig.stats.enabled,
             onToggleTableHud = { next ->
@@ -5522,6 +5538,7 @@ private fun TableSettingsBottomSheet(
     onToggleFourColor: (Boolean) -> Unit,
     onToggleBigBlinds: (Boolean) -> Unit,
     onToggleHandStrength: (Boolean) -> Unit = {},
+    onToggleScreenPrivacy: (Boolean) -> Unit = {},
     statsEnabled: Boolean = false,
     onToggleTableHud: (Boolean) -> Unit = {},
     onToggleSound: (Boolean) -> Unit,
@@ -5722,6 +5739,12 @@ private fun TableSettingsBottomSheet(
                 subtitle = "Display live hand rank above your cards",
                 checked = displayPrefs.showHandStrength,
                 onCheckedChange = onToggleHandStrength,
+            )
+            TableSettingSwitchRow(
+                title = "Screen Privacy (Block Screenshots)",
+                subtitle = "Block screenshots and screen recording at live tables",
+                checked = displayPrefs.tableScreenPrivacy,
+                onCheckedChange = onToggleScreenPrivacy,
             )
             if (statsEnabled) {
                 TableSettingSwitchRow(

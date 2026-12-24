@@ -83,6 +83,7 @@ class TableViewModel(
         scope = viewModelScope,
         okHttp = api.httpClient,
         defaultTokenProvider = wsTokenProvider,
+        deviceIdProvider = { api.deviceId() },
     )
 
     private val _uiState = MutableStateFlow(

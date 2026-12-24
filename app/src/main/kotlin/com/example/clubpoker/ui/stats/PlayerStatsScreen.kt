@@ -88,7 +88,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val FORMAT_OPTIONS = listOf("all" to "All", "cash" to "Cash", "tournament" to "Tournament")
-private val VARIANT_OPTIONS = listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4", "Roe" to "ROE")
+internal val STATS_VARIANT_OPTIONS = listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4")
 
 internal fun filterActiveStatsClubs(clubs: List<ClubSummary>): List<ClubSummary> =
     clubs.filter { it.isActive && it.clubId > 0L }.distinctBy { it.clubId }
@@ -341,14 +341,14 @@ fun PlayerStatsScreen(
                                             ),
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .height(24.dp)
-                                            .align(Alignment.CenterVertically)
-                                            .background(PokerColors.SurfaceElevated),
-                                    )
-                                    VARIANT_OPTIONS.forEach { (key, label) ->
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    STATS_VARIANT_OPTIONS.forEach { (key, label) ->
                                         FilterChip(
                                             selected = selectedVariant == key,
                                             onClick = { selectedVariant = key },

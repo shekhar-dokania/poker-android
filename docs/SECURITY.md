@@ -18,6 +18,13 @@ This document tracks the implemented client-side security controls for `poker-an
 | **P0 #5** | Google Play Data Safety Form Mapping | `docs/PLAY_DATA_SAFETY.md` | Code-verified Google Play Console Data Safety mapping covering collected vs. non-collected data types, Sentry `sendDefaultPii = false` + scrubber redaction, authenticated diagnostic report `user_id` linkage, HTTPS/WSS transport encryption, disabled backups, and in-app (`DELETE /v1/users/me`) + web (`https://acekicker.app/data-deletion`) account deletion paths. |
 | **P0 #8** | CI Secret Scanning (`gitleaks`) | `.github/workflows/ci.yml` | Dedicated `secret-scan` workflow job runs `gitleaks/gitleaks-action@v2` over full git history (`fetch-depth: 0`) on every push and pull request. |
 
+## Wave 2 Controls — Phase 1 (Implemented)
+
+| ID | Control | Location | Details |
+|---|---|---|---|
+| **SEC-27** | Screen Privacy Guard (`FLAG_SECURE` toggle) | `app/src/main/kotlin/com/example/clubpoker/data/UserPreferencesStore.kt`, `app/src/main/kotlin/com/example/clubpoker/ui/table/TableScreen.kt` | Opt-in `tableScreenPrivacy` preference (default `false`, persisted under `club_poker.prefs.table_screen_privacy`) exposed in Table Settings as **"Screen Privacy (Block Screenshots)"** next to `Show Hand Strength`. Live tables attach a `DisposableEffect(activity, displayPrefs.tableScreenPrivacy)` that toggles `WindowManager.LayoutParams.FLAG_SECURE` on the host `Activity` window and always clears `FLAG_SECURE` in `onDispose`. |
+| **SEC-27** | Install Device Header (`X-Device-Id`) | `app/src/main/kotlin/com/example/clubpoker/data/SessionStore.kt`, `PokerApiClient.kt`, `PokerWebSocketClient.kt`, `MainActivity.kt` | Generates and persists a random lowercased UUIDv4 install ID inside the existing `EncryptedSharedPreferences` store (`install_device_id`), without modifying `androidx.security:security-crypto`. Sent as `X-Device-Id` on all HTTP requests (`PokerApiClient` interceptor), Table WebSocket upgrades (`PokerWebSocketClient`), and Tournament Observer WebSocket upgrades (`TournamentLobbyWsClient`). Normal sign-out retains the install ID; account deletion (`DELETE /v1/users/me`) rotates it via `clearAndRotateDeviceId()`. |
+
 ## Verification
 
 Regression tests live in `app/src/test/kotlin/com/example/clubpoker/SecurityHardeningTest.kt` and `PlayBillingManagerTest.kt`:
@@ -27,9 +34,8 @@ Regression tests live in `app/src/test/kotlin/com/example/clubpoker/SecurityHard
 python3 scripts/lint_compliance_copy.py --repo android
 ```
 
-## Deferred to Wave 2
+## Remaining Wave 2 (Deferred)
 
-- **`FLAG_SECURE`:** Deferred so screenshots remain available during active manual QA testing.
 - **Google Play Integrity API:** Device/app attestation on high-value auth and table-join flows.
 - **SPKI TLS Certificate Pinning:** Pinning OkHttp REST/WS clients with backup pin rotation.
 - **Cold-Start Notification Nonce Persistence:** Replace in-memory per-process nonce with an Android Keystore-backed HMAC if cold-start notification extra routing after process death is required.

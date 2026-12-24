@@ -247,7 +247,7 @@ class PokerApiClient(
         .readTimeout(15, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            val req = chain.request().newBuilder()
+            val reqBuilder = chain.request().newBuilder()
                 .header("X-Platform", "android")
                 .header("X-App-Platform", "android")
                 .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
@@ -256,8 +256,8 @@ class PokerApiClient(
                     "User-Agent",
                     "AceKicker-Android/${com.example.clubpoker.BuildConfig.VERSION_NAME} (${com.example.clubpoker.BuildConfig.VERSION_CODE})",
                 )
-                .build()
-            chain.proceed(req)
+            currentDeviceId()?.let { reqBuilder.header(HEADER_DEVICE_ID, it) }
+            chain.proceed(reqBuilder.build())
         }
         .build(),
 ) {
@@ -271,6 +271,10 @@ class PokerApiClient(
     }
 
     fun sessionManagerOrNull(): AuthSessionManager? = sessionManager
+
+    fun deviceId(): String? =
+        sessionManager?.deviceId()?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            ?: currentDeviceId()
 
     fun normalizeAndValidateServerUrl(raw: String): Result<String> = runCatching {
         val trimmed = raw.trim().trimEnd('/')
@@ -1634,6 +1638,18 @@ class PokerApiClient(
     )
 
     companion object {
+        const val HEADER_DEVICE_ID = "X-Device-Id"
+
+        @Volatile
+        private var processDeviceIdProvider: (() -> String?)? = null
+
+        fun configureDeviceIdProvider(provider: (() -> String?)?) {
+            processDeviceIdProvider = provider
+        }
+
+        fun currentDeviceId(): String? =
+            processDeviceIdProvider?.invoke()?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+
         internal fun parseNotificationsResponse(raw: String): NotificationsResponse {
             val obj = MiniJson.parseObject(raw)
             val unread = obj.optIntOrNull("unread_count") ?: 0

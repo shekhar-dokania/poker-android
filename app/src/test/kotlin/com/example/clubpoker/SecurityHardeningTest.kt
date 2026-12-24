@@ -1,19 +1,23 @@
 package com.example.clubpoker
 
+import android.content.SharedPreferences
 import com.example.clubpoker.billing.deriveObfuscatedAccountId
 import com.example.clubpoker.data.CombinedLedgerPlayerRow
 import com.example.clubpoker.data.CombinedLedgerResponse
 import com.example.clubpoker.data.MaintenanceConfig
+import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.PokerWebSocketClient
 import com.example.clubpoker.data.RemoteConfig
 import com.example.clubpoker.data.RemoteQuickSeatConfig
 import com.example.clubpoker.data.RemoteStatsConfig
 import com.example.clubpoker.data.RemoteTournamentsConfig
 import com.example.clubpoker.data.SentryScrubber
+import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.TournamentEntryStatus
 import com.example.clubpoker.data.TournamentRankingRow
 import com.example.clubpoker.data.TournamentResultsResponse
 import com.example.clubpoker.data.TournamentStatus
+import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.escapeCsvCell
 import com.example.clubpoker.data.extractClubInviteCode
 import com.example.clubpoker.data.extractSharedHandId
@@ -363,5 +367,99 @@ class SecurityHardeningTest {
 
         // Ensure tagRemoteConfig never throws when Sentry SDK is uninitialized in unit tests
         SentryScrubber.tagRemoteConfig(mixedA)
+    }
+
+    // ---- SEC-27 Wave 2: Screen privacy toggle & X-Device-Id ----
+
+    @Test
+    fun tableScreenPrivacyDefaultsFalseAndRoundTrips() {
+        val prefs = SecurityTestSharedPreferences()
+        val store = UserPreferencesStore(prefs)
+
+        assertFalse(store.loadDisplayPrefs().tableScreenPrivacy)
+        assertFalse(prefs.contains(UserPreferencesStore.KEY_TABLE_SCREEN_PRIVACY))
+
+        store.setTableScreenPrivacy(true)
+        assertTrue(store.loadDisplayPrefs().tableScreenPrivacy)
+        assertTrue(prefs.getBoolean(UserPreferencesStore.KEY_TABLE_SCREEN_PRIVACY, false))
+
+        store.setTableScreenPrivacy(false)
+        assertFalse(store.loadDisplayPrefs().tableScreenPrivacy)
+    }
+
+    @Test
+    fun sessionStoreDeviceIdIsLowercaseUuidV4AndRotatesOnClear() {
+        val prefs = SecurityTestSharedPreferences()
+        val store = SessionStore(prefs)
+
+        val first = store.deviceId()
+        assertTrue(SessionStore.isValidUuidV4(first))
+        assertEquals(first.lowercase(java.util.Locale.ROOT), first)
+        assertEquals(first, store.deviceId())
+
+        // Normal auth clear keeps install device ID stable
+        store.clearAuth()
+        assertEquals(first, store.deviceId())
+
+        // Re-opening store reads the same persisted ID
+        val reloaded = SessionStore(prefs)
+        assertEquals(first, reloaded.deviceId())
+
+        // Account deletion rotation replaces it with a new valid lowercase UUIDv4
+        val rotated = store.clearAndRotateDeviceId()
+        assertTrue(SessionStore.isValidUuidV4(rotated))
+        assertEquals(rotated.lowercase(java.util.Locale.ROOT), rotated)
+        assertNotEquals(first, rotated)
+        assertEquals(rotated, store.deviceId())
+        assertEquals(rotated, SessionStore(prefs).deviceId())
+
+        // PokerApiClient helper returns the lowercased value
+        PokerApiClient.configureDeviceIdProvider { rotated.uppercase(java.util.Locale.ROOT) }
+        try {
+            assertEquals(rotated, PokerApiClient.currentDeviceId())
+        } finally {
+            PokerApiClient.configureDeviceIdProvider(null)
+        }
+    }
+
+    private class SecurityTestSharedPreferences : SharedPreferences {
+        private val data = mutableMapOf<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = HashMap(data)
+        override fun getString(key: String?, defValue: String?): String? = (data[key] as? String) ?: defValue
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? {
+            @Suppress("UNCHECKED_CAST")
+            return (data[key] as? Set<String>)?.toMutableSet() ?: defValues
+        }
+        override fun getInt(key: String?, defValue: Int): Int = (data[key] as? Int) ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = (data[key] as? Long) ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = (data[key] as? Float) ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = (data[key] as? Boolean) ?: defValue
+        override fun contains(key: String?): Boolean = data.containsKey(key)
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+            private val pending = mutableMapOf<String, Any?>()
+            private val removals = mutableSetOf<String>()
+            private var clearAll = false
+
+            override fun putString(key: String, value: String?) = apply { if (value == null) removals.add(key) else pending[key] = value }
+            override fun putStringSet(key: String, values: MutableSet<String>?) = apply { if (values == null) removals.add(key) else pending[key] = HashSet(values) }
+            override fun putInt(key: String, value: Int) = apply { pending[key] = value }
+            override fun putLong(key: String, value: Long) = apply { pending[key] = value }
+            override fun putFloat(key: String, value: Float) = apply { pending[key] = value }
+            override fun putBoolean(key: String, value: Boolean) = apply { pending[key] = value }
+            override fun remove(key: String) = apply { removals.add(key); pending.remove(key) }
+            override fun clear() = apply { clearAll = true; pending.clear(); removals.clear() }
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+            override fun apply() {
+                if (clearAll) data.clear()
+                removals.forEach { data.remove(it) }
+                data.putAll(pending)
+            }
+        }
     }
 }

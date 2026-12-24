@@ -58,6 +58,8 @@ class AuthSessionManager(
     fun currentAccessToken(): String? =
         currentSession().accessToken.trim().takeIf { it.isNotEmpty() }
 
+    fun deviceId(): String = sessionStore.deviceId()
+
     fun updateSession(session: UserSession) {
         synchronized(stateLock) {
             inFlightRefresh = null

@@ -469,7 +469,11 @@ private fun ClubPokerRoot(
 ) {
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
-    val sessionStore = remember { SessionStore(context.applicationContext) }
+    val sessionStore = remember {
+        SessionStore(context.applicationContext).also { store ->
+            PokerApiClient.configureDeviceIdProvider { store.deviceId() }
+        }
+    }
     val remoteConfigStore = remember {
         com.example.clubpoker.data.RemoteConfigStore(context.applicationContext)
     }
@@ -817,6 +821,7 @@ private fun ClubPokerRoot(
             lastPersistedTableInstanceId = null
             com.example.clubpoker.data.ScreenDataCache.clear()
             sessionStore.clearActiveTable(current.serverUrl)
+            sessionStore.clearAndRotateDeviceId()
             authSessionManager.clearSession()
             val nextSession = authSessionManager.currentSession()
             session = nextSession
