@@ -21,6 +21,7 @@ object ClubPokerPushManager {
     const val CHANNEL_CLUB_REQUESTS = "club_requests"
     const val CHANNEL_CLUB_UPDATES = "club_updates"
     const val CHANNEL_YOUR_TURN = "ace_kicker_your_turn"
+    const val CHANNEL_LIVE_TABLE = "ace_kicker_live_table"
 
     const val EXTRA_NOTIF_KIND = "notif_kind"
     const val EXTRA_NOTIF_CLUB_ID = "notif_club_id"
@@ -82,6 +83,16 @@ object ClubPokerPushManager {
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = "High-priority reminders when it is your turn to act while in the background"
+            },
+            NotificationChannel(
+                CHANNEL_LIVE_TABLE,
+                "Live Table Status",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Ongoing Live Update showing pot, stack, and turn timer while seated at a table"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
             },
         )
         channels.forEach { mgr.createNotificationChannel(it) }

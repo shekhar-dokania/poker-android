@@ -182,6 +182,7 @@ import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.WsConnectionState
 import com.example.clubpoker.data.WsDisconnectKind
 import com.example.clubpoker.domain.PokerHandEvaluator
+import com.example.clubpoker.notifications.TableLiveUpdateHelper
 import com.example.clubpoker.notifications.TurnAlertNotificationHelper
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.FloorCommand
@@ -289,6 +290,7 @@ fun TableScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (alertTableId > 0L) {
                 TurnAlertNotificationHelper.cancelTurnAlert(context, alertTableId)
+                TableLiveUpdateHelper.cancelLiveTableUpdate(context, alertTableId)
             }
         }
     }
@@ -323,6 +325,46 @@ fun TableScreen(
             if (!state.isHeroTurn || state.tableTerminated) {
                 lastAlertedTurnKey = null
             }
+        }
+    }
+
+    // Android 16 Live Update (status bar pill, Samsung Now Bar, and Lock Screen card)
+    val liveHeroSeat = state.heroSeat
+    val liveHeroToCall = if (liveHeroSeat != null) {
+        (state.currentBet - liveHeroSeat.streetBet).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+    val liveHeroStack = liveHeroSeat?.stack ?: 0L
+    androidx.compose.runtime.LaunchedEffect(
+        alertTableId,
+        liveHeroSeat != null,
+        state.tableTerminated,
+        state.isPaused,
+        state.isHeroTurn,
+        state.handId,
+        state.potTotal,
+        liveHeroToCall,
+        liveHeroStack,
+    ) {
+        if (alertTableId <= 0L) return@LaunchedEffect
+        if (liveHeroSeat != null && !state.tableTerminated) {
+            val remainingSeconds = ((state.turnRemainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+            TableLiveUpdateHelper.upsertLiveTableUpdate(
+                context = context,
+                tableId = alertTableId,
+                tableName = state.tableName,
+                blindsLabel = "${state.smallBlind}/${state.bigBlind}",
+                isHeroTurn = state.isHeroTurn,
+                isPaused = state.isPaused,
+                toCall = liveHeroToCall,
+                potChips = state.potTotal,
+                heroStack = liveHeroStack,
+                remainingSeconds = remainingSeconds,
+                handNumber = state.handId,
+            )
+        } else {
+            TableLiveUpdateHelper.cancelLiveTableUpdate(context, alertTableId)
         }
     }
 

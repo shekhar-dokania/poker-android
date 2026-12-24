@@ -1449,4 +1449,65 @@ class UiLogicAndValidationTest {
             com.example.clubpoker.data.resolveNotificationDeepLink("CLUB_GAME_REMINDER", clubId = 0L, tableId = null),
         )
     }
+
+    @Test
+    fun androidLiveUpdateCopyAndCompactChips() {
+        val callTurn = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "Friday NLH",
+            blindsLabel = "10/20",
+            isHeroTurn = true,
+            isPaused = false,
+            toCall = 40L,
+            potChips = 180L,
+            heroStack = 12_500L,
+            handNumber = 14L,
+        )
+        assertEquals("Your Turn \u2022 Friday NLH", callTurn.title)
+        assertEquals("Call 40 \u2022 Pot 180 \u2022 Stack 12.5K", callTurn.contentText)
+        assertEquals("10/20 \u2022 Hand #14", callTurn.subText)
+        assertEquals("TURN", callTurn.shortCriticalText)
+
+        val checkTurn = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "  ",
+            blindsLabel = "5/10",
+            isHeroTurn = true,
+            isPaused = false,
+            toCall = 0L,
+            potChips = 1_250_000L,
+            heroStack = 9_500L,
+            handNumber = 0L,
+        )
+        assertEquals("Your Turn \u2022 Ace Kicker Table", checkTurn.title)
+        assertEquals("Check or Bet \u2022 Pot 1.3M \u2022 Stack 9500", checkTurn.contentText)
+        assertEquals("5/10", checkTurn.subText)
+        assertEquals("TURN", checkTurn.shortCriticalText)
+
+        val waiting = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "PLO4 Night",
+            blindsLabel = "25/50",
+            isHeroTurn = false,
+            isPaused = false,
+            toCall = 0L,
+            potChips = 12_400L,
+            heroStack = 4_000L,
+            handNumber = 7L,
+        )
+        assertEquals("PLO4 Night \u2022 25/50", waiting.title)
+        assertEquals("Pot 12.4K \u2022 Stack 4000 \u2022 Play Chips", waiting.contentText)
+        assertEquals("12.4K", waiting.shortCriticalText)
+
+        val paused = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "PLO4 Night",
+            blindsLabel = "25/50",
+            isHeroTurn = true,
+            isPaused = true,
+            toCall = 100L,
+            potChips = 400L,
+            heroStack = 3_200L,
+            handNumber = 7L,
+        )
+        assertEquals("PLO4 Night \u2022 25/50", paused.title)
+        assertEquals("Table paused \u2022 Stack 3200", paused.contentText)
+        assertEquals("PAUSED", paused.shortCriticalText)
+    }
 }
