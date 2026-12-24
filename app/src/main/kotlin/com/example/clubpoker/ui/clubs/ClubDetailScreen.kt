@@ -143,6 +143,7 @@ fun ClubDetailScreen(
     }
     var busyScheduleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCreateScheduleSheet by remember { mutableStateOf(false) }
+    var editingSchedule by remember { mutableStateOf<ClubGameSchedule?>(null) }
     var creatingSchedule by remember { mutableStateOf(false) }
     var scheduleSubmitError by remember { mutableStateOf<String?>(null) }
     var launchPrefillSchedule by remember { mutableStateOf<ClubGameSchedule?>(null) }
@@ -697,6 +698,12 @@ fun ClubDetailScreen(
                                 canManage = club.isAdminOrManager,
                                 busyScheduleIds = busyScheduleIds,
                                 onScheduleGame = {
+                                    editingSchedule = null
+                                    scheduleSubmitError = null
+                                    showCreateScheduleSheet = true
+                                },
+                                onEdit = { schedule ->
+                                    editingSchedule = schedule
                                     scheduleSubmitError = null
                                     showCreateScheduleSheet = true
                                 },
@@ -1220,9 +1227,11 @@ fun ClubDetailScreen(
     }
 
     if (showCreateScheduleSheet && club.isAdminOrManager) {
+        val targetEdit = editingSchedule
         CreateClubScheduleSheet(
             clubId = club.clubId,
             clubName = clubName,
+            initialSchedule = targetEdit,
             isSubmitting = creatingSchedule,
             submitError = scheduleSubmitError,
             onClearSubmitError = { scheduleSubmitError = null },
@@ -1230,17 +1239,32 @@ fun ClubDetailScreen(
                 creatingSchedule = true
                 scheduleSubmitError = null
                 scope.launch {
-                    api.createClubSchedule(
-                        serverUrl = session.serverUrl,
-                        token = session.accessToken,
-                        clubId = club.clubId,
-                        request = req,
-                    ).onSuccess { created ->
-                        clubSchedules = (listOf(created) + clubSchedules).sortedBy { it.scheduledStartMs }
+                    val result = if (targetEdit != null) {
+                        api.updateClubSchedule(
+                            serverUrl = session.serverUrl,
+                            token = session.accessToken,
+                            clubId = club.clubId,
+                            scheduleId = targetEdit.id,
+                            request = req,
+                        )
+                    } else {
+                        api.createClubSchedule(
+                            serverUrl = session.serverUrl,
+                            token = session.accessToken,
+                            clubId = club.clubId,
+                            request = req,
+                        )
+                    }
+                    result.onSuccess { savedSched ->
+                        clubSchedules = (clubSchedules.filterNot { it.id == savedSched.id } + savedSched)
+                            .sortedBy { it.scheduledStartMs }
                         showCreateScheduleSheet = false
+                        editingSchedule = null
                         scheduleSubmitError = null
                     }.onFailure { err ->
-                        scheduleSubmitError = err.userFriendlyMessage("Failed to schedule game")
+                        scheduleSubmitError = err.userFriendlyMessage(
+                            if (targetEdit != null) "Failed to update scheduled game" else "Failed to schedule game",
+                        )
                     }
                     creatingSchedule = false
                 }
@@ -1248,6 +1272,7 @@ fun ClubDetailScreen(
             onDismiss = {
                 if (!creatingSchedule) {
                     showCreateScheduleSheet = false
+                    editingSchedule = null
                     scheduleSubmitError = null
                 }
             },

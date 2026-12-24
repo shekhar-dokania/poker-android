@@ -3582,6 +3582,35 @@ class PokerApiClient(
         parseResponse = { _, body -> parseCreateClubScheduleResponse(body).schedule },
     )
 
+    suspend fun updateClubSchedule(
+        serverUrl: String,
+        token: String,
+        clubId: Long,
+        scheduleId: Long,
+        request: CreateClubScheduleRequest,
+    ): Result<ClubGameSchedule> = executeAuthenticated(
+        baseUrl = serverUrl,
+        passedJwt = token,
+        buildRequest = { root, jwt ->
+            val fields = linkedMapOf<String, Any?>(
+                "title" to request.title.trim(),
+                "variant" to request.variant.trim().uppercase(Locale.US),
+                "small_blind" to request.smallBlind,
+                "big_blind" to request.bigBlind,
+                "max_seats" to request.maxSeats,
+                "scheduled_start_ms" to request.scheduledStartMs,
+                "recurrence" to request.recurrence.trim().lowercase(Locale.US),
+                "timezone" to request.timezone.trim(),
+            )
+            Request.Builder()
+                .url("$root/v1/clubs/$clubId/schedules/$scheduleId")
+                .header("Authorization", "Bearer $jwt")
+                .put(MiniJson.stringify(fields).toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body -> parseCreateClubScheduleResponse(body).schedule },
+    )
+
     suspend fun rsvpClubSchedule(
         serverUrl: String,
         token: String,

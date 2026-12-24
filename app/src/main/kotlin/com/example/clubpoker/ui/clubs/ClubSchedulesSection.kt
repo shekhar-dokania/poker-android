@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -111,6 +112,7 @@ internal fun UpcomingGamesSection(
     canManage: Boolean,
     busyScheduleIds: Set<Long>,
     onScheduleGame: () -> Unit,
+    onEdit: (ClubGameSchedule) -> Unit = {},
     onRsvp: (scheduleId: Long, status: String) -> Unit,
     onCancel: (scheduleId: Long) -> Unit,
     onLaunchTable: (ClubGameSchedule) -> Unit = {},
@@ -191,6 +193,7 @@ internal fun UpcomingGamesSection(
                 ClubScheduleCard(
                     schedule = schedule,
                     isBusy = schedule.id in busyScheduleIds,
+                    onEdit = { onEdit(schedule) },
                     onRsvp = { status -> onRsvp(schedule.id, status) },
                     onCancel = { onCancel(schedule.id) },
                     onLaunchTable = { onLaunchTable(schedule) },
@@ -204,6 +207,7 @@ internal fun UpcomingGamesSection(
 private fun ClubScheduleCard(
     schedule: ClubGameSchedule,
     isBusy: Boolean,
+    onEdit: () -> Unit = {},
     onRsvp: (String) -> Unit,
     onCancel: () -> Unit,
     onLaunchTable: () -> Unit,
@@ -430,6 +434,20 @@ private fun ClubScheduleCard(
                     }
                     if (schedule.canManage) {
                         IconButton(
+                            onClick = onEdit,
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("club_schedule_edit_${schedule.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit scheduled game",
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
                             onClick = { confirmCancel = true },
                             enabled = !isBusy,
                             modifier = Modifier
@@ -567,19 +585,22 @@ private fun RsvpPillButton(
 internal fun CreateClubScheduleSheet(
     clubId: Long,
     clubName: String,
+    initialSchedule: ClubGameSchedule? = null,
     isSubmitting: Boolean,
     submitError: String? = null,
     onClearSubmitError: () -> Unit = {},
     onSubmit: (CreateClubScheduleRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isEditing = initialSchedule != null
+    val sheetKey = initialSchedule?.id
     val context = LocalContext.current
     val userPrefs = remember(context) { UserPreferencesStore(context) }
     val saved = remember { userPrefs.loadTableCreationDefaults() }
     val lastUsedClubTz = remember(clubId) { userPrefs.getClubScheduleTimezone(clubId) }
     val deviceTz = remember { TimeZone.getDefault() }
-    var selectedTzId by remember(clubId) {
-        mutableStateOf(lastUsedClubTz ?: deviceTz.id)
+    var selectedTzId by remember(clubId, sheetKey) {
+        mutableStateOf(initialSchedule?.timezone ?: lastUsedClubTz ?: deviceTz.id)
     }
     var showTzPicker by remember { mutableStateOf(false) }
     val selectedTz = remember(selectedTzId) { resolveSafeTimeZone(selectedTzId) }
@@ -592,34 +613,40 @@ internal fun CreateClubScheduleSheet(
         keyboardController?.hide()
     }
 
-    val initialVariant = saved.variant.wireValue
-    val initialStartMs = remember(selectedTz.id) { defaultNextFridayNinePmMs(timeZone = selectedTz) }
+    val initialVariant = initialSchedule?.variant?.uppercase(Locale.US) ?: saved.variant.wireValue
+    val defaultSb = initialSchedule?.smallBlind?.coerceAtLeast(1L) ?: saved.smallBlind.coerceAtLeast(1L)
+    val defaultBb = initialSchedule?.bigBlind?.coerceAtLeast(defaultSb) ?: saved.bigBlind.coerceAtLeast(defaultSb)
+    val defaultSeats = initialSchedule?.maxSeats?.takeIf { it in 2..9 }
+        ?: if (saved.maxSeats in CLUB_SCHEDULE_SEAT_OPTIONS) saved.maxSeats else 9
+    val initialStartMs = remember(sheetKey, selectedTz.id) {
+        initialSchedule?.scheduledStartMs ?: defaultNextFridayNinePmMs(timeZone = selectedTz)
+    }
     val quickTimes = remember(selectedTz.id) { buildScheduleQuickTimeOptions(timeZone = selectedTz) }
 
-    var variant by remember { mutableStateOf(initialVariant) }
-    var maxSeats by remember {
-        mutableIntStateOf(if (saved.maxSeats in CLUB_SCHEDULE_SEAT_OPTIONS) saved.maxSeats else 9)
-    }
-    var smallBlind by remember { mutableLongStateOf(saved.smallBlind.coerceAtLeast(1L)) }
-    var bigBlind by remember { mutableLongStateOf(saved.bigBlind.coerceAtLeast(saved.smallBlind.coerceAtLeast(1L))) }
-    var customBlindsExpanded by remember {
+    var variant by remember(sheetKey) { mutableStateOf(initialVariant) }
+    var maxSeats by remember(sheetKey) { mutableIntStateOf(defaultSeats) }
+    var smallBlind by remember(sheetKey) { mutableLongStateOf(defaultSb) }
+    var bigBlind by remember(sheetKey) { mutableLongStateOf(defaultBb) }
+    var customBlindsExpanded by remember(sheetKey) {
         mutableStateOf(
-            CLUB_SCHEDULE_BLIND_PRESETS.none { (sb, bb) -> sb == saved.smallBlind && bb == saved.bigBlind },
+            CLUB_SCHEDULE_BLIND_PRESETS.none { (sb, bb) -> sb == defaultSb && bb == defaultBb },
         )
     }
-    var smallBlindText by remember { mutableStateOf(saved.smallBlind.coerceAtLeast(1L).toString()) }
-    var bigBlindText by remember {
-        mutableStateOf(saved.bigBlind.coerceAtLeast(saved.smallBlind.coerceAtLeast(1L)).toString())
+    var smallBlindText by remember(sheetKey) { mutableStateOf(defaultSb.toString()) }
+    var bigBlindText by remember(sheetKey) { mutableStateOf(defaultBb.toString()) }
+    var hasEditedBigBlind by remember(sheetKey) {
+        mutableStateOf(defaultBb != defaultSb * 2L)
     }
-    var hasEditedBigBlind by remember {
-        mutableStateOf(saved.bigBlind != saved.smallBlind * 2L)
+    var scheduledStartMs by remember(sheetKey) { mutableLongStateOf(initialStartMs) }
+    var title by remember(sheetKey) {
+        mutableStateOf(
+            initialSchedule?.title ?: formatAutoScheduleTitle(initialStartMs, initialVariant, timeZone = selectedTz),
+        )
     }
-    var scheduledStartMs by remember { mutableLongStateOf(initialStartMs) }
-    var title by remember { mutableStateOf(formatAutoScheduleTitle(initialStartMs, initialVariant, timeZone = selectedTz)) }
-    var hasEditedTitle by remember { mutableStateOf(false) }
-    var repeatWeekly by remember { mutableStateOf(false) }
-    var localError by remember { mutableStateOf<String?>(null) }
-    var dstWarningNote by remember { mutableStateOf<String?>(null) }
+    var hasEditedTitle by remember(sheetKey) { mutableStateOf(initialSchedule != null) }
+    var repeatWeekly by remember(sheetKey) { mutableStateOf(initialSchedule?.isWeekly == true) }
+    var localError by remember(sheetKey) { mutableStateOf<String?>(null) }
+    var dstWarningNote by remember(sheetKey) { mutableStateOf<String?>(null) }
 
     val clearErrors: () -> Unit = {
         localError = null
@@ -665,7 +692,7 @@ internal fun CreateClubScheduleSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Schedule Game",
+                    text = if (isEditing) "Edit Scheduled Game" else "Schedule Game",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = PokerColors.TextPrimary,
@@ -1138,7 +1165,12 @@ internal fun CreateClubScheduleSheet(
                     .testTag("club_schedule_submit_btn"),
             ) {
                 Text(
-                    text = if (isSubmitting) "Scheduling..." else "Schedule Game",
+                    text = when {
+                        isSubmitting && isEditing -> "Saving..."
+                        isSubmitting -> "Scheduling..."
+                        isEditing -> "Save Changes"
+                        else -> "Schedule Game"
+                    },
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                 )

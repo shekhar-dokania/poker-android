@@ -2021,4 +2021,30 @@ class UiLogicAndValidationTest {
         )
         assertEquals("Asia/Kolkata", withTz.timezone)
     }
+
+    @Test
+    fun editClubScheduleValidationAndRequestPayload() {
+        val futureMs = System.currentTimeMillis() + 3L * 3_600_000L
+        assertNull(
+            com.example.clubpoker.data.validateClubScheduleInput(
+                title = "Friday Late NLH",
+                smallBlind = 25L,
+                bigBlind = 50L,
+                maxSeats = 8,
+                scheduledStartMs = futureMs,
+            ),
+        )
+        val req = com.example.clubpoker.data.CreateClubScheduleRequest(
+            title = "Friday Late NLH",
+            variant = "PLO4",
+            smallBlind = 25L,
+            bigBlind = 50L,
+            maxSeats = 8,
+            scheduledStartMs = futureMs,
+            recurrence = "weekly",
+            timezone = "America/Los_Angeles",
+        )
+        assertEquals("America/Los_Angeles", req.timezone)
+        assertEquals("weekly", req.recurrence)
+    }
 }
