@@ -249,6 +249,7 @@ class PokerApiClient(
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("X-Platform", "android")
+                .header("X-App-Platform", "android")
                 .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
                 .header("X-App-Build", com.example.clubpoker.BuildConfig.VERSION_CODE.toString())
                 .header(
@@ -1677,6 +1678,33 @@ class PokerApiClient(
                 tableAlerts = obj.optBool("table_alerts", true),
                 mutedClubIds = obj.optLongList("muted_club_ids"),
             )
+
+        internal fun parseActiveTablesResponse(raw: String): List<ActiveTableSummary> {
+            val obj = MiniJson.parseObject(raw)
+            return obj.optObjList("tables").map { t ->
+                ActiveTableSummary(
+                    tableId = t.reqLong("table_id"),
+                    roomCode = t.optStringOrNull("room_code"),
+                    tableName = t.optStringOrNull("table_name") ?: "Table",
+                    variant = t.optStringOrNull("variant") ?: "Nlh",
+                    smallBlind = t.optLongOrNull("small_blind") ?: 10L,
+                    bigBlind = t.optLongOrNull("big_blind") ?: 20L,
+                    minBuyin = t.optLongOrNull("min_buyin") ?: 400L,
+                    maxBuyin = t.optLongOrNull("max_buyin") ?: 2000L,
+                    maxSeats = t.optIntOrNull("max_seats") ?: 6,
+                    seatedPlayers = t.optIntOrNull("seated_players") ?: 0,
+                    clubId = t.optLongOrNull("club_id"),
+                    clubName = t.optStringOrNull("club_name"),
+                    canTerminate = t.optBool("can_terminate", false),
+                    terminating = t.optBool("terminating", false),
+                    isHeroSeated = t.optBool("is_hero_seated", false),
+                    isHeroTurn = t.optBool("is_hero_turn", false),
+                    isQuickSeat = t.optBool("is_quick_seat", false),
+                    tournamentId = t.optLongOrNull("tournament_id"),
+                    tournamentName = t.optStringOrNull("tournament_name"),
+                )
+            }
+        }
     }
 
     private fun parseClubSummary(obj: Map<String, Any?>): ClubSummary = ClubSummary(
@@ -1897,32 +1925,7 @@ class PokerApiClient(
                     .get()
                     .build()
             },
-            parseResponse = { _, body ->
-                val obj = MiniJson.parseObject(body)
-                obj.optObjList("tables").map { t ->
-                    ActiveTableSummary(
-                        tableId = t.reqLong("table_id"),
-                        roomCode = t.optStringOrNull("room_code"),
-                        tableName = t.optStringOrNull("table_name") ?: "Table",
-                        variant = t.optStringOrNull("variant") ?: "Nlh",
-                        smallBlind = t.optLongOrNull("small_blind") ?: 10L,
-                        bigBlind = t.optLongOrNull("big_blind") ?: 20L,
-                        minBuyin = t.optLongOrNull("min_buyin") ?: 400L,
-                        maxBuyin = t.optLongOrNull("max_buyin") ?: 2000L,
-                        maxSeats = t.optIntOrNull("max_seats") ?: 6,
-                        seatedPlayers = t.optIntOrNull("seated_players") ?: 0,
-                        clubId = t.optLongOrNull("club_id"),
-                        clubName = t.optStringOrNull("club_name"),
-                        canTerminate = t.optBool("can_terminate", false),
-                        terminating = t.optBool("terminating", false),
-                        isHeroSeated = t.optBool("is_hero_seated", false),
-                        isHeroTurn = t.optBool("is_hero_turn", false),
-                        isQuickSeat = t.optBool("is_quick_seat", false),
-                        tournamentId = t.optLongOrNull("tournament_id"),
-                        tournamentName = t.optStringOrNull("tournament_name"),
-                    )
-                }
-            },
+            parseResponse = { _, body -> parseActiveTablesResponse(body) },
         )
 
     suspend fun getTableView(

@@ -482,6 +482,9 @@ private fun ClubPokerRoot(
     var session by remember { mutableStateOf(authSessionManager.currentSession()) }
     remember(session.serverUrl) { remoteConfigStore.loadForServer(session.serverUrl) }
     val remoteConfig by remoteConfigStore.config.collectAsStateWithLifecycle()
+    LaunchedEffect(remoteConfig) {
+        com.example.clubpoker.data.SentryScrubber.tagRemoteConfig(remoteConfig)
+    }
     var softUpdateDismissedBuild by remember { mutableStateOf(0) }
     var recentCodes by remember { mutableStateOf(sessionStore.recentRoomCodes(session.serverUrl)) }
     var recentTables by remember { mutableStateOf(sessionStore.recentTableIds(session.serverUrl)) }
@@ -583,7 +586,8 @@ private fun ClubPokerRoot(
     }
 
     LaunchedEffect(session.serverUrl) {
-        remoteConfigStore.refresh(api, session.serverUrl, force = false)
+        val updated = remoteConfigStore.refresh(api, session.serverUrl, force = false)
+        com.example.clubpoker.data.SentryScrubber.tagRemoteConfig(updated)
     }
 
     val appLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -591,7 +595,8 @@ private fun ClubPokerRoot(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 appScope.launch {
-                    remoteConfigStore.refresh(api, session.serverUrl, force = false)
+                    val updated = remoteConfigStore.refresh(api, session.serverUrl, force = false)
+                    com.example.clubpoker.data.SentryScrubber.tagRemoteConfig(updated)
                 }
             }
         }

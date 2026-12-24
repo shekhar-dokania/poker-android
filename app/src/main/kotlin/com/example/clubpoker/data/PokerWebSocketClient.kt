@@ -330,6 +330,7 @@ class PokerWebSocketClient(
         val request = Request.Builder()
             .url(url)
             .header("X-Platform", "android")
+            .header("X-App-Platform", "android")
             .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
             .header("X-App-Build", com.example.clubpoker.BuildConfig.VERSION_CODE.toString())
             .header(
@@ -852,6 +853,9 @@ class TournamentLobbyWsClient(
             .url(url)
             .header("Authorization", "Bearer ${authJwt.trim()}")
             .header("X-Platform", "android")
+            .header("X-App-Platform", "android")
+            .header("X-App-Version", com.example.clubpoker.BuildConfig.VERSION_NAME)
+            .header("X-App-Build", com.example.clubpoker.BuildConfig.VERSION_CODE.toString())
             .build()
         socket = okHttp.newWebSocket(
             req,

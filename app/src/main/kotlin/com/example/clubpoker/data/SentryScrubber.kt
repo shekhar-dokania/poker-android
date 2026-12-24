@@ -1,6 +1,7 @@
 package com.example.clubpoker.data
 
 import io.sentry.Breadcrumb
+import io.sentry.Sentry
 import io.sentry.SentryEvent
 import io.sentry.protocol.Request
 import java.util.Locale
@@ -195,5 +196,22 @@ object SentryScrubber {
             user.username = null
         }
         return event
+    }
+
+    fun remoteConfigTags(config: RemoteConfig): Map<String, String> = linkedMapOf(
+        "rc_tournaments" to config.tournaments.enabled.toString(),
+        "rc_stats" to config.stats.enabled.toString(),
+        "rc_opponent_hud" to config.stats.opponentHudEnabled.toString(),
+        "rc_quick_seat" to config.quickSeat.enabled.toString(),
+        "rc_maintenance" to config.maintenance.enabled.toString(),
+    )
+
+    fun tagRemoteConfig(config: RemoteConfig) {
+        val tags = remoteConfigTags(config)
+        runCatching {
+            for ((key, value) in tags) {
+                Sentry.setTag(key, value)
+            }
+        }
     }
 }

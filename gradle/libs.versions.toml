@@ -19,6 +19,7 @@ googleid = "1.1.1"
 billing = "8.0.0"
 firebaseMessaging = "24.1.0"
 securityCrypto = "1.1.0-alpha06"
+sentryAndroid = "7.20.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -50,6 +51,7 @@ googleid = { module = "com.google.android.libraries.identity.googleid:googleid",
 play-billing-ktx = { module = "com.android.billingclient:billing-ktx", version.ref = "billing" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 androidx-security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
+sentry-android = { module = "io.sentry:sentry-android", version.ref = "sentryAndroid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

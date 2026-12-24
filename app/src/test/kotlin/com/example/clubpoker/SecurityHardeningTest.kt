@@ -3,7 +3,12 @@ package com.example.clubpoker
 import com.example.clubpoker.billing.deriveObfuscatedAccountId
 import com.example.clubpoker.data.CombinedLedgerPlayerRow
 import com.example.clubpoker.data.CombinedLedgerResponse
+import com.example.clubpoker.data.MaintenanceConfig
 import com.example.clubpoker.data.PokerWebSocketClient
+import com.example.clubpoker.data.RemoteConfig
+import com.example.clubpoker.data.RemoteQuickSeatConfig
+import com.example.clubpoker.data.RemoteStatsConfig
+import com.example.clubpoker.data.RemoteTournamentsConfig
 import com.example.clubpoker.data.SentryScrubber
 import com.example.clubpoker.data.TournamentEntryStatus
 import com.example.clubpoker.data.TournamentRankingRow
@@ -316,5 +321,47 @@ class SecurityHardeningTest {
         assertEquals("ABCD2345", extractClubInviteCode("https://staging.acekicker.app/join/ABCD2345", allowStaging = true, allowLocalHttp = false))
         assertNull(extractTableRoomCode("http://127.0.0.1:8443/t/ROOM99", allowStaging = false, allowLocalHttp = false))
         assertEquals("ROOM99", extractTableRoomCode("http://127.0.0.1:8443/t/ROOM99", allowStaging = false, allowLocalHttp = true))
+    }
+
+    // ---- P1 #11: Sentry Remote Config tags ----
+
+    @Test
+    fun sentryRemoteConfigTagsIncludeAllFiveFlagsForMixedStates() {
+        val mixedA = RemoteConfig(
+            tournaments = RemoteTournamentsConfig(enabled = true),
+            stats = RemoteStatsConfig(enabled = false, opponentHudEnabled = true),
+            quickSeat = RemoteQuickSeatConfig(enabled = false),
+            maintenance = MaintenanceConfig(enabled = true),
+        )
+        assertEquals(
+            mapOf(
+                "rc_tournaments" to "true",
+                "rc_stats" to "false",
+                "rc_opponent_hud" to "true",
+                "rc_quick_seat" to "false",
+                "rc_maintenance" to "true",
+            ),
+            SentryScrubber.remoteConfigTags(mixedA),
+        )
+
+        val mixedB = RemoteConfig(
+            tournaments = RemoteTournamentsConfig(enabled = false),
+            stats = RemoteStatsConfig(enabled = true, opponentHudEnabled = false),
+            quickSeat = RemoteQuickSeatConfig(enabled = true),
+            maintenance = MaintenanceConfig(enabled = false),
+        )
+        assertEquals(
+            mapOf(
+                "rc_tournaments" to "false",
+                "rc_stats" to "true",
+                "rc_opponent_hud" to "false",
+                "rc_quick_seat" to "true",
+                "rc_maintenance" to "false",
+            ),
+            SentryScrubber.remoteConfigTags(mixedB),
+        )
+
+        // Ensure tagRemoteConfig never throws when Sentry SDK is uninitialized in unit tests
+        SentryScrubber.tagRemoteConfig(mixedA)
     }
 }

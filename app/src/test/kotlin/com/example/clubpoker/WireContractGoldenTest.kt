@@ -5,6 +5,7 @@ import com.example.clubpoker.data.BountyMode
 import com.example.clubpoker.data.MiniJson
 import com.example.clubpoker.data.PayoutScheme
 import com.example.clubpoker.data.PokerApiClient
+import com.example.clubpoker.data.RemoteConfig
 import com.example.clubpoker.data.TournamentEntryMode
 import com.example.clubpoker.data.TournamentEntryStatus
 import com.example.clubpoker.data.TournamentStartMode
@@ -417,9 +418,9 @@ class WireContractGoldenTest {
         assertTrue(cfg.maintenance.allowActiveTables)
 
         assertEquals(1, cfg.android.minSupportedBuild)
-        assertEquals(38, cfg.android.recommendedBuild)
+        assertEquals(41, cfg.android.recommendedBuild)
         assertEquals("1.0.37", cfg.android.minSupportedVersion)
-        assertEquals("1.0.37", cfg.android.latestVersion)
+        assertEquals("1.0.40", cfg.android.latestVersion)
         assertEquals("https://acekicker.app", cfg.urls.shareWebBaseUrl)
         assertEquals(3, cfg.billing.packs.size)
 
@@ -678,5 +679,214 @@ class WireContractGoldenTest {
         assertEquals(1100L, fin.winnerBountiesWonChips)
         assertEquals(13500L, fin.prizePoolChips)
         assertEquals(18, fin.totalEntries)
+    }
+
+    // =========================================================================
+    // 5. Mixed-Version N-1 / N+1 JSON Compatibility Tests (P1 #10)
+    // =========================================================================
+
+    @Test
+    fun remoteConfigDecodesOlderNMinus1AndNewerNPlus1Payloads() {
+        // N-1: minimal payload missing optional feature sections and fields
+        val nMinus1 = """{"schema_version": 1}"""
+        val oldCfg = parseRemoteConfig(nMinus1)
+        assertNotNull(oldCfg)
+        oldCfg!!
+        val defaults = RemoteConfig.DEFAULT
+        assertEquals(defaults.configVersion, oldCfg.configVersion)
+        assertEquals(defaults.ttlSecs, oldCfg.ttlSecs)
+        assertEquals(defaults.maintenance.enabled, oldCfg.maintenance.enabled)
+        assertEquals(defaults.quickSeat.enabled, oldCfg.quickSeat.enabled)
+        assertEquals(defaults.tables.clubPoolEnabled, oldCfg.tables.clubPoolEnabled)
+        assertEquals(defaults.tournaments.enabled, oldCfg.tournaments.enabled)
+        assertEquals(defaults.stats.enabled, oldCfg.stats.enabled)
+        assertEquals(defaults.stats.opponentHudEnabled, oldCfg.stats.opponentHudEnabled)
+        assertEquals(defaults.limits.ws.heartbeatIntervalMs, oldCfg.limits.ws.heartbeatIntervalMs)
+
+        // N+1: golden payload augmented with unknown top-level and nested extra fields
+        val root = MiniJson.parseObject(readGoldenText("json/remote_config_default.json")).toMutableMap()
+        root["future_flag"] = true
+        root["future_section"] = mapOf("nested" to listOf(1, 2, 3), "label" to "v2")
+        val statsObj = (root["stats"] as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
+        statsObj["future_stats_metric"] = "enabled"
+        root["stats"] = statsObj
+        val tournObj = (root["tournaments"] as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
+        tournObj["future_scheduler_mode"] = "turbo_v2"
+        root["tournaments"] = tournObj
+
+        val newCfg = parseRemoteConfig(MiniJson.stringify(root))
+        assertNotNull(newCfg)
+        newCfg!!
+        assertEquals(1, newCfg.schemaVersion)
+        assertEquals(1L, newCfg.configVersion)
+        assertFalse(newCfg.stats.enabled)
+        assertTrue(newCfg.stats.opponentHudEnabled)
+        assertFalse(newCfg.tournaments.enabled)
+        assertEquals(90, newCfg.tournaments.maxPlayers)
+    }
+
+    @Test
+    fun tournamentLobbyDecodesOlderNMinus1AndNewerNPlus1Payloads() {
+        // N-1: minimal payload missing optional blocks & arrays
+        val nMinus1 = """{"id": 99, "name": "Legacy Sit & Go", "status": "registering"}"""
+        val oldLobby = parseTournamentLobbyResponse(nMinus1)
+        assertEquals(99L, oldLobby.id)
+        assertEquals(0L, oldLobby.clubId)
+        assertEquals("Legacy Sit & Go", oldLobby.name)
+        assertEquals(TournamentStatus.REGISTERING, oldLobby.status)
+        assertFalse(oldLobby.isDirector)
+        assertFalse(oldLobby.lateRegClosed)
+        assertNull(oldLobby.nextBlinds)
+        assertNull(oldLobby.clubPoolChips)
+        assertNull(oldLobby.totalBuyinCollected)
+        assertTrue(oldLobby.blindLevels.isEmpty())
+        assertTrue(oldLobby.standings.isEmpty())
+        assertTrue(oldLobby.tables.isEmpty())
+        assertTrue(oldLobby.events.isEmpty())
+        assertTrue(oldLobby.currentBlinds.bigBlindAnte)
+        assertFalse(oldLobby.currentBlinds.isBreak)
+
+        // N+1: golden member payload augmented with unknown extra fields
+        val root = MiniJson.parseObject(readGoldenText("json/tournament_lobby_member.json")).toMutableMap()
+        root["future_satellite_id"] = 4242L
+        root["future_metadata"] = mapOf("theme" to "neon", "tiers" to listOf("gold", "platinum"))
+        val cfgObj = (root["config"] as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
+        cfgObj["future_dynamic_clock"] = true
+        root["config"] = cfgObj
+        val curBlinds = (root["current_blinds"] as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
+        curBlinds["future_button_ante"] = 25L
+        root["current_blinds"] = curBlinds
+
+        val newLobby = parseTournamentLobbyResponse(MiniJson.stringify(root))
+        assertEquals(1L, newLobby.id)
+        assertEquals("Friday Night PKO Championship", newLobby.name)
+        assertEquals(TournamentStatus.REGISTERING, newLobby.status)
+        assertFalse(newLobby.isDirector)
+        assertNull(newLobby.clubPoolChips)
+        assertEquals(750L, newLobby.prizePoolChips)
+    }
+
+    @Test
+    fun myStatsResponseDecodesOlderNMinus1AndNewerNPlus1Payloads() {
+        // N-1: minimal payload missing optional sections
+        val nMinus1 = MiniJson.parseObject("""{"user_id": 505}""")
+        val oldStats = parseMyStatsResponse(nMinus1)
+        assertEquals(505L, oldStats.userId)
+        assertEquals("global_self", oldStats.scopeKind)
+        assertNull(oldStats.clubId)
+        assertEquals("all", oldStats.variant)
+        assertEquals("all", oldStats.format)
+        assertFalse(oldStats.isPro)
+        assertTrue(oldStats.proLocked)
+        assertEquals(0L, oldStats.handsDealt)
+        assertEquals("low", oldStats.sampleConfidence)
+        assertEquals("unknown", oldStats.archetype.key)
+        assertNull(oldStats.advanced)
+        assertTrue(oldStats.byPosition.isEmpty())
+        assertTrue(oldStats.byStack.isEmpty())
+        assertNull(oldStats.sizing)
+        assertNull(oldStats.profitSplit)
+        assertTrue(oldStats.leaks.isEmpty())
+        assertTrue(oldStats.showdowns.isEmpty())
+
+        // N+1: golden pro payload augmented with unknown extra fields
+        val root = MiniJson.parseObject(readGoldenText("json/stats_me_pro.json")).toMutableMap()
+        root["future_ai_coach"] = mapOf("enabled" to true, "version" to 2)
+        val basicsObj = (root["basics"] as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
+        basicsObj["future_vpip_trend"] = 1.25
+        root["basics"] = basicsObj
+        val tourneyObj = (root["tournament_career"] as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
+        tourneyObj["future_final_tables"] = 3
+        root["tournament_career"] = tourneyObj
+
+        val newStats = parseMyStatsResponse(root)
+        assertEquals(101L, newStats.userId)
+        assertTrue(newStats.isPro)
+        assertFalse(newStats.proLocked)
+        assertEquals(40L, newStats.handsDealt)
+        assertNotNull(newStats.advanced)
+        assertEquals(7, newStats.showdowns.size)
+    }
+
+    @Test
+    fun activeTableSummaryDecodesOlderNMinus1AndNewerNPlus1Payloads() {
+        // N-1: minimal table entry with missing optional fields
+        val nMinus1 = """{"tables": [{"table_id": 77}]}"""
+        val oldList = PokerApiClient.parseActiveTablesResponse(nMinus1)
+        assertEquals(1, oldList.size)
+        val oldTable = oldList[0]
+        assertEquals(77L, oldTable.tableId)
+        assertNull(oldTable.roomCode)
+        assertEquals("Table", oldTable.tableName)
+        assertEquals("Nlh", oldTable.variant)
+        assertEquals(10L, oldTable.smallBlind)
+        assertEquals(20L, oldTable.bigBlind)
+        assertEquals(400L, oldTable.minBuyin)
+        assertEquals(2000L, oldTable.maxBuyin)
+        assertEquals(6, oldTable.maxSeats)
+        assertEquals(0, oldTable.seatedPlayers)
+        assertNull(oldTable.clubId)
+        assertNull(oldTable.clubName)
+        assertFalse(oldTable.canTerminate)
+        assertFalse(oldTable.terminating)
+        assertFalse(oldTable.isHeroSeated)
+        assertFalse(oldTable.isHeroTurn)
+        assertFalse(oldTable.isQuickSeat)
+        assertNull(oldTable.tournamentId)
+        assertNull(oldTable.tournamentName)
+
+        // N+1: full entry with unknown extra root and table fields
+        val nPlus1 = """
+            {
+              "future_cursor": "abc123",
+              "tables": [
+                {
+                  "table_id": 88,
+                  "room_code": "KICK88",
+                  "table_name": "Weekend PLO",
+                  "variant": "PLO4",
+                  "small_blind": 25,
+                  "big_blind": 50,
+                  "min_buyin": 1000,
+                  "max_buyin": 5000,
+                  "max_seats": 9,
+                  "seated_players": 5,
+                  "club_id": 7,
+                  "club_name": "Ace Club",
+                  "can_terminate": true,
+                  "terminating": false,
+                  "is_hero_seated": true,
+                  "is_hero_turn": true,
+                  "is_quick_seat": false,
+                  "tournament_id": 42,
+                  "tournament_name": "Sunday Cup",
+                  "future_theme_id": "emerald_v2",
+                  "future_badges": ["hot", "deep"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val newList = PokerApiClient.parseActiveTablesResponse(nPlus1)
+        assertEquals(1, newList.size)
+        val newTable = newList[0]
+        assertEquals(88L, newTable.tableId)
+        assertEquals("KICK88", newTable.roomCode)
+        assertEquals("Weekend PLO", newTable.tableName)
+        assertEquals("PLO4", newTable.variant)
+        assertEquals(25L, newTable.smallBlind)
+        assertEquals(50L, newTable.bigBlind)
+        assertEquals(1000L, newTable.minBuyin)
+        assertEquals(5000L, newTable.maxBuyin)
+        assertEquals(9, newTable.maxSeats)
+        assertEquals(5, newTable.seatedPlayers)
+        assertEquals(7L, newTable.clubId)
+        assertEquals("Ace Club", newTable.clubName)
+        assertTrue(newTable.canTerminate)
+        assertFalse(newTable.terminating)
+        assertTrue(newTable.isHeroSeated)
+        assertTrue(newTable.isHeroTurn)
+        assertFalse(newTable.isQuickSeat)
+        assertEquals(42L, newTable.tournamentId)
+        assertEquals("Sunday Cup", newTable.tournamentName)
     }
 }

@@ -215,5 +215,5 @@ dependencies {
   implementation(libs.androidx.security.crypto)
 
   // Sentry crash, error, and breadcrumb telemetry
-  implementation("io.sentry:sentry-android:7.20.1")
+  implementation(libs.sentry.android)
 }
