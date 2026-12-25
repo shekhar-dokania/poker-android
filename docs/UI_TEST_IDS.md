@@ -5,7 +5,7 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 ## Android Maestro Wiring
 
 - Root window: `ClubPokerRoot` in [MainActivity.kt](../app/src/main/kotlin/com/example/clubpoker/MainActivity.kt) enables `Modifier.semantics { testTagsAsResourceId = true }`.
-- Separate dialog/sheet windows: Compose `AlertDialog` and `ModalBottomSheet` render in dedicated dialog windows and do not inherit semantics from the Activity root. Each instrumented dialog/sheet root (`AuthScreen` age gate dialog, `LobbyScreen` join dialog, `NotificationsSheet`, `StatsProPaywallSheet`, `BuyInBottomSheet`) also applies `Modifier.semantics { testTagsAsResourceId = true }`.
+- Separate dialog/sheet windows: Compose `AlertDialog` and `ModalBottomSheet` render in dedicated dialog windows and do not inherit semantics from the Activity root. Each instrumented dialog/sheet root (`AuthScreen` age gate dialog, `BiometricLockOverlay`, `LobbyScreen` join dialog, `NotificationsSheet`, `StatsProPaywallSheet`, `BuyInBottomSheet`) also applies `Modifier.semantics { testTagsAsResourceId = true }`.
 - Debug server override: In `BuildConfig.DEBUG` builds only, `MainActivity` accepts `--es e2e_server_url <http|https URL>` via `onCreate` and `onNewIntent` (validated via `sanitizeE2eServerUrl`) before rendering.
 - Application ID: `com.shekhardokania.clubpoker` (activity component: `com.shekhardokania.clubpoker/com.example.clubpoker.MainActivity`).
 
@@ -17,14 +17,14 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 
 | Category | Canonical IDs | Implemented (Android) | iOS-pending / N/A (Android) |
 | --- | ---: | ---: | ---: |
-| Auth | 13 | 12 | 1 |
+| Auth | 18 | 17 | 1 |
 | Lobby / Nav | 11 | 8 | 3 |
 | Table | 27 | 27 | 0 |
 | Tournament | 6 | 5 | 1 |
 | Stats & Billing | 5 | 5 | 0 |
 | Notifications | 4 | 4 | 0 |
 | Screen States | 8 | 8 | 0 |
-| **Total** | **74** | **69** | **5** |
+| **Total** | **79** | **74** | **5** |
 
 ## Auth
 
@@ -43,6 +43,11 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 | `auth_phone_otp_input` | Implemented | `ui/auth/PhoneAuthCard.kt` (`OutlinedTextField` Verification Code) | Shown in `ENTER_CODE` step (`ContentType.SmsOtpCode`). |
 | `auth_phone_verify_btn` | Implemented | `ui/auth/PhoneAuthCard.kt` (`PokerPrimaryButton` "Verify & Sign In") | Verifies OTP via `POST /v1/auth/phone/verify`. |
 | `auth_phone_resend_btn` | Implemented | `ui/auth/PhoneAuthCard.kt` (`TextButton` "Resend Code" / countdown) | Driven by `SystemClock.elapsedRealtime()` deadline so app-switching does not stall timer. |
+| `biometric_lock_overlay` | Implemented | `ui/auth/BiometricLockOverlay.kt` (full-screen `Dialog` root `Box`) | Non-dismissible `Dialog` (`testTagsAsResourceId = true`) covering app while session is locked. |
+| `biometric_unlock_btn` | Implemented | `ui/auth/BiometricLockOverlay.kt` (`PokerPrimaryButton` / `PokerSecondaryButton`) | Retries native biometric/passcode prompt (`Unlock` / `Try Again` / `Verifying…`). |
+| `biometric_settings_btn` | Implemented | `ui/auth/BiometricLockOverlay.kt` (`PokerPrimaryButton` "Open Settings") | Shown only in `DEVICE_UNSECURED` state to open system security/biometric settings. |
+| `biometric_signout_btn` | Implemented | `ui/auth/BiometricLockOverlay.kt` (`PokerSecondaryButton` "Sign Out") | Signs out cleanly back to `AuthScreen`. |
+| `biometric_lock_error` | Implemented | `ui/auth/BiometricLockOverlay.kt` (error banner `Text`) | Shown when `BiometricLockState.errorMessage` is non-blank. |
 
 ## Lobby / Navigation
 

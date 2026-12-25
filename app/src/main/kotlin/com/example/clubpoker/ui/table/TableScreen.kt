@@ -415,6 +415,20 @@ fun TableScreen(
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    val isBiometricLocked = com.example.clubpoker.ui.auth.LocalBiometricLocked.current
+    val keepTableScreenAwake = shouldKeepTableScreenAwake(
+        tableTerminated = state.tableTerminated,
+        takenOverByOtherDevice = state.takenOverByOtherDevice,
+        hasTableLoadError = state.tableLoadError != null,
+        biometricLocked = isBiometricLocked,
+    )
+    androidx.compose.runtime.DisposableEffect(hostView, keepTableScreenAwake) {
+        hostView.keepScreenOn = keepTableScreenAwake
+        onDispose {
+            hostView.keepScreenOn = false
+        }
+    }
     val density = LocalDensity.current
     var settingsOpen by remember { mutableStateOf(false) }
     var floorControlsOpen by remember { mutableStateOf(false) }

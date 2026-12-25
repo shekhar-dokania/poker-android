@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -127,8 +129,14 @@ import com.example.clubpoker.data.optStringOrNull
 import com.example.clubpoker.data.resolveNotificationDeepLink
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.notifications.ClubPokerPushManager
+import com.example.clubpoker.ui.auth.AndroidBiometricAuthenticator
 import com.example.clubpoker.ui.auth.AuthScreen
+import com.example.clubpoker.ui.auth.BiometricLockBackdrop
+import com.example.clubpoker.ui.auth.BiometricLockController
+import com.example.clubpoker.ui.auth.BiometricLockOverlay
+import com.example.clubpoker.ui.auth.BiometricLockViewModel
 import com.example.clubpoker.ui.auth.SocialAuthCallbackBus
+import com.example.clubpoker.ui.auth.openDeviceSecuritySettings
 import com.example.clubpoker.ui.billing.BillingRunwayScreen
 import com.example.clubpoker.ui.clubs.ClubDetailScreen
 import com.example.clubpoker.ui.clubs.ClubLedgerScreen
@@ -324,7 +332,7 @@ private val AppRouteListSaver: Saver<List<AppRoute>, List<String>> = Saver(
     },
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private var pendingInviteCodeState = mutableStateOf<String?>(null)
     private var pendingTableCodeState = mutableStateOf<String?>(null)
     private var pendingTournamentCodeState = mutableStateOf<String?>(null)
@@ -334,11 +342,35 @@ class MainActivity : ComponentActivity() {
     private var pendingNotifLinkState = mutableStateOf<NotificationDeepLinkTarget?>(null)
     private var pendingNotifIdState = mutableStateOf<Long?>(null)
     private var pendingE2eServerUrlState = mutableStateOf<String?>(null)
+    private var biometricAuthenticator: AndroidBiometricAuthenticator? = null
+    private var lockControllerRef: BiometricLockController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ClubPokerPushManager.ensureNotificationChannels(this)
         handleIncomingIntent(intent)
+        val initialAuthenticated = SessionStore(applicationContext).load().let { it.isSignedIn && it.ageVerified }
+        val authenticator = AndroidBiometricAuthenticator(this)
+        biometricAuthenticator = authenticator
+        val lockViewModel = ViewModelProvider(
+            this,
+            BiometricLockViewModel.factory(
+                authenticator = authenticator,
+                initialAuthenticated = initialAuthenticated,
+            ),
+        )[BiometricLockViewModel::class.java]
+        val lockController = lockViewModel.controller
+        lockController.bindAuthenticator(authenticator)
+        lockControllerRef = lockController
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> lockController.onAppForegrounded()
+                    Lifecycle.Event.ON_STOP -> lockController.onAppBackgrounded()
+                    else -> Unit
+                }
+            },
+        )
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -346,33 +378,67 @@ class MainActivity : ComponentActivity() {
         setContent {
             ClubPokerTheme {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
+                val lockState by lockController.state.collectAsStateWithLifecycle()
+                val isBiometricBlocking = lockState.isBlocking
+                var onTriggerSignOut by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+                LaunchedEffect(showSplash) {
+                    lockController.setSplashVisible(showSplash)
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
-                    ClubPokerRoot(
-                        pendingInviteCode = pendingInviteCodeState.value,
-                        onConsumeInviteCode = { pendingInviteCodeState.value = null },
-                        pendingTableCode = pendingTableCodeState.value,
-                        onConsumeTableCode = { pendingTableCodeState.value = null },
-                        pendingTournamentCode = pendingTournamentCodeState.value,
-                        onConsumeTournamentCode = { pendingTournamentCodeState.value = null },
-                        pendingGameScheduleCode = pendingGameScheduleCodeState.value,
-                        onConsumeGameScheduleCode = { pendingGameScheduleCodeState.value = null },
-                        pendingHandReplayId = pendingHandReplayIdState.value,
-                        onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
-                        pendingHandShareSlug = pendingHandShareSlugState.value,
-                        onConsumeHandShareSlug = { pendingHandShareSlugState.value = null },
-                        pendingNotifLink = pendingNotifLinkState.value,
-                        onConsumeNotifLink = { pendingNotifLinkState.value = null },
-                        pendingNotifId = pendingNotifIdState.value,
-                        onConsumeNotifId = { pendingNotifIdState.value = null },
-                        pendingE2eServerUrl = pendingE2eServerUrlState.value,
-                        onConsumeE2eServerUrl = { pendingE2eServerUrlState.value = null },
-                    )
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.example.clubpoker.ui.auth.LocalBiometricLocked provides isBiometricBlocking,
+                    ) {
+                        ClubPokerRoot(
+                            lockController = lockController,
+                            isBiometricBlocking = isBiometricBlocking,
+                            onRegisterSignOut = { handler -> onTriggerSignOut = handler },
+                            pendingInviteCode = pendingInviteCodeState.value,
+                            onConsumeInviteCode = { pendingInviteCodeState.value = null },
+                            pendingTableCode = pendingTableCodeState.value,
+                            onConsumeTableCode = { pendingTableCodeState.value = null },
+                            pendingTournamentCode = pendingTournamentCodeState.value,
+                            onConsumeTournamentCode = { pendingTournamentCodeState.value = null },
+                            pendingGameScheduleCode = pendingGameScheduleCodeState.value,
+                            onConsumeGameScheduleCode = { pendingGameScheduleCodeState.value = null },
+                            pendingHandReplayId = pendingHandReplayIdState.value,
+                            onConsumeHandReplayId = { pendingHandReplayIdState.value = null },
+                            pendingHandShareSlug = pendingHandShareSlugState.value,
+                            onConsumeHandShareSlug = { pendingHandShareSlugState.value = null },
+                            pendingNotifLink = pendingNotifLinkState.value,
+                            onConsumeNotifLink = { pendingNotifLinkState.value = null },
+                            pendingNotifId = pendingNotifIdState.value,
+                            onConsumeNotifId = { pendingNotifIdState.value = null },
+                            pendingE2eServerUrl = pendingE2eServerUrlState.value,
+                            onConsumeE2eServerUrl = { pendingE2eServerUrlState.value = null },
+                        )
+                    }
+                    if (isBiometricBlocking) {
+                        BiometricLockBackdrop()
+                        if (!showSplash) {
+                            BiometricLockOverlay(
+                                state = lockState,
+                                onUnlock = { lockController.retryUnlock() },
+                                onOpenSettings = { openDeviceSecuritySettings(this@MainActivity) },
+                                onSignOut = { onTriggerSignOut?.invoke() },
+                            )
+                        }
+                    }
                     if (showSplash) {
                         AnimatedSplashOverlay(onFinished = { showSplash = false })
                     }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        biometricAuthenticator?.detach()
+        lockControllerRef?.unbindAuthenticator(biometricAuthenticator)
+        biometricAuthenticator = null
+        lockControllerRef = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -478,6 +544,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ClubPokerRoot(
+    lockController: BiometricLockController,
+    isBiometricBlocking: Boolean,
+    onRegisterSignOut: ((() -> Unit) -> Unit),
     pendingInviteCode: String? = null,
     onConsumeInviteCode: () -> Unit = {},
     pendingTableCode: String? = null,
@@ -598,8 +667,14 @@ private fun ClubPokerRoot(
         }
     }
 
+    val isSessionAuthenticated = session.isSignedIn && session.ageVerified
+    LaunchedEffect(isSessionAuthenticated) {
+        lockController.syncAuthenticatedSession(isSessionAuthenticated)
+    }
+
     LaunchedEffect(authSessionManager) {
         authSessionManager.sessionInvalidatedEvents.collect {
+            lockController.onLoggedOut()
             tableStores.values.forEach { it.clear() }
             tableStores.clear()
             tableViewModels.clear()
@@ -642,20 +717,22 @@ private fun ClubPokerRoot(
         onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(session.serverUrl, session.userId, session.accessToken, session.ageVerified) {
+    LaunchedEffect(session.serverUrl, session.userId, session.accessToken, session.ageVerified, isBiometricBlocking) {
         playBilling.updateSession(session)
         if (session.isSignedIn && session.ageVerified && session.accessToken.isNotBlank()) {
-            playBilling.recoverUnconsumedPurchases(session)
-            refreshNotificationsBadge()
-            ClubPokerPushManager.syncCurrentToken(context, api)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermissionRequested) {
-                notifPermissionRequested = true
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            if (!isBiometricBlocking) {
+                playBilling.recoverUnconsumedPurchases(session)
+                refreshNotificationsBadge()
+                ClubPokerPushManager.syncCurrentToken(context, api)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermissionRequested) {
+                    notifPermissionRequested = true
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 }
             }
         } else {
@@ -805,6 +882,7 @@ private fun ClubPokerRoot(
     }
 
     fun performSignOutAndSwitchServer(targetServerUrl: String?) {
+        lockController.onLoggedOut()
         val previous = authSessionManager.currentSession()
         if (previous.serverUrl.isNotBlank() && previous.accessToken.isNotBlank()) {
             ClubPokerPushManager.unregisterStoredToken(
@@ -847,10 +925,15 @@ private fun ClubPokerRoot(
         }
     }
 
+    SideEffect {
+        onRegisterSignOut { performSignOutAndSwitchServer(null) }
+    }
+
     suspend fun performDeleteMyAccount(): Result<Unit> {
         val current = authSessionManager.currentSession()
         val result = api.deleteMyAccount(current.serverUrl, current.accessToken)
         if (result.isSuccess) {
+            lockController.onLoggedOut()
             unavailableTableInstanceIds.clear()
             lastPersistedTableInstanceId = null
             com.example.clubpoker.data.ScreenDataCache.clear()
@@ -872,7 +955,7 @@ private fun ClubPokerRoot(
         return result
     }
 
-    BackHandler(enabled = backStack.size > 1) {
+    BackHandler(enabled = !isBiometricBlocking && backStack.size > 1) {
         popRoute()
     }
 
@@ -995,7 +1078,8 @@ private fun ClubPokerRoot(
         }
     }
 
-    LaunchedEffect(pendingNotifId, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingNotifId, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
+        if (isBiometricBlocking) return@LaunchedEffect
         val notifId = pendingNotifId
         if (notifId != null && notifId > 0L && session.isSignedIn && session.ageVerified && session.accessToken.isNotBlank()) {
             onConsumeNotifId()
@@ -1010,8 +1094,8 @@ private fun ClubPokerRoot(
         }
     }
 
-    LaunchedEffect(currentRoute, session.isSignedIn, session.ageVerified) {
-        if (!session.isSignedIn || !session.ageVerified || session.accessToken.isBlank()) return@LaunchedEffect
+    LaunchedEffect(currentRoute, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
+        if (isBiometricBlocking || !session.isSignedIn || !session.ageVerified || session.accessToken.isBlank()) return@LaunchedEffect
         val route = currentRoute
         when (route) {
             is AppRoute.ClubDetail -> {
@@ -1043,25 +1127,25 @@ private fun ClubPokerRoot(
         }
     }
 
-    LaunchedEffect(pendingNotifLink, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingNotifLink, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
         val target = pendingNotifLink
-        if (target != null && session.isSignedIn && session.ageVerified) {
+        if (!isBiometricBlocking && target != null && session.isSignedIn && session.ageVerified) {
             onConsumeNotifLink()
             handleNotificationTarget(target)
         }
     }
 
-    LaunchedEffect(pendingInviteCode, session.isSignedIn, session.ageVerified) {
-        if (!pendingInviteCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+    LaunchedEffect(pendingInviteCode, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
+        if (!isBiometricBlocking && !pendingInviteCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
             if (backStack.lastOrNull() != AppRoute.Clubs) {
                 setBackStack(backStack + AppRoute.Clubs)
             }
         }
     }
 
-    LaunchedEffect(pendingTableCode, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingTableCode, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
         val targetCode = pendingTableCode
-        if (!targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+        if (!isBiometricBlocking && !targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
             onConsumeTableCode()
             openTable(
                 idOrCode = targetCode,
@@ -1071,9 +1155,9 @@ private fun ClubPokerRoot(
         }
     }
 
-    LaunchedEffect(pendingTournamentCode, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingTournamentCode, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
         val targetCode = pendingTournamentCode
-        if (!targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+        if (!isBiometricBlocking && !targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
             onConsumeTournamentCode()
             api.resolveTournamentInvite(session.serverUrl, session.accessToken, targetCode)
                 .onSuccess { lobby ->
@@ -1100,9 +1184,9 @@ private fun ClubPokerRoot(
         }
     }
 
-    LaunchedEffect(pendingGameScheduleCode, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingGameScheduleCode, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
         val targetCode = pendingGameScheduleCode
-        if (!targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+        if (!isBiometricBlocking && !targetCode.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
             onConsumeGameScheduleCode()
             gameInviteNotice = null
             api.getScheduleByInvite(session.serverUrl, session.accessToken, targetCode)
@@ -1119,17 +1203,17 @@ private fun ClubPokerRoot(
         }
     }
 
-    LaunchedEffect(pendingHandReplayId, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingHandReplayId, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
         val targetHandId = pendingHandReplayId
-        if (targetHandId != null && session.isSignedIn && session.ageVerified) {
+        if (!isBiometricBlocking && targetHandId != null && session.isSignedIn && session.ageVerified) {
             onConsumeHandReplayId()
             pushRoute(AppRoute.HandReplay(handId = targetHandId))
         }
     }
 
-    LaunchedEffect(pendingHandShareSlug, session.isSignedIn, session.ageVerified) {
+    LaunchedEffect(pendingHandShareSlug, session.isSignedIn, session.ageVerified, isBiometricBlocking) {
         val targetSlug = pendingHandShareSlug
-        if (!targetSlug.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
+        if (!isBiometricBlocking && !targetSlug.isNullOrBlank() && session.isSignedIn && session.ageVerified) {
             onConsumeHandShareSlug()
             pushRoute(AppRoute.HandReplay(shareSlug = targetSlug))
         }
@@ -1261,6 +1345,7 @@ private fun ClubPokerRoot(
                 recentTables = sessionStore.recentTableIds(normalized)
             },
             onAuthenticated = { authed ->
+                lockController.onInteractiveLoginCompleted()
                 authSessionManager.updateSession(authed)
                 session = authSessionManager.currentSession()
                 recentCodes = sessionStore.recentRoomCodes(authed.serverUrl)

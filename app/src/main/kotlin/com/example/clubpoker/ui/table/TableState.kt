@@ -1599,3 +1599,10 @@ fun explainShowdownWin(
     }
     return "Best 5-card hand (highlighted in gold) takes the pot."
 }
+
+internal fun shouldKeepTableScreenAwake(
+    tableTerminated: Boolean,
+    takenOverByOtherDevice: Boolean,
+    hasTableLoadError: Boolean,
+    biometricLocked: Boolean = false,
+): Boolean = !tableTerminated && !takenOverByOtherDevice && !hasTableLoadError && !biometricLocked

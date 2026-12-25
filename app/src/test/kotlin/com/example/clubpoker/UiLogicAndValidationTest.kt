@@ -743,6 +743,47 @@ class UiLogicAndValidationTest {
     }
 
     @Test
+    fun shouldKeepTableScreenAwakeRespectsTableStateAndBiometricLock() {
+        assertTrue(
+            com.example.clubpoker.ui.table.shouldKeepTableScreenAwake(
+                tableTerminated = false,
+                takenOverByOtherDevice = false,
+                hasTableLoadError = false,
+                biometricLocked = false,
+            ),
+        )
+        assertFalse(
+            com.example.clubpoker.ui.table.shouldKeepTableScreenAwake(
+                tableTerminated = true,
+                takenOverByOtherDevice = false,
+                hasTableLoadError = false,
+            ),
+        )
+        assertFalse(
+            com.example.clubpoker.ui.table.shouldKeepTableScreenAwake(
+                tableTerminated = false,
+                takenOverByOtherDevice = true,
+                hasTableLoadError = false,
+            ),
+        )
+        assertFalse(
+            com.example.clubpoker.ui.table.shouldKeepTableScreenAwake(
+                tableTerminated = false,
+                takenOverByOtherDevice = false,
+                hasTableLoadError = true,
+            ),
+        )
+        assertFalse(
+            com.example.clubpoker.ui.table.shouldKeepTableScreenAwake(
+                tableTerminated = false,
+                takenOverByOtherDevice = false,
+                hasTableLoadError = false,
+                biometricLocked = true,
+            ),
+        )
+    }
+
+    @Test
     fun quickSeatOptionsMatchHeroAndSheetAndHudNoticeIsClear() {
         assertEquals(listOf("NLH", "PLO4", "PLO5", "ROE"), com.example.clubpoker.ui.lobby.QUICK_SEAT_VARIANTS)
         assertEquals(

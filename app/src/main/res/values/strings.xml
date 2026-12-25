@@ -13,4 +13,17 @@
     <string name="phone_resend_code">Resend Code</string>
     <string name="phone_change_number">Change Number</string>
     <string name="phone_select_country">Select Country</string>
+    <string name="biometric_prompt_title">Unlock Ace Kicker</string>
+    <string name="biometric_prompt_subtitle">Verify your identity to continue</string>
+    <string name="biometric_lock_title">Session Locked</string>
+    <string name="biometric_lock_subtitle">Verify with biometrics or your device passcode to resume your Ace Kicker session.</string>
+    <string name="biometric_lock_authenticating">Waiting for verification…</string>
+    <string name="biometric_lock_unsecured_title">Device Lock Required</string>
+    <string name="biometric_lock_unsecured_body">Set a device passcode or biometric lock in Settings to protect your Ace Kicker session.</string>
+    <string name="biometric_unlock_button">Unlock</string>
+    <string name="biometric_try_again_button">Try Again</string>
+    <string name="biometric_verifying_button">Verifying…</string>
+    <string name="biometric_settings_button">Open Settings</string>
+    <string name="biometric_signout_button">Sign Out</string>
+    <string name="biometric_lock_icon_cd">Session locked</string>
 </resources>
