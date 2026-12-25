@@ -17,6 +17,7 @@ import com.example.clubpoker.proto.Street
 import com.example.clubpoker.proto.TableSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -427,6 +428,26 @@ class RealWorldActionTrayTest {
             displayInBigBlinds = false,
         )
         assertEquals(Color(0xFFD99B26), bigSpec?.chipColor)
+    }
+
+    @Test
+    fun preActionCasinoChipPaletteMatchesCanonicalDenominationTiers() {
+        val tiers = listOf(
+            Color(0xFF1E6BB8),
+            Color(0xFFC62828),
+            Color(0xFFD99B26),
+        )
+        tiers.forEach { tierColor ->
+            val unarmed = preActionCasinoChipPalette(tierColor, isArmed = false)
+            val armed = preActionCasinoChipPalette(tierColor, isArmed = true)
+            assertEquals(tierColor, unarmed.bodyColors[1])
+            assertEquals(tierColor, armed.bodyColors[1])
+            assertEquals(3, unarmed.bodyColors.size)
+            assertEquals(3, armed.bodyColors.size)
+            assertEquals(3, unarmed.medallionColors.size)
+            assertEquals(3, armed.medallionColors.size)
+            assertNotEquals(unarmed.medallionColors, armed.medallionColors)
+        }
     }
 
     @Test

@@ -707,6 +707,11 @@ class TableViewModel(
         }
     }
 
+    fun recordLastBuyInAmount(amount: Long) {
+        if (amount <= 0L) return
+        _uiState.update { it.copy(lastBuyInAmount = amount) }
+    }
+
     fun seatAt(seatIndex: Int, buyin: Long) {
         if (_uiState.value.heroSeat != null) return
         viewModelScope.launch {
@@ -718,6 +723,9 @@ class TableViewModel(
                 buyin = buyin,
                 displayName = session.displayName,
             ).onSuccess { res ->
+                if (buyin > 0L) {
+                    _uiState.update { it.copy(lastBuyInAmount = buyin) }
+                }
                 if (res.pendingApproval) {
                     showTransientNotice("Buy-in request sent to host for approval")
                 }
@@ -737,6 +745,7 @@ class TableViewModel(
     }
 
     fun topUp(amount: Long) {
+        val priorStack = _uiState.value.heroSeat?.stack ?: 0L
         viewModelScope.launch {
             api.topUpAtTable(
                 baseUrl = session.serverUrl,
@@ -744,6 +753,14 @@ class TableViewModel(
                 tableIdOrCode = _uiState.value.tableIdOrCode,
                 amount = amount,
             ).onSuccess { res ->
+                val targetBuyIn = if (priorStack <= 0L) {
+                    amount
+                } else {
+                    (priorStack + amount).coerceAtMost(_uiState.value.maxBuyin.coerceAtLeast(priorStack + amount))
+                }
+                if (targetBuyIn > 0L) {
+                    _uiState.update { it.copy(lastBuyInAmount = targetBuyIn) }
+                }
                 val msg = when {
                     res.pendingApproval -> "Reload request sent to host for approval"
                     res.pending -> "Queued +${res.amount} chips (added after this hand)"

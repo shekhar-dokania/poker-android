@@ -333,7 +333,7 @@ internal fun resolveChipFeedbackCue(
 
 /**
  * Pure helper resolving Hero's hole-card visibility at showdown / post-hand:
- * - Muck: always keeps cards face-down (`hideByDefault = true`, `forcedRevealedIndices = emptySet()`).
+ * - Muck: keeps cards face-down only when the user's Hide Hole Cards pref is on and Rabbit Hunt is not revealed.
  * - Show 1 / Show 2: flips only the chosen card face-up while keeping the other hidden if `hidePref` is on.
  * - Show Both / mandatory showdown reveal / winning combo: reveals all cards (`hideByDefault = false`).
  */
@@ -483,10 +483,12 @@ internal fun resolveHeroShowdownCardVisibility(
     decidedThisHand: Boolean,
     hasWinningCombo: Boolean,
     showMuckCustomMask: Int = 0,
+    userHideHoleCardsPref: Boolean = hideByDefaultPref,
+    isRabbitHuntRevealed: Boolean = false,
 ): Pair<Boolean, Set<Int>> {
     val choice = if (decidedThisHand) showMuckChoice else null
     return when {
-        choice == com.example.clubpoker.proto.ShowMask.MUCK -> true to emptySet()
+        choice == com.example.clubpoker.proto.ShowMask.MUCK -> (userHideHoleCardsPref && !isRabbitHuntRevealed) to emptySet()
         heroAlreadyShown || choice == com.example.clubpoker.proto.ShowMask.BOTH || hasWinningCombo -> false to emptySet()
         choice == com.example.clubpoker.proto.ShowMask.FIRST -> hideByDefaultPref to setOf(0)
         choice == com.example.clubpoker.proto.ShowMask.SECOND -> hideByDefaultPref to setOf(1)
@@ -602,6 +604,7 @@ fun PeekableHoleCardTray(
     var isHoldingPeek by remember(handId) { mutableStateOf(false) }
     var muckDragging by remember(handId) { mutableStateOf(false) }
     var muckCommitted by remember(handId) { mutableStateOf(false) }
+    var isFoldExiting by remember(handId) { mutableStateOf(false) }
     var lastQuickTapReleaseMs by remember(handId) { mutableStateOf(0L) }
 
     LaunchedEffect(handId) {
@@ -757,6 +760,13 @@ fun PeekableHoleCardTray(
                                 muckOffsetY.snapTo(0f)
                                 muckRotDeg.snapTo(0f)
                                 muckSplay.snapTo(0f)
+                                peekProgress.animateTo(
+                                    targetValue = if (hideByDefaultState) 0f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                )
                             }
                         }
                         if (holdPeekActive) {
@@ -788,6 +798,7 @@ fun PeekableHoleCardTray(
                 muckCommitted = false
                 if (shouldFold) {
                     lastQuickTapReleaseMs = 0L
+                    isFoldExiting = true
                     val d = density.density.coerceAtLeast(1f)
                     val kin = classifyFoldGesture(
                         dxDp = lastDx / d,
@@ -808,29 +819,33 @@ fun PeekableHoleCardTray(
                     val targetSplay = 0.25f + kin.intensity * 0.75f
                     val exitMs = kin.exitDurationMs
                     scope.launch {
-                        launch {
-                            muckOffsetX.animateTo(targetX, tween(exitMs, easing = FastOutLinearInEasing))
+                        try {
+                            launch {
+                                muckOffsetX.animateTo(targetX, tween(exitMs, easing = FastOutLinearInEasing))
+                            }
+                            launch {
+                                muckOffsetY.animateTo(targetY, tween(exitMs, easing = FastOutLinearInEasing))
+                            }
+                            launch {
+                                muckRotDeg.animateTo(targetRot, tween(exitMs, easing = FastOutLinearInEasing))
+                            }
+                            launch {
+                                muckSplay.animateTo(targetSplay, tween(exitMs, easing = FastOutSlowInEasing))
+                            }
+                            launch {
+                                muckAlpha.animateTo(0f, tween(exitMs))
+                            }.join()
+                            onFoldByMuckKinematicsState?.invoke(kin)
+                            onFoldByMuckState()
+                            muckOffsetX.snapTo(0f)
+                            muckOffsetY.snapTo(0f)
+                            muckRotDeg.snapTo(0f)
+                            muckSplay.snapTo(0f)
+                            muckAlpha.snapTo(1f)
+                            peekProgress.snapTo(if (hideByDefaultState) 0f else 1f)
+                        } finally {
+                            isFoldExiting = false
                         }
-                        launch {
-                            muckOffsetY.animateTo(targetY, tween(exitMs, easing = FastOutLinearInEasing))
-                        }
-                        launch {
-                            muckRotDeg.animateTo(targetRot, tween(exitMs, easing = FastOutLinearInEasing))
-                        }
-                        launch {
-                            muckSplay.animateTo(targetSplay, tween(exitMs, easing = FastOutSlowInEasing))
-                        }
-                        launch {
-                            muckAlpha.animateTo(0f, tween(exitMs))
-                        }.join()
-                        onFoldByMuckKinematicsState?.invoke(kin)
-                        onFoldByMuckState()
-                        muckOffsetX.snapTo(0f)
-                        muckOffsetY.snapTo(0f)
-                        muckRotDeg.snapTo(0f)
-                        muckSplay.snapTo(0f)
-                        muckAlpha.snapTo(1f)
-                        peekProgress.snapTo(if (hideByDefaultState) 0f else 1f)
                     }
                 } else if (quickTapEligible && selectableForShowState) {
                     lastQuickTapReleaseMs = 0L
@@ -974,7 +989,7 @@ fun PeekableHoleCardTray(
                         val isForcedRevealed = idx in forcedRevealedIndices
                         val isSelectedToShow = selectableForShow && ((selectedShowMask and (1 shl idx)) != 0)
                         val isAlreadyShown = (alreadyShownMask and (1 shl idx)) != 0
-                        val cardPeekProvider: () -> Float = if (isForcedRevealed || isSelectedToShow || isAlreadyShown) {
+                        val cardPeekProvider: () -> Float = if ((!hideByDefault && !muckDragging && !isFoldExiting) || isForcedRevealed || isSelectedToShow || isAlreadyShown) {
                             { 1f }
                         } else {
                             { peekProgress.value }

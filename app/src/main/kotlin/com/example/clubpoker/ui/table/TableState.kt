@@ -355,6 +355,7 @@ data class TableUiState(
     val heroClientCommitHex: String = "",
     val viewerRatholeMinBuyin: Long = 0L,
     val viewerRatholeExpiresAtMs: Long = 0L,
+    val lastBuyInAmount: Long? = null,
     val tableCreatedAtMs: Long = 0L,
     val lastActionBanner: String? = null,
     val noticeBanner: String? = null,

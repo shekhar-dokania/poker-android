@@ -165,12 +165,26 @@ internal fun computeShowCashRebuyCta(
     isPaused: Boolean,
     tableTerminated: Boolean,
     street: Street,
+    heroHasHoleCards: Boolean = true,
 ): Boolean {
     if (inTournamentMode || heroStack == null || heroStatus == null) return false
     if (heroStack != 0L || isHeroTurn || isPaused || tableTerminated) return false
     return street == Street.WAITING ||
         street == Street.SHOWDOWN ||
+        !heroHasHoleCards ||
         (heroStatus != SeatStatus.ACTIVE && heroStatus != SeatStatus.ALL_IN)
+}
+
+internal fun resolveQuickReloadAmount(
+    lastBuyInAmount: Long?,
+    minBuyin: Long,
+    maxBuyin: Long,
+    fallbackAmount: Long,
+): Long {
+    val safeMin = minBuyin.coerceAtLeast(1L)
+    val safeMax = maxBuyin.coerceAtLeast(safeMin)
+    val preferred = lastBuyInAmount?.takeIf { it > 0L } ?: fallbackAmount.coerceAtLeast(1L)
+    return preferred.coerceIn(safeMin, safeMax)
 }
 
 internal fun computeCanDragToFold(
@@ -1161,6 +1175,7 @@ fun RealWorldSplitTableLayout(
         isPaused = state.isPaused,
         tableTerminated = state.tableTerminated,
         street = state.street,
+        heroHasHoleCards = hasCardsInHand,
     )
     val showImBackCta = hero != null &&
         hero.status == SeatStatus.SITTING_OUT &&
@@ -1812,6 +1827,8 @@ private fun RealWorldTier2CardZone(
                 decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
                 hasWinningCombo = heroWinningCards.isNotEmpty(),
                 showMuckCustomMask = state.showMuckCustomMask,
+                userHideHoleCardsPref = displayPrefs.hideHoleCardsByDefault,
+                isRabbitHuntRevealed = state.rabbitHuntCards.isNotEmpty(),
             )
             val canDragToFold = computeCanDragToFold(
                 isHeroTurn = state.isHeroTurn,
@@ -3083,6 +3100,41 @@ internal fun RadialBettingWheel(
     }
 }
 
+internal data class PreActionCasinoChipPalette(
+    val bodyColors: List<Color>,
+    val medallionColors: List<Color>,
+)
+
+internal fun preActionCasinoChipPalette(
+    chipColor: Color,
+    isArmed: Boolean,
+): PreActionCasinoChipPalette = when (chipColor) {
+    Color(0xFFD99B26) -> PreActionCasinoChipPalette(
+        bodyColors = listOf(Color(0xFFF0BA4B), Color(0xFFD99B26), Color(0xFF80560D)),
+        medallionColors = if (isArmed) {
+            listOf(Color(0xFF38290C), Color(0xFF1E1606), Color(0xFF0F0B03))
+        } else {
+            listOf(Color(0xFF2B1F09), Color(0xFF161004), Color(0xFF0B0802))
+        },
+    )
+    Color(0xFFC62828) -> PreActionCasinoChipPalette(
+        bodyColors = listOf(Color(0xFFE03A3A), Color(0xFFC62828), Color(0xFF6E1212)),
+        medallionColors = if (isArmed) {
+            listOf(Color(0xFF451214), Color(0xFF24080A), Color(0xFF130405))
+        } else {
+            listOf(Color(0xFF360C0E), Color(0xFF1C0607), Color(0xFF0F0304))
+        },
+    )
+    else -> PreActionCasinoChipPalette(
+        bodyColors = listOf(Color(0xFF2D84DB), Color(0xFF1E6BB8), Color(0xFF0E3A6B)),
+        medallionColors = if (isArmed) {
+            listOf(Color(0xFF192E47), Color(0xFF0D1A2B), Color(0xFF060D17))
+        } else {
+            listOf(Color(0xFF0F2640), Color(0xFF081626), Color(0xFF040B14))
+        },
+    )
+}
+
 @Composable
 internal fun PreActionCasinoChip(
     chipSize: androidx.compose.ui.unit.Dp,
@@ -3174,15 +3226,11 @@ internal fun PreActionCasinoChip(
             val cy = size.height / 2f
             val r = size.minDimension / 2f
 
-            // Base clay/metallic radial gradient fill (off-center overhead casino light)
-            val bodyColors = when {
-                isAllIn -> listOf(Color(0xFF9E1F27), Color(0xFF641016), Color(0xFF33070A))
-                isArmed -> listOf(Color(0xFF34280F), Color(0xFF1D1608), Color(0xFF0E0B04))
-                else -> listOf(Color(0xFF1B332A), Color(0xFF10201A), Color(0xFF07110D))
-            }
+            // Base clay/metallic radial gradient fill aligned with canonical denomination tier
+            val palette = preActionCasinoChipPalette(spec.chipColor, isArmed)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = bodyColors,
+                    colors = palette.bodyColors,
                     center = Offset(cx - r * 0.18f, cy - r * 0.22f),
                     radius = r * 1.15f,
                 ),
@@ -3191,11 +3239,7 @@ internal fun PreActionCasinoChip(
             )
 
             // 8 bold casino clay edge inlays (warm ivory + champagne-gold center accent)
-            val inlayColor = when {
-                isArmed -> Color(0xFFF6DCA0).copy(alpha = 0.92f)
-                isAllIn -> Color(0xFFF2E6CE).copy(alpha = 0.85f)
-                else -> Color(0xFFF2E6CE).copy(alpha = 0.82f)
-            }
+            val inlayColor = Color(0xFFFAF0D4).copy(alpha = if (isArmed) 0.95f else 0.90f)
             val inlayR = r - 6.dp.toPx()
             val inlayTopLeft = Offset(cx - inlayR, cy - inlayR)
             val inlaySize = Size(inlayR * 2f, inlayR * 2f)
@@ -3223,23 +3267,16 @@ internal fun PreActionCasinoChip(
             // Outer soft champagne-gold glow when armed
             if (isArmed) {
                 drawCircle(
-                    color = PokerColors.Gold.copy(alpha = 0.34f),
+                    color = PokerColors.Gold.copy(alpha = 0.42f),
                     radius = r - 2.5.dp.toPx(),
                     center = Offset(cx, cy),
-                    style = Stroke(width = 5.dp.toPx()),
+                    style = Stroke(width = 5.5.dp.toPx()),
                 )
             }
 
             // Crisp outer metallic champagne-gold rim stroke
-            val rimColor = when {
-                isArmed -> Color(0xFFFFE599)
-                isAllIn -> PokerColors.Gold.copy(alpha = 0.85f)
-                else -> PokerColors.Gold
-            }
-            val rimWidth = when {
-                isArmed -> 2.6.dp.toPx()
-                else -> 2.2.dp.toPx()
-            }
+            val rimColor = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold
+            val rimWidth = if (isArmed) 2.8.dp.toPx() else 2.2.dp.toPx()
             drawCircle(
                 color = rimColor,
                 radius = r - 1.5.dp.toPx(),
@@ -3261,14 +3298,9 @@ internal fun PreActionCasinoChip(
 
             // Inner recessed obsidian medallion + champagne-gold border + micro-ring
             val innerR = r * 0.69f
-            val medColors = when {
-                isAllIn -> listOf(Color(0xFF3E0A0D), Color(0xFF1C0406))
-                isArmed -> listOf(Color(0xFF211A09), Color(0xFF0E0B04))
-                else -> listOf(Color(0xFF0E2019), Color(0xFF06110D), Color(0xFF030907))
-            }
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = medColors,
+                    colors = palette.medallionColors,
                     center = Offset(cx, cy - innerR * 0.14f),
                     radius = innerR * 1.1f,
                 ),
@@ -3276,10 +3308,10 @@ internal fun PreActionCasinoChip(
                 center = Offset(cx, cy),
             )
             drawCircle(
-                color = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.78f),
+                color = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.80f),
                 radius = innerR,
                 center = Offset(cx, cy),
-                style = Stroke(width = 1.5.dp.toPx()),
+                style = Stroke(width = if (isArmed) 1.8.dp.toPx() else 1.5.dp.toPx()),
             )
             drawCircle(
                 color = PokerColors.Gold.copy(alpha = 0.28f),

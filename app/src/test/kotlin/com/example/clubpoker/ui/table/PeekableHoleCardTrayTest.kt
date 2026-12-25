@@ -87,7 +87,20 @@ class PeekableHoleCardTrayTest {
 
     @Test
     fun resolveHeroShowdownCardVisibilityHidesOnMuckAndRevealsOnShow() {
-        // Muck must ALWAYS keep Hero's cards face-down (even if hideByDefaultPref is false)
+        // When user's Hide Hole Cards pref is disabled, Muck must keep Hero's cards face-up (dimmed)
+        assertEquals(
+            false to emptySet<Int>(),
+            resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = false,
+                heroAlreadyShown = false,
+                showMuckChoice = ShowMask.MUCK,
+                decidedThisHand = true,
+                hasWinningCombo = false,
+                userHideHoleCardsPref = false,
+                isRabbitHuntRevealed = false,
+            ),
+        )
+        // When user's Hide Hole Cards pref is enabled and Rabbit Hunt is NOT revealed, Muck keeps cards face-down
         assertEquals(
             true to emptySet<Int>(),
             resolveHeroShowdownCardVisibility(
@@ -96,6 +109,21 @@ class PeekableHoleCardTrayTest {
                 showMuckChoice = ShowMask.MUCK,
                 decidedThisHand = true,
                 hasWinningCombo = false,
+                userHideHoleCardsPref = true,
+                isRabbitHuntRevealed = false,
+            ),
+        )
+        // During Rabbit Hunt, Hero's cards stay face-up even if Hide Hole Cards pref is enabled
+        assertEquals(
+            false to emptySet<Int>(),
+            resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = false,
+                heroAlreadyShown = false,
+                showMuckChoice = ShowMask.MUCK,
+                decidedThisHand = true,
+                hasWinningCombo = false,
+                userHideHoleCardsPref = true,
+                isRabbitHuntRevealed = true,
             ),
         )
         // Show Both reveals all cards even when hideByDefaultPref is true
@@ -297,5 +325,42 @@ class PeekableHoleCardTrayTest {
                 street = com.example.clubpoker.proto.Street.WAITING,
             ),
         )
+        // Busted out and next hand dealt (backend reports ACTIVE with no hole cards)
+        assertTrue(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = true,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.ACTIVE,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.PREFLOP,
+                heroHasHoleCards = false,
+            ),
+        )
+        // Live all-in runout still has hole cards -> must NOT show rebuy CTA
+        assertFalse(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = false,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.ALL_IN,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.FLOP,
+                heroHasHoleCards = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveQuickReloadAmountUsesLastBuyInClampedToTableLimits() {
+        assertEquals(1200L, resolveQuickReloadAmount(lastBuyInAmount = 1200L, minBuyin = 400L, maxBuyin = 4000L, fallbackAmount = 2000L))
+        assertEquals(400L, resolveQuickReloadAmount(lastBuyInAmount = 200L, minBuyin = 400L, maxBuyin = 4000L, fallbackAmount = 2000L))
+        assertEquals(4000L, resolveQuickReloadAmount(lastBuyInAmount = 5000L, minBuyin = 400L, maxBuyin = 4000L, fallbackAmount = 2000L))
+        assertEquals(2000L, resolveQuickReloadAmount(lastBuyInAmount = null, minBuyin = 400L, maxBuyin = 4000L, fallbackAmount = 2000L))
+        assertEquals(2000L, resolveQuickReloadAmount(lastBuyInAmount = 0L, minBuyin = 400L, maxBuyin = 4000L, fallbackAmount = 2000L))
     }
 }

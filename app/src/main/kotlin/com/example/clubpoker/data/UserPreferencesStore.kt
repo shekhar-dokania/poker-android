@@ -188,6 +188,19 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_BUYIN_PREF, pref.key).apply()
     }
 
+    fun saveTableLastBuyIn(tableKey: String, amount: Long) {
+        val clean = tableKey.trim()
+        if (clean.isEmpty() || amount <= 0L) return
+        prefs.edit().putLong("last_buyin_$clean", amount).apply()
+    }
+
+    fun loadTableLastBuyIn(tableKey: String): Long? {
+        val clean = tableKey.trim()
+        if (clean.isEmpty()) return null
+        val value = prefs.getLong("last_buyin_$clean", 0L)
+        return value.takeIf { it > 0L }
+    }
+
     fun computeDefaultBuyIn(minBuyin: Long, maxBuyin: Long): Long {
         val safeMin = minBuyin.coerceAtLeast(1L)
         val safeMax = maxBuyin.coerceAtLeast(safeMin)

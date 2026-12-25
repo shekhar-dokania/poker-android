@@ -881,17 +881,48 @@ fun TableScreen(
                 }
 
                 // 2, 3 & 4. Table Arena + Controls
-                val quickSeatReloadAmount = remoteConfig.quickSeat.reloadAmount
-                val cashRebuyLabel = remember(state.isQuickSeat, quickSeatReloadAmount) {
+                val lastBuyInTableKey = state.numericTableId?.toString() ?: state.tableIdOrCode
+                androidx.compose.runtime.LaunchedEffect(lastBuyInTableKey, state.tableIdOrCode) {
+                    if (state.lastBuyInAmount == null) {
+                        val saved = effectivePrefs.loadTableLastBuyIn(lastBuyInTableKey)
+                            ?: effectivePrefs.loadTableLastBuyIn(state.tableIdOrCode)
+                        if (saved != null) {
+                            viewModel.recordLastBuyInAmount(saved)
+                        }
+                    }
+                }
+                androidx.compose.runtime.LaunchedEffect(lastBuyInTableKey, state.tableIdOrCode, state.lastBuyInAmount) {
+                    val amt = state.lastBuyInAmount
+                    if (amt != null && amt > 0L) {
+                        effectivePrefs.saveTableLastBuyIn(lastBuyInTableKey, amt)
+                        if (state.tableIdOrCode != lastBuyInTableKey) {
+                            effectivePrefs.saveTableLastBuyIn(state.tableIdOrCode, amt)
+                        }
+                    }
+                }
+                val resolvedQuickReloadAmount = remember(
+                    state.lastBuyInAmount,
+                    state.minBuyin,
+                    state.maxBuyin,
+                    remoteConfig.quickSeat.reloadAmount,
+                ) {
+                    resolveQuickReloadAmount(
+                        lastBuyInAmount = state.lastBuyInAmount,
+                        minBuyin = state.minBuyin,
+                        maxBuyin = state.maxBuyin,
+                        fallbackAmount = remoteConfig.quickSeat.reloadAmount,
+                    )
+                }
+                val cashRebuyLabel = remember(state.isQuickSeat, resolvedQuickReloadAmount) {
                     if (state.isQuickSeat) {
-                        "Reload ${NumberFormat.getIntegerInstance(Locale.US).format(quickSeatReloadAmount)}"
+                        "Reload ${NumberFormat.getIntegerInstance(Locale.US).format(resolvedQuickReloadAmount)}"
                     } else {
                         "Rebuy Chips"
                     }
                 }
                 val onCashRebuyAction: () -> Unit = {
                     if (state.isQuickSeat) {
-                        viewModel.reloadQuickSeatChips(quickSeatReloadAmount)
+                        viewModel.reloadQuickSeatChips(resolvedQuickReloadAmount)
                     } else {
                         topUpOpen = true
                     }
@@ -1018,6 +1049,9 @@ fun TableScreen(
                                     isPaused = state.isPaused,
                                     tableTerminated = state.tableTerminated,
                                     street = state.street,
+                                    heroHasHoleCards = state.heroSeat?.let {
+                                        it.holeCards.isNotEmpty() || it.holeCardCount > 0
+                                    } ?: false,
                                 )
                                 Column(
                                     modifier = Modifier
@@ -1532,6 +1566,7 @@ private fun TableModalsAndDialogs(
             bigBlind = state.bigBlind.coerceAtLeast(1L),
             isMidHand = isMidHand,
             requireApproval = state.requireBuyinApproval && !state.canManageTable,
+            preferredBuyInAmount = state.lastBuyInAmount,
             onDismiss = { onTopUpOpenChange(false) },
             onConfirm = { addAmount ->
                 onTopUpOpenChange(false)
@@ -5241,6 +5276,17 @@ private fun HeroZone(
     val heroMucked = state.street == Street.SHOWDOWN &&
         state.showMuckDecidedHandId == state.handId &&
         state.showMuckChoice == ShowMask.MUCK
+    val showRebuyCta = computeShowCashRebuyCta(
+        inTournamentMode = state.inTournamentMode,
+        isQuickSeat = state.isQuickSeat,
+        heroStack = hero.stack,
+        heroStatus = hero.status,
+        isHeroTurn = state.isHeroTurn,
+        isPaused = state.isPaused,
+        tableTerminated = state.tableTerminated,
+        street = state.street,
+        heroHasHoleCards = hasCardsInHand,
+    )
 
     Column(
         modifier = Modifier
@@ -5249,7 +5295,7 @@ private fun HeroZone(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
     ) {
-        if (hero.status == SeatStatus.SITTING_OUT && !state.tableTerminated) {
+        if (hero.status == SeatStatus.SITTING_OUT && !showRebuyCta && !state.tableTerminated) {
             Button(
                 onClick = { onToggleSitOut(false) },
                 shape = RoundedCornerShape(999.dp),
@@ -5354,6 +5400,8 @@ private fun HeroZone(
                 decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
                 hasWinningCombo = heroWinningCards.isNotEmpty(),
                 showMuckCustomMask = state.showMuckCustomMask,
+                userHideHoleCardsPref = displayPrefs.hideHoleCardsByDefault,
+                isRabbitHuntRevealed = state.rabbitHuntCards.isNotEmpty(),
             )
             val canDragToFold = computeCanDragToFold(
                 isHeroTurn = state.isHeroTurn,
@@ -6067,6 +6115,7 @@ private fun TopUpBottomSheet(
     bigBlind: Long,
     isMidHand: Boolean,
     requireApproval: Boolean = false,
+    preferredBuyInAmount: Long? = null,
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit,
 ) {
@@ -6114,7 +6163,14 @@ private fun TopUpBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                var sliderVal by remember(range.maxAdd) { mutableFloatStateOf(range.maxAdd.toFloat()) }
+                val defaultAdd = when {
+                    currentStack <= 0L && preferredBuyInAmount != null && preferredBuyInAmount > 0L ->
+                        preferredBuyInAmount.coerceIn(range.minAdd, range.maxAdd)
+                    currentStack > 0L && preferredBuyInAmount != null && preferredBuyInAmount > currentStack ->
+                        (preferredBuyInAmount - currentStack).coerceIn(range.minAdd, range.maxAdd)
+                    else -> range.maxAdd
+                }
+                var sliderVal by remember(range.maxAdd, defaultAdd) { mutableFloatStateOf(defaultAdd.toFloat()) }
                 val amount = sliderVal.roundToInt().toLong().coerceIn(range.minAdd, range.maxAdd)
                 val targetStack = currentStack + amount
                 val bbCount = (amount.toDouble() / bigBlind.coerceAtLeast(1L).toDouble())
