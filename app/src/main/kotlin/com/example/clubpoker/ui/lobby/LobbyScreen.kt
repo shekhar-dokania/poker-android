@@ -135,7 +135,6 @@ import com.example.clubpoker.ui.common.ActiveServerPill
 import com.example.clubpoker.ui.common.PokerHairlineDivider
 import com.example.clubpoker.ui.common.PokerPillTone
 import com.example.clubpoker.ui.common.PokerPrimaryButton
-import com.example.clubpoker.ui.common.PokerSectionHeader
 import com.example.clubpoker.ui.common.PokerSheetDragHandle
 import com.example.clubpoker.ui.common.PokerStatusPill
 import com.example.clubpoker.ui.common.PokerSurfaceCard
@@ -1367,12 +1366,62 @@ fun LobbyScreen(
                         )
                     }
 
-                    PokerSectionHeader(
-                        title = "Clubs",
-                        icon = Icons.Default.Groups,
-                        actionLabel = if (myClubs.isEmpty()) "Create / Join" else "Manage / Join",
-                        onAction = onOpenClubs,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                    .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.55f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Groups,
+                                    contentDescription = null,
+                                    tint = PokerColors.Gold,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Text(
+                                text = "Clubs",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                color = PokerColors.TextPrimary,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(PokerColors.Gold.copy(alpha = 0.12f))
+                                .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenClubs)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = if (myClubs.isEmpty()) "Create / Join" else "Manage / Join",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PokerColors.GoldBright,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = PokerColors.GoldBright,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
 
                     if (myClubs.isEmpty()) {
                         PokerSurfaceCard(

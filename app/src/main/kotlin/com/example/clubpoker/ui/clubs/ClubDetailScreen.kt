@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +124,8 @@ import java.util.Date
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+
+private enum class ClubWorkspaceTabId { TABLES, TOURNAMENTS, RANKS, MEMBERS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,7 +173,6 @@ fun ClubDetailScreen(
     }
     var tournamentsPullRefreshing by remember { mutableStateOf(false) }
     var showCreateTournamentSheet by remember { mutableStateOf(false) }
-    var selectedClubTab by remember { mutableStateOf(0) } // 0 = Tables, 1 = Members, 2 = Ranks, 3 = Tournaments
     var pendingMembersCount by remember { mutableStateOf(0) }
     var listFilter by remember { mutableStateOf(ClubTableListFilter.ALL) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -185,6 +190,22 @@ fun ClubDetailScreen(
     var clubSettings by remember(session.userId, session.serverUrl, club.clubId) {
         mutableStateOf(cachedSettings ?: com.example.clubpoker.data.ClubSettings(clubId = club.clubId))
     }
+    val visibleTabs = remember(
+        club.isActive,
+        remoteConfig.tournaments.enabled,
+        club.isAdminOrManager,
+        clubSettings.showMembersToAll,
+    ) {
+        buildList {
+            add(ClubWorkspaceTabId.TABLES)
+            if (club.isActive && remoteConfig.tournaments.enabled) add(ClubWorkspaceTabId.TOURNAMENTS)
+            if (club.isActive) add(ClubWorkspaceTabId.RANKS)
+            if (club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) add(ClubWorkspaceTabId.MEMBERS)
+        }
+    }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { visibleTabs.size })
+    val selectedTab = visibleTabs.getOrElse(pagerState.currentPage) { ClubWorkspaceTabId.TABLES }
+    var handledInitialOpenMembers by remember(club.clubId, initialOpenMembers) { mutableStateOf(false) }
     var clubSettingsLoaded by remember(session.userId, session.serverUrl, club.clubId) {
         mutableStateOf(cachedSettings != null)
     }
@@ -271,7 +292,7 @@ fun ClubDetailScreen(
                     ScreenDataCache.putClubTournaments(session.serverUrl, session.userId, club.clubId, it)
                 }
                 .onFailure { err ->
-                    if (selectedClubTab == 3) {
+                    if (selectedTab == ClubWorkspaceTabId.TOURNAMENTS) {
                         errorMessage = err.userFriendlyMessage("Failed to load tournaments")
                     }
                 }
@@ -287,17 +308,30 @@ fun ClubDetailScreen(
         }
     }
 
-    LaunchedEffect(remoteConfig.tournaments.enabled, selectedClubTab) {
-        if (remoteConfig.tournaments.enabled && selectedClubTab == 3) {
-            refreshClubTournaments()
-        } else if (!remoteConfig.tournaments.enabled && selectedClubTab == 3) {
-            selectedClubTab = 0
+    LaunchedEffect(visibleTabs.size) {
+        val clamped = pagerState.currentPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
+        if (pagerState.currentPage != clamped) {
+            pagerState.scrollToPage(clamped)
         }
     }
 
-    LaunchedEffect(initialOpenMembers, club.clubId) {
-        if (initialOpenMembers && club.isAdminOrManager) {
-            selectedClubTab = 1
+    LaunchedEffect(selectedTab, remoteConfig.tournaments.enabled) {
+        if (selectedTab != ClubWorkspaceTabId.TABLES) {
+            selectionMode = false
+            selectedTableIds = emptySet()
+        }
+        if (remoteConfig.tournaments.enabled && selectedTab == ClubWorkspaceTabId.TOURNAMENTS) {
+            refreshClubTournaments()
+        }
+    }
+
+    LaunchedEffect(initialOpenMembers, club.clubId, visibleTabs) {
+        if (initialOpenMembers && club.isAdminOrManager && !handledInitialOpenMembers) {
+            val idx = visibleTabs.indexOf(ClubWorkspaceTabId.MEMBERS)
+            if (idx >= 0) {
+                handledInitialOpenMembers = true
+                pagerState.scrollToPage(idx)
+            }
         }
     }
 
@@ -387,7 +421,7 @@ fun ClubDetailScreen(
             )
         },
         bottomBar = {
-            if (selectedClubTab == 0 && selectionMode) {
+            if (selectedTab == ClubWorkspaceTabId.TABLES && selectionMode) {
                 val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
                 Surface(
                     color = PokerColors.SurfaceDark,
@@ -470,58 +504,72 @@ fun ClubDetailScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // 3-Tab Club Workspace Bar
+            // Slidable Club Workspace Tab Bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(PokerColors.SurfaceDark),
                 contentAlignment = Alignment.Center,
             ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 720.dp),
-            ) {
-                ClubWorkspaceTab(
-                    title = "Tables",
-                    badge = liveCount.takeIf { it > 0 }?.toString(),
-                    badgeColor = PokerColors.EmeraldAction,
-                    selected = selectedClubTab == 0,
-                    onClick = { selectedClubTab = 0 },
-                    modifier = Modifier.weight(1f),
-                )
-                if (club.isActive && remoteConfig.tournaments.enabled) {
-                    val liveTournCount = tournamentList?.live?.size ?: 0
-                    ClubWorkspaceTab(
-                        title = "Tournaments",
-                        badge = liveTournCount.takeIf { it > 0 }?.toString(),
-                        badgeColor = PokerColors.Gold,
-                        selected = selectedClubTab == 3,
-                        onClick = { selectedClubTab = 3 },
-                        modifier = Modifier.weight(1f),
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp),
+                ) {
+                    val tabCount = visibleTabs.size.coerceAtLeast(1)
+                    val indicatorWidth = maxWidth / tabCount
+                    val maxIndex = (tabCount - 1).coerceAtLeast(0).toFloat()
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        visibleTabs.forEachIndexed { idx, tab ->
+                            val (title, badge, badgeColor) = when (tab) {
+                                ClubWorkspaceTabId.TABLES -> Triple(
+                                    "Tables",
+                                    liveCount.takeIf { it > 0 }?.toString(),
+                                    PokerColors.EmeraldAction,
+                                )
+                                ClubWorkspaceTabId.TOURNAMENTS -> Triple(
+                                    "Tournaments",
+                                    (tournamentList?.live?.size ?: 0).takeIf { it > 0 }?.toString(),
+                                    PokerColors.Gold,
+                                )
+                                ClubWorkspaceTabId.RANKS -> Triple(
+                                    "Ranks",
+                                    null,
+                                    PokerColors.Gold,
+                                )
+                                ClubWorkspaceTabId.MEMBERS -> Triple(
+                                    "Members",
+                                    pendingMembersCount.takeIf { club.isAdminOrManager && it > 0 }?.toString(),
+                                    PokerColors.CrimsonFold,
+                                )
+                            }
+                            ClubWorkspaceTab(
+                                title = title,
+                                badge = badge,
+                                badgeColor = badgeColor,
+                                selected = selectedTab == tab,
+                                onClick = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(idx)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .width(indicatorWidth)
+                            .height(2.5.dp)
+                            .graphicsLayer {
+                                val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(0f, maxIndex)
+                                translationX = position * size.width
+                            }
+                            .background(PokerColors.GoldBright),
                     )
                 }
-                if (club.isActive) {
-                    ClubWorkspaceTab(
-                        title = "Ranks",
-                        badge = null,
-                        badgeColor = PokerColors.Gold,
-                        selected = selectedClubTab == 2,
-                        onClick = { selectedClubTab = 2 },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
-                    ClubWorkspaceTab(
-                        title = "Members",
-                        badge = pendingMembersCount.takeIf { club.isAdminOrManager && it > 0 }?.toString(),
-                        badgeColor = PokerColors.CrimsonFold,
-                        selected = selectedClubTab == 1,
-                        onClick = { selectedClubTab = 1 },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
             }
             PokerHairlineDivider()
 
@@ -550,76 +598,82 @@ fun ClubDetailScreen(
                 }
             }
 
-            if (selectedClubTab == 3 && club.isActive && remoteConfig.tournaments.enabled) {
-                ClubTournamentsTabContent(
-                    api = api,
-                    session = session,
-                    club = club,
-                    tournamentList = tournamentList,
-                    loading = tournamentsLoading,
-                    pullRefreshing = tournamentsPullRefreshing,
-                    onRefresh = { refreshClubTournaments(userPull = true) },
-                    onHostTournament = { showCreateTournamentSheet = true },
-                    onOpenTournament = { tId ->
-                        onOpenTournament(club.clubId, clubName, tId, club.isAdminOrManager)
-                    },
-                    onActionError = { msg -> errorMessage = msg },
-                    onActionSuccess = { msg ->
-                        statusNotice = msg
-                        refreshClubTournaments()
-                    },
-                )
-            } else if (selectedClubTab == 2 && club.isActive) {
-                ClubLeaderboardContent(
-                    api = api,
-                    session = session,
-                    clubId = club.clubId,
-                )
-            } else if (selectedClubTab == 1 && club.isActive && (club.isAdminOrManager || clubSettings.showMembersToAll)) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (club.isAdminOrManager) "Club Roster & Requests" else "Club Members",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PokerColors.TextMuted,
-                        )
-                        if (club.isAdminOrManager) {
-                            Button(
-                                onClick = { requestClubInvite() },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokerColors.Gold,
-                                    contentColor = PokerColors.DeepBg,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("Invite Members", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    ClubMembersSheet(
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                beyondViewportPageCount = 1,
+                userScrollEnabled = !selectionMode,
+                key = { page -> visibleTabs.getOrNull(page)?.name ?: "page_$page" },
+            ) { page ->
+                when (visibleTabs.getOrElse(page) { ClubWorkspaceTabId.TABLES }) {
+                    ClubWorkspaceTabId.TOURNAMENTS -> ClubTournamentsTabContent(
                         api = api,
                         session = session,
                         club = club,
-                        embedded = true,
-                        onPendingCountChanged = { pendingMembersCount = it },
-                        onDismiss = {},
+                        tournamentList = tournamentList,
+                        loading = tournamentsLoading,
+                        pullRefreshing = tournamentsPullRefreshing,
+                        onRefresh = { refreshClubTournaments(userPull = true) },
+                        onHostTournament = { showCreateTournamentSheet = true },
+                        onOpenTournament = { tId ->
+                            onOpenTournament(club.clubId, clubName, tId, club.isAdminOrManager)
+                        },
+                        onActionError = { msg -> errorMessage = msg },
+                        onActionSuccess = { msg ->
+                            statusNotice = msg
+                            refreshClubTournaments()
+                        },
                     )
-                }
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = tablesPullRefreshing,
-                    onRefresh = { refreshClubTables(userPull = true) },
-                    modifier = Modifier.fillMaxSize(),
-                ) {
+                    ClubWorkspaceTabId.RANKS -> ClubLeaderboardContent(
+                        api = api,
+                        session = session,
+                        clubId = club.clubId,
+                    )
+                    ClubWorkspaceTabId.MEMBERS -> Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (club.isAdminOrManager) "Club Roster & Requests" else "Club Members",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PokerColors.TextMuted,
+                            )
+                            if (club.isAdminOrManager) {
+                                Button(
+                                    onClick = { requestClubInvite() },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PokerColors.Gold,
+                                        contentColor = PokerColors.DeepBg,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Invite Members", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        ClubMembersSheet(
+                            api = api,
+                            session = session,
+                            club = club,
+                            embedded = true,
+                            onPendingCountChanged = { pendingMembersCount = it },
+                            onDismiss = {},
+                        )
+                    }
+                    ClubWorkspaceTabId.TABLES -> PullToRefreshBox(
+                        isRefreshing = tablesPullRefreshing,
+                        onRefresh = { refreshClubTables(userPull = true) },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.TopCenter,
@@ -1163,6 +1217,7 @@ fun ClubDetailScreen(
         }
         }
         }
+        }
     }
 
     if (showLaunchSheet) {
@@ -1421,47 +1476,36 @@ private fun ClubWorkspaceTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Row(
         modifier = modifier
             .clickable(onClick = onClick)
-            .padding(top = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (selected) PokerColors.GoldBright else PokerColors.TextMuted,
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (badge != null) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(badgeColor)
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        text = badge,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
-                }
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (selected) PokerColors.GoldBright else PokerColors.TextMuted,
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (badge != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(badgeColor)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.5.dp)
-                .background(if (selected) PokerColors.Gold else Color.Transparent),
-        )
     }
 }
 
