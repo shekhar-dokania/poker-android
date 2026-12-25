@@ -56,8 +56,10 @@ import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.common.PokerAvatarBadge
 import com.example.clubpoker.ui.table.PlayingCardView
 import com.example.clubpoker.ui.table.computeBetChipCenter
+import com.example.clubpoker.ui.table.drawCasinoChipDisc
 import com.example.clubpoker.ui.table.computeSeatRingGeometry
 import com.example.clubpoker.ui.table.formatChipAmount
+import com.example.clubpoker.ui.table.pokerBetChipColor
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlin.math.PI
 import kotlin.math.abs
@@ -1051,11 +1053,7 @@ private fun ReplayCasinoBetChipPill(
     displayInBigBlinds: Boolean,
     compact: Boolean,
 ) {
-    val chipColor = when {
-        amount >= bigBlind * 10L -> Color(0xFFD99B26)
-        amount >= bigBlind * 3L -> Color(0xFFC62828)
-        else -> Color(0xFF1E6BB8)
-    }
+    val chipColor = pokerBetChipColor(amount, bigBlind)
     val stacked = amount >= bigBlind * 4L
     val chipHeight = if (compact) 12.dp else 15.dp
     val chipWidth = if (stacked) (if (compact) 15.dp else 18.dp) else chipHeight
@@ -1071,33 +1069,12 @@ private fun ReplayCasinoBetChipPill(
     ) {
         Canvas(modifier = Modifier.size(width = chipWidth, height = chipHeight)) {
             val r = size.height / 2f
-            fun drawChip(center: Offset) {
-                drawCircle(color = chipColor, radius = r, center = center)
-                for (i in 0 until 6) {
-                    val a = i * PI / 3.0
-                    val sx = center.x + (r * 0.76f * cos(a)).toFloat()
-                    val sy = center.y + (r * 0.76f * sin(a)).toFloat()
-                    val ex = center.x + (r * 0.98f * cos(a)).toFloat()
-                    val ey = center.y + (r * 0.98f * sin(a)).toFloat()
-                    drawLine(
-                        color = Color.White,
-                        start = Offset(sx, sy),
-                        end = Offset(ex, ey),
-                        strokeWidth = 1.6f,
-                    )
-                }
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.85f),
-                    radius = r * 0.52f,
-                    center = center,
-                    style = Stroke(width = 1.2f),
-                )
-            }
+            val chipRadius = (r - 0.5.dp.toPx()).coerceAtLeast(1f)
             if (stacked) {
-                drawChip(Offset(r, r))
-                drawChip(Offset(r + 3.dp.toPx(), r))
+                drawCasinoChipDisc(center = Offset(r, r), radius = chipRadius, chipColor = chipColor)
+                drawCasinoChipDisc(center = Offset(r + 3.dp.toPx(), r), radius = chipRadius, chipColor = chipColor)
             } else {
-                drawChip(Offset(r, r))
+                drawCasinoChipDisc(center = Offset(r, r), radius = chipRadius, chipColor = chipColor)
             }
         }
         Text(

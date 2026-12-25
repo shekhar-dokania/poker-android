@@ -1,5 +1,6 @@
 package com.example.clubpoker.ui.table
 
+import androidx.compose.ui.graphics.Color
 import com.example.clubpoker.data.GameplayDisplayPrefs
 import com.example.clubpoker.data.TableControlMode
 import com.example.clubpoker.data.canonicalShareBaseUrl
@@ -391,6 +392,41 @@ class RealWorldActionTrayTest {
             reduced.copy(isPaused = true, street = Street.SHOWDOWN),
         )
         assertFalse(cleaned.seats[2].isStraddling)
+    }
+
+    @Test
+    fun pokerBetChipColorMatchesCanonicalDenominationTiers() {
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 20L, bigBlind = 20L))
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 59L, bigBlind = 20L))
+        assertEquals(Color(0xFFC62828), pokerBetChipColor(amount = 60L, bigBlind = 20L))
+        assertEquals(Color(0xFFC62828), pokerBetChipColor(amount = 199L, bigBlind = 20L))
+        assertEquals(Color(0xFFD99B26), pokerBetChipColor(amount = 200L, bigBlind = 20L))
+
+        val midSpec = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 1000L,
+            selectedRaise = 60L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertEquals(Color(0xFFC62828), midSpec?.chipColor)
+
+        val bigSpec = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 1000L,
+            selectedRaise = 240L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+        )
+        assertEquals(Color(0xFFD99B26), bigSpec?.chipColor)
     }
 
     @Test

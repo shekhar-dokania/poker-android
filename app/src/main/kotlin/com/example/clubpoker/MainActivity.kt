@@ -1533,6 +1533,9 @@ private fun ClubPokerRoot(
                     onOpenBilling = {
                         pushRoute(AppRoute.BillingRunway)
                     },
+                    onOpenStats = {
+                        pushRoute(AppRoute.PlayerStats)
+                    },
                     onOpenTournamentLobby = { clubId, tournamentId, isDirector ->
                         val cached = notifClubs.firstOrNull { it.clubId == clubId }
                             ?: sessionStore.savedClubs(session.serverUrl).firstOrNull { it.clubId == clubId }

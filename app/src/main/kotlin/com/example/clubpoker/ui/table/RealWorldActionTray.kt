@@ -166,7 +166,7 @@ internal fun computeShowCashRebuyCta(
     tableTerminated: Boolean,
     street: Street,
 ): Boolean {
-    if (inTournamentMode || isQuickSeat || heroStack == null || heroStatus == null) return false
+    if (inTournamentMode || heroStack == null || heroStatus == null) return false
     if (heroStack != 0L || isHeroTurn || isPaused || tableTerminated) return false
     return street == Street.WAITING ||
         street == Street.SHOWDOWN ||
@@ -457,11 +457,7 @@ internal fun computeRealWorldChipSpec(
             else -> "Bet"
         }
         val amountLabel = formatChipAmount(selectedRaise, bbStep, displayInBigBlinds)
-        val chipColor = when {
-            isAllIn -> PokerColors.CrimsonFold
-            selectedRaise >= bbStep * 10 -> PokerColors.Gold
-            else -> PokerColors.EmeraldAction
-        }
+        val chipColor = pokerBetChipColor(selectedRaise, bbStep)
         val accentColor = if (isAllIn) PokerColors.Gold else Color(0xFF4ADE80)
         val layers = when {
             isAllIn -> 4
@@ -496,12 +492,7 @@ internal fun computeRealWorldChipSpec(
     }
     val commitAmt = if (isRaising) selectedRaise else callAmt
     val amountLabel = formatChipAmount(commitAmt, bbStep, displayInBigBlinds)
-    val chipColor = when {
-        isAllIn -> PokerColors.CrimsonFold
-        !isRaising -> PokerColors.EmeraldAction
-        selectedRaise >= bbStep * 10 -> PokerColors.Gold
-        else -> PokerColors.EmeraldAction
-    }
+    val chipColor = pokerBetChipColor(if (isRaising) selectedRaise else maxOf(currentBet, callAmt), bbStep)
     val accentColor = when {
         isAllIn -> PokerColors.Gold
         !isRaising -> Color(0xFF34D399)
@@ -961,6 +952,7 @@ fun RealWorldSplitTableLayout(
     onShowCards: (ShowMask, Int) -> Unit,
     onRabbitHunt: () -> Unit,
     onOpenTopUp: () -> Unit,
+    rebuyCtaLabel: String = "Rebuy Chips",
     onToggleSitOut: (Boolean) -> Unit = {},
     onActivateTimebank: () -> Unit = {},
     onSetPreAction: (PreActionKind, Long) -> Unit = { _, _ -> },
@@ -1206,10 +1198,8 @@ fun RealWorldSplitTableLayout(
     }
     val showHeroTurnTimer = state.isHeroTurn && state.turnRemainingMs > 0
     val hasQueuedPreAction = preActionActive && state.viewerPreAction != PreActionKind.PRE_ACTION_NONE
-    val showRebuyInTier1 = showRebuyCta && hasCardsInHand
     val hasPrompt = showHeroTurnTimer ||
         showImBackCta ||
-        showRebuyInTier1 ||
         hasQueuedPreAction ||
         (state.ritOffered && isRitEligible) ||
         state.rabbitHuntAvailable ||
@@ -1388,7 +1378,6 @@ fun RealWorldSplitTableLayout(
                             feedback = feedback,
                             enabled = enabled,
                             showHeroTurnTimer = showHeroTurnTimer,
-                            showRebuyInTier1 = showRebuyInTier1,
                             showImBackCta = showImBackCta,
                             hasQueuedPreAction = hasQueuedPreAction,
                             isRitEligible = isRitEligible,
@@ -1432,6 +1421,7 @@ fun RealWorldSplitTableLayout(
                         onSetPreAction = onSetPreAction,
                         onDoubleTapCheck = { triggerDoubleTapCheck(null) },
                         onOpenTopUp = onOpenTopUp,
+                        rebuyCtaLabel = rebuyCtaLabel,
                         onCardInteractionChanged = { progress, isFolding ->
                             cardPeekProgress = progress
                             cardFoldDragging = isFolding
@@ -1526,7 +1516,6 @@ private fun RealWorldTier1PromptStrip(
     feedback: PokerFeedbackEngine,
     enabled: Boolean,
     showHeroTurnTimer: Boolean,
-    showRebuyInTier1: Boolean,
     showImBackCta: Boolean,
     hasQueuedPreAction: Boolean,
     isRitEligible: Boolean,
@@ -1620,23 +1609,6 @@ private fun RealWorldTier1PromptStrip(
                             )
                         }
                     }
-                }
-            }
-
-            if (showRebuyInTier1) {
-                Button(
-                    onClick = onOpenTopUp,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("cash_rebuy_cta"),
-                ) {
-                    Text("Rebuy Chips", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                 }
             }
 
@@ -1812,6 +1784,7 @@ private fun RealWorldTier2CardZone(
     onSetPreAction: (PreActionKind, Long) -> Unit,
     onDoubleTapCheck: () -> Unit,
     onOpenTopUp: () -> Unit,
+    rebuyCtaLabel: String = "Rebuy Chips",
     onCardInteractionChanged: (Float, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1869,6 +1842,7 @@ private fun RealWorldTier2CardZone(
             Box(
                 modifier = Modifier
                     .offset(x = cardsHorizontalBiasOffsetDp)
+                    .graphicsLayer { alpha = if (showRebuyCta) 0.42f else 1f }
                     .zIndex(5f),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1923,7 +1897,8 @@ private fun RealWorldTier2CardZone(
                     onCardInteractionChanged = onCardInteractionChanged,
                 )
             }
-        } else if (showRebuyCta) {
+        }
+        if (showRebuyCta) {
             Button(
                 onClick = onOpenTopUp,
                 shape = RoundedCornerShape(999.dp),
@@ -1931,10 +1906,13 @@ private fun RealWorldTier2CardZone(
                     containerColor = PokerColors.Gold,
                     contentColor = Color(0xFF1A1304),
                 ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
-                modifier = Modifier.testTag("cash_rebuy_cta"),
+                modifier = Modifier
+                    .zIndex(12f)
+                    .testTag("cash_rebuy_cta"),
             ) {
-                Text("Rebuy Chips", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(rebuyCtaLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
     }

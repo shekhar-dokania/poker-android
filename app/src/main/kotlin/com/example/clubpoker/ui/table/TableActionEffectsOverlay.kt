@@ -27,11 +27,21 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
+internal fun pokerBetChipColor(amount: Long, bigBlind: Long): Color {
+    val bb = bigBlind.coerceAtLeast(1L)
+    return when {
+        amount >= bb * 10L -> Color(0xFFD99B26) // Gold high-value chip
+        amount >= bb * 3L -> Color(0xFFC62828)  // Crimson mid-value chip
+        else -> Color(0xFF1E6BB8)               // Royal blue standard chip
+    }
+}
+
 sealed interface FeltEffectKind {
     data class CheckKnock(val seatIdx: Int) : FeltEffectKind
     data class ChipFlight(
         val seatIdx: Int,
         val isAllIn: Boolean = false,
+        val chipColor: Color = Color(0xFF1E6BB8),
         val kinematics: ChipGestureKinematics = ChipGestureKinematics.defaultSubtle(isAllIn),
     ) : FeltEffectKind
     data class CardMuck(
@@ -83,6 +93,59 @@ private fun DrawScope.drawChipTrailRibbon(
     }
 }
 
+internal fun DrawScope.drawCasinoChipDisc(
+    center: Offset,
+    radius: Float,
+    chipColor: Color,
+    alpha: Float = 1f,
+    inlayAngleRad: Float = 0f,
+    scaleY: Float = 1f,
+) {
+    if (alpha <= 0.005f) return
+    val r = radius
+    val ry = r * scaleY
+    drawOval(
+        color = chipColor.copy(alpha = alpha),
+        topLeft = Offset(center.x - r, center.y - ry),
+        size = Size(r * 2f, ry * 2f),
+    )
+    val tickInner = r * 0.64f
+    val tickOuter = r * 0.96f
+    val tickStroke = maxOf(1.2.dp.toPx(), r * 0.22f)
+    val tickColor = Color(0xFFFAF0D4).copy(alpha = alpha * 0.90f)
+    for (k in 0 until 6) {
+        val a = inlayAngleRad + (k * (PI / 3.0)).toFloat()
+        val ca = cos(a)
+        val sa = sin(a)
+        drawLine(
+            color = tickColor,
+            start = Offset(center.x + ca * tickInner, center.y + sa * tickInner * scaleY),
+            end = Offset(center.x + ca * tickOuter, center.y + sa * tickOuter * scaleY),
+            strokeWidth = tickStroke,
+            cap = StrokeCap.Butt,
+        )
+    }
+    val innerR = r * 0.54f
+    val innerRy = ry * 0.54f
+    drawOval(
+        color = Color.Black.copy(alpha = alpha * 0.25f),
+        topLeft = Offset(center.x - innerR, center.y - innerRy),
+        size = Size(innerR * 2f, innerRy * 2f),
+    )
+    drawOval(
+        color = PokerColors.Gold.copy(alpha = alpha * 0.78f),
+        topLeft = Offset(center.x - innerR, center.y - innerRy),
+        size = Size(innerR * 2f, innerRy * 2f),
+        style = Stroke(width = maxOf(0.8.dp.toPx(), r * 0.11f)),
+    )
+    drawOval(
+        color = PokerColors.Gold.copy(alpha = alpha * 0.95f),
+        topLeft = Offset(center.x - r, center.y - ry),
+        size = Size(r * 2f, ry * 2f),
+        style = Stroke(width = maxOf(1.0.dp.toPx(), r * 0.14f)),
+    )
+}
+
 private fun DrawScope.drawCasinoChip(
     center: Offset,
     radius: Float,
@@ -98,7 +161,7 @@ private fun DrawScope.drawCasinoChip(
     val depthPx = 2.2.dp.toPx() * scaleY
     val loftSoft = (1f - (shadowOffsetY / 42.dp.toPx()).coerceIn(0f, 0.45f))
     drawOval(
-        color = Color(0x66000000).copy(alpha = (alpha * 0.46f * loftSoft).coerceIn(0f, 1f)),
+        color = Color.Black.copy(alpha = (alpha * 0.44f * loftSoft).coerceIn(0f, 1f)),
         topLeft = Offset(center.x - (r + 1.4.dp.toPx()), center.y + shadowOffsetY - (ry * 0.84f)),
         size = Size((r + 1.4.dp.toPx()) * 2f, ry * 1.68f),
     )
@@ -107,45 +170,13 @@ private fun DrawScope.drawCasinoChip(
         topLeft = Offset(center.x - r, center.y - ry + depthPx),
         size = Size(r * 2f, ry * 2f),
     )
-    drawOval(
-        color = chipColor.copy(alpha = alpha),
-        topLeft = Offset(center.x - r, center.y - ry),
-        size = Size(r * 2f, ry * 2f),
-    )
-    val tickInner = r * 0.64f
-    val tickOuter = r * 0.96f
-    val tickStroke = 2.0.dp.toPx()
-    val tickColor = Color(0xFFFAF0D4).copy(alpha = alpha * 0.90f)
-    for (k in 0 until 6) {
-        val a = inlayAngleRad + (k * (PI / 3.0)).toFloat()
-        val ca = cos(a)
-        val sa = sin(a)
-        drawLine(
-            color = tickColor,
-            start = Offset(center.x + ca * tickInner, center.y + sa * tickInner * scaleY),
-            end = Offset(center.x + ca * tickOuter, center.y + sa * tickOuter * scaleY),
-            strokeWidth = tickStroke,
-            cap = StrokeCap.Butt,
-        )
-    }
-    val innerR = r * 0.56f
-    val innerRy = ry * 0.56f
-    drawOval(
-        color = Color(0x44000000).copy(alpha = alpha * 0.35f),
-        topLeft = Offset(center.x - innerR, center.y - innerRy),
-        size = Size(innerR * 2f, innerRy * 2f),
-    )
-    drawOval(
-        color = PokerColors.Gold.copy(alpha = alpha * 0.68f),
-        topLeft = Offset(center.x - innerR, center.y - innerRy),
-        size = Size(innerR * 2f, innerRy * 2f),
-        style = Stroke(width = 1.dp.toPx()),
-    )
-    drawOval(
-        color = PokerColors.Gold.copy(alpha = alpha),
-        topLeft = Offset(center.x - r, center.y - ry),
-        size = Size(r * 2f, ry * 2f),
-        style = Stroke(width = 1.6.dp.toPx()),
+    drawCasinoChipDisc(
+        center = center,
+        radius = r,
+        chipColor = chipColor,
+        alpha = alpha,
+        inlayAngleRad = inlayAngleRad,
+        scaleY = scaleY,
     )
 }
 
@@ -245,7 +276,7 @@ private fun SingleFeltEffect(
                 val kin = k.kinematics
                 val targetX = cx + (seatX - cx) * 0.42f
                 val targetY = cy + (seatY - cy) * 0.46f
-                val chipColor = if (k.isAllIn) PokerColors.CrimsonFold else PokerColors.EmeraldAction
+                val chipColor = k.chipColor
                 val chipR = if (k.isAllIn) 12.5.dp.toPx() else 10.5.dp.toPx()
 
                 when (kin.style) {
@@ -508,7 +539,7 @@ private fun SingleFeltEffect(
                                     cornerRadius = cornerR,
                                 )
                                 drawRoundRect(
-                                    color = Color(0xFF14523D).copy(alpha = cardAlpha),
+                                    color = Color(0xFF122645).copy(alpha = cardAlpha),
                                     topLeft = Offset(curX + spread - cw / 2f, curY - ch / 2f),
                                     size = Size(cw, ch),
                                     cornerRadius = cornerR,
@@ -545,7 +576,7 @@ private fun SingleFeltEffect(
                                     cornerRadius = cornerR,
                                 )
                                 drawRoundRect(
-                                    color = Color(0xFF14523D).copy(alpha = cardAlpha),
+                                    color = Color(0xFF122645).copy(alpha = cardAlpha),
                                     topLeft = Offset(curX + spread - cw / 2f, curY - ch / 2f),
                                     size = Size(cw, ch),
                                     cornerRadius = cornerR,
@@ -592,7 +623,7 @@ private fun SingleFeltEffect(
                                 val ghostY = quadBezier(seatY, ctrlY, endY, ghostE)
                                 rotate(degrees = rot * 0.85f, pivot = Offset(ghostX, ghostY)) {
                                     drawRoundRect(
-                                        color = Color(0xFF14523D).copy(alpha = cardAlpha * 0.14f),
+                                        color = Color(0xFF122645).copy(alpha = cardAlpha * 0.14f),
                                         topLeft = Offset(ghostX - cw / 2f, ghostY - ch / 2f),
                                         size = Size(cw, ch),
                                         cornerRadius = cornerR,
@@ -608,7 +639,7 @@ private fun SingleFeltEffect(
                                     cornerRadius = cornerR,
                                 )
                                 drawRoundRect(
-                                    color = Color(0xFF14523D).copy(alpha = cardAlpha),
+                                    color = Color(0xFF122645).copy(alpha = cardAlpha),
                                     topLeft = Offset(curX - cw / 2f, curY - ch / 2f),
                                     size = Size(cw, ch),
                                     cornerRadius = cornerR,
@@ -637,17 +668,13 @@ private fun SingleFeltEffect(
                     val x = potX + (seatX - potX) * cp + (i - 1.5f) * 4.dp.toPx() * (1f - cp)
                     val y = potY + (seatY - potY) * cp - arc
                     val a = (1f - ((cp - 0.82f) / 0.18f).coerceIn(0f, 1f))
-                    val r = 7.dp.toPx()
-                    drawCircle(
-                        color = PokerColors.Gold.copy(alpha = a),
-                        radius = r,
+                    drawCasinoChip(
                         center = Offset(x, y),
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = a * 0.9f),
-                        radius = r,
-                        center = Offset(x, y),
-                        style = Stroke(width = 1.3.dp.toPx()),
+                        radius = 7.5.dp.toPx(),
+                        chipColor = Color(0xFFD99B26),
+                        alpha = a,
+                        shadowOffsetY = arc * 0.35f + 2.dp.toPx(),
+                        inlayAngleRad = cp * 4f + i * 0.8f,
                     )
                 }
             }

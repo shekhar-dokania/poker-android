@@ -273,7 +273,7 @@ class PeekableHoleCardTrayTest {
                 street = com.example.clubpoker.proto.Street.WAITING,
             ),
         )
-        assertFalse(
+        assertTrue(
             computeShowCashRebuyCta(
                 inTournamentMode = false,
                 isQuickSeat = true,
