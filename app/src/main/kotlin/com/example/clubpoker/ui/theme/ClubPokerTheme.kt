@@ -115,7 +115,7 @@ private val ClubPokerShapes = Shapes(
     large = RoundedCornerShape(18.dp),
 )
 
-private val ClubPokerDarkScheme = darkColorScheme(
+internal val ClubPokerDarkScheme = darkColorScheme(
     primary = PokerColors.Gold,
     onPrimary = PokerColors.OnGold,
     secondary = PokerColors.EmeraldAction,
@@ -126,6 +126,11 @@ private val ClubPokerDarkScheme = darkColorScheme(
     onSurface = PokerColors.TextPrimary,
     surfaceVariant = PokerColors.SurfaceElevated,
     onSurfaceVariant = PokerColors.TextMuted,
+    surfaceContainerLowest = PokerColors.DeepBg,
+    surfaceContainerLow = PokerColors.SheetBg,
+    surfaceContainer = PokerColors.SurfaceDark,
+    surfaceContainerHigh = PokerColors.SurfaceElevated,
+    surfaceContainerHighest = PokerColors.SurfacePressed,
     error = PokerColors.CrimsonFold,
     onError = Color.White,
 )

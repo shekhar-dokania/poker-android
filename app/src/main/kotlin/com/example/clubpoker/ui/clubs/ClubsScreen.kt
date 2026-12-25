@@ -781,6 +781,7 @@ private fun CreateClubDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         sheetState = sheetState,
         containerColor = PokerColors.SheetBg,
+        contentColor = PokerColors.TextPrimary,
         dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
@@ -955,6 +956,7 @@ private fun JoinClubDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         sheetState = sheetState,
         containerColor = PokerColors.SheetBg,
+        contentColor = PokerColors.TextPrimary,
         dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
@@ -1159,6 +1161,7 @@ internal fun LaunchClubTableSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = PokerColors.SheetBg,
+        contentColor = PokerColors.TextPrimary,
         dragHandle = { PokerSheetDragHandle() },
     ) {
         val focusManager = LocalFocusManager.current
@@ -1497,7 +1500,7 @@ internal fun LaunchClubTableSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium)
+                Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(
                     checked = allowRit,
                     onCheckedChange = { dismissInput(); allowRit = it },
@@ -1510,7 +1513,7 @@ internal fun LaunchClubTableSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium)
+                Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(
                     checked = allowRabbit,
                     onCheckedChange = { dismissInput(); allowRabbit = it },
@@ -1523,7 +1526,7 @@ internal fun LaunchClubTableSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(
                     checked = allowUtgStraddle,
                     onCheckedChange = { dismissInput(); allowUtgStraddle = it },
@@ -1536,7 +1539,7 @@ internal fun LaunchClubTableSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(
                     checked = allowMissStraddle,
                     onCheckedChange = { dismissInput(); allowMissStraddle = it },
@@ -1549,7 +1552,7 @@ internal fun LaunchClubTableSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium)
+                Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(
                     checked = requireBuyinApproval,
                     onCheckedChange = { dismissInput(); requireBuyinApproval = it },

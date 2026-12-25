@@ -1913,6 +1913,7 @@ fun LobbyScreen(
             onDismissRequest = { if (!launchingQuickSeat) showQuickSeatSheet = false },
             sheetState = qsSheetState,
             containerColor = PokerColors.SheetBg,
+            contentColor = PokerColors.TextPrimary,
             dragHandle = { PokerSheetDragHandle() },
         ) {
             Column(
@@ -2358,6 +2359,7 @@ private fun CreateTableBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = PokerColors.SheetBg,
+        contentColor = PokerColors.TextPrimary,
         dragHandle = { PokerSheetDragHandle() },
     ) {
         val focusManager = LocalFocusManager.current
@@ -2376,7 +2378,7 @@ private fun CreateTableBottomSheet(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Create Private Table", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Create Private Table", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = PokerColors.TextPrimary)
 
             val suggestedTableName = remember(variant) { formatAutoTableName(variant.wireValue) }
             OutlinedTextField(
@@ -2752,7 +2754,7 @@ private fun CreateTableBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium)
+                Text("Allow Run It Twice", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(checked = allowRit, onCheckedChange = { dismissInput(); allowRit = it })
             }
 
@@ -2761,7 +2763,7 @@ private fun CreateTableBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium)
+                Text("Allow Rabbit Hunt", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(checked = allowRabbit, onCheckedChange = { dismissInput(); allowRabbit = it })
             }
 
@@ -2770,7 +2772,7 @@ private fun CreateTableBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Text("UTG Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(checked = allowUtgStraddle, onCheckedChange = { dismissInput(); allowUtgStraddle = it })
             }
 
@@ -2779,7 +2781,7 @@ private fun CreateTableBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium)
+                Text("Button Straddle (2×BB)", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(checked = allowMissStraddle, onCheckedChange = { dismissInput(); allowMissStraddle = it })
             }
 
@@ -2788,7 +2790,7 @@ private fun CreateTableBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium)
+                Text("Buy-in & Reload Approval", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                 Switch(checked = requireBuyinApproval, onCheckedChange = { dismissInput(); requireBuyinApproval = it })
             }
 
@@ -2942,6 +2944,7 @@ private fun LobbyAccountMenuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = PokerColors.SheetBg,
+        contentColor = PokerColors.TextPrimary,
         dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
