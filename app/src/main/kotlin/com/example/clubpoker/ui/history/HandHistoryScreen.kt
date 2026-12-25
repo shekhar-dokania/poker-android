@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,20 +31,12 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -61,7 +54,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,8 +69,15 @@ import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserPreferencesStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerSectionHeader
 import com.example.clubpoker.ui.common.PokerStateCard
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.ScreenStateKind
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -407,61 +406,66 @@ fun HandHistoryScreen(
     Scaffold(
         containerColor = PokerColors.DeepBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = PokerColors.TextPrimary,
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = PokerColors.TextPrimary,
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = "Hand History",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val durationSuffix = hands.firstOrNull()?.tableCreatedAtMs?.takeIf { it > 0L }?.let { created ->
+                                val endMs = hands.firstOrNull()?.tableTerminatedAtMs ?: System.currentTimeMillis()
+                                val diffSec = ((endMs - created) / 1000L).coerceAtLeast(0L)
+                                val hours = diffSec / 3600L
+                                val mins = (diffSec % 3600L) / 60L
+                                if (hours > 0L) " • ${hours}h ${mins}m" else " • ${mins.coerceAtLeast(1L)}m"
+                            } ?: ""
+                            Text(
+                                text = "$tableName$durationSuffix",
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                color = PokerColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    actions = {
+                        ActiveServerTag(
+                            serverUrl = session.serverUrl,
+                            modifier = Modifier.padding(end = 4.dp),
                         )
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = "Hand History",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        val durationSuffix = hands.firstOrNull()?.tableCreatedAtMs?.takeIf { it > 0L }?.let { created ->
-                            val endMs = hands.firstOrNull()?.tableTerminatedAtMs ?: System.currentTimeMillis()
-                            val diffSec = ((endMs - created) / 1000L).coerceAtLeast(0L)
-                            val hours = diffSec / 3600L
-                            val mins = (diffSec % 3600L) / 60L
-                            if (hours > 0L) " • ${hours}h ${mins}m" else " • ${mins.coerceAtLeast(1L)}m"
-                        } ?: ""
-                        Text(
-                            text = "$tableName$durationSuffix",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PokerColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    ActiveServerTag(
-                        serverUrl = session.serverUrl,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-                    IconButton(onClick = { showFairDealGuide = true }) {
-                        Icon(
-                            imageVector = Icons.Default.VerifiedUser,
-                            contentDescription = "Fair Deal & Hand Security",
-                            tint = PokerColors.SignalGood,
-                        )
-                    }
-                    IconButton(onClick = { loadFirstPage() }, enabled = !loadingInitial) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = PokerColors.TextMuted,
-                        )
-                    }
-                },
-            )
+                        IconButton(onClick = { showFairDealGuide = true }) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = "Fair Deal & Hand Security",
+                                tint = PokerColors.SignalGood,
+                            )
+                        }
+                        IconButton(onClick = { loadFirstPage() }, enabled = !loadingInitial) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh",
+                                tint = PokerColors.TextMuted,
+                            )
+                        }
+                    },
+                )
+                PokerHairlineDivider()
+            }
         },
     ) { padding ->
         Column(
@@ -486,19 +490,18 @@ fun HandHistoryScreen(
                     .widthIn(max = 720.dp)
                     .weight(1f)
                     .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp + bottomOverlayPadding),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item { Spacer(modifier = Modifier.height(6.dp)) }
-
                 item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PokerColors.SignalGood.copy(alpha = 0.09f))
-                            .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PokerColors.SignalGood.copy(alpha = 0.08f))
+                            .border(1.dp, PokerColors.BorderEmerald, RoundedCornerShape(12.dp))
                             .clickable { showFairDealGuide = true }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -506,7 +509,7 @@ fun HandHistoryScreen(
                             imageVector = Icons.Default.VerifiedUser,
                             contentDescription = null,
                             tint = PokerColors.SignalGood,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "Every hand is sealed before the flop — tap Step Replay to verify.",
@@ -578,32 +581,18 @@ fun HandHistoryScreen(
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                OutlinedButton(
+                                PokerSecondaryButton(
+                                    text = "Load Older Hands",
                                     onClick = { loadOlderHands() },
-                                    enabled = !loadingOlder,
-                                    shape = RoundedCornerShape(12.dp),
+                                    loading = loadingOlder,
                                     modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    if (loadingOlder) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = PokerColors.Gold,
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Load Older Hands",
-                                            color = PokerColors.Gold,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
+                                )
                             }
                         }
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(24.dp + bottomOverlayPadding)) }
+                item { Spacer(modifier = Modifier.navigationBarsPadding().height(8.dp)) }
             }
         }
     }
@@ -710,62 +699,53 @@ fun SavedHandsScreen(
     Scaffold(
         containerColor = PokerColors.DeepBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = PokerColors.TextPrimary,
-                        )
-                    }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Saved Hands",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(PokerColors.Gold.copy(alpha = 0.16f))
-                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                .testTag("saved_hands_count_pill"),
-                        ) {
-                            Text(
-                                text = "${hands.size} / $limit",
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = PokerColors.Gold,
-                                maxLines = 1,
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = PokerColors.TextPrimary,
                             )
                         }
-                    }
-                },
-                actions = {
-                    ActiveServerTag(
-                        serverUrl = session.serverUrl,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-                    IconButton(onClick = { loadSavedHands(isPullRefresh = true) }, enabled = !loadingInitial && !refreshing) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = PokerColors.TextMuted,
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Saved Hands",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            PokerStatusPill(
+                                text = "${hands.size} / $limit",
+                                tone = PokerPillTone.GOLD,
+                                modifier = Modifier.testTag("saved_hands_count_pill"),
+                            )
+                        }
+                    },
+                    actions = {
+                        ActiveServerTag(
+                            serverUrl = session.serverUrl,
+                            modifier = Modifier.padding(end = 4.dp),
                         )
-                    }
-                },
-            )
+                        IconButton(onClick = { loadSavedHands(isPullRefresh = true) }, enabled = !loadingInitial && !refreshing) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh",
+                                tint = PokerColors.TextMuted,
+                            )
+                        }
+                    },
+                )
+                PokerHairlineDivider()
+            }
         },
     ) { padding ->
         PullToRefreshBox(
@@ -794,9 +774,9 @@ fun SavedHandsScreen(
                         .widthIn(max = 720.dp)
                         .weight(1f)
                         .padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp + bottomOverlayPadding),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item { Spacer(modifier = Modifier.height(6.dp)) }
 
                     if (loadingInitial && hands.isEmpty()) {
                         item {
@@ -844,7 +824,7 @@ fun SavedHandsScreen(
                         }
                     }
 
-                    item { Spacer(modifier = Modifier.height(24.dp + bottomOverlayPadding)) }
+                    item { Spacer(modifier = Modifier.navigationBarsPadding().height(8.dp)) }
                 }
             }
         }
@@ -896,23 +876,15 @@ private fun HandSummaryCard(
         }
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) Color(0xFF132A21) else PokerColors.SurfaceDark,
-        ),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) PokerColors.Gold else PokerColors.SurfaceElevated,
-                shape = RoundedCornerShape(14.dp),
-            )
-            .clickable(onClick = onSelect),
+    PokerSurfaceCard(
+        accentBorder = selected,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        onClick = onSelect,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -922,7 +894,9 @@ private fun HandSummaryCard(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
                 ) {
                     val displayNum = if (item.handNumber > 0L) item.handNumber else item.handId
                     val handLabel = if (displayNum > 0L) "Hand #$displayNum" else "Hand"
@@ -931,9 +905,9 @@ private fun HandSummaryCard(
                     val titleText = "$handLabel$variantPart$stakesPart"
                     Text(
                         text = titleText,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.tabularNumbers(),
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
+                        color = if (selected) PokerColors.GoldBright else PokerColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -941,10 +915,10 @@ private fun HandSummaryCard(
 
                 Text(
                     text = deltaText,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.titleSmall.tabularNumbers(),
                     fontWeight = FontWeight.Bold,
                     color = deltaColor,
+                    maxLines = 1,
                 )
             }
 
@@ -978,8 +952,8 @@ private fun HandSummaryCard(
             }
             Text(
                 text = outcomeText,
-                style = MaterialTheme.typography.bodySmall,
-                color = PokerColors.Gold,
+                style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                color = PokerColors.GoldBright,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -994,12 +968,12 @@ private fun HandSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (heroCards.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
                             heroCards.forEach { c ->
                                 com.example.clubpoker.ui.table.PlayingCardView(
                                     card = com.example.clubpoker.proto.PokerCard(c),
-                                    width = 19.dp,
-                                    height = 27.dp,
+                                    width = 21.dp,
+                                    height = 30.dp,
                                     fourColorDeck = fourColorDeck,
                                 )
                             }
@@ -1009,17 +983,17 @@ private fun HandSummaryCard(
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(20.dp)
-                                .background(PokerColors.SurfaceElevated),
+                                .height(22.dp)
+                                .background(PokerColors.BorderSubtle),
                         )
                     }
                     if (boardCards.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
                             boardCards.forEach { c ->
                                 com.example.clubpoker.ui.table.PlayingCardView(
                                     card = com.example.clubpoker.proto.PokerCard(c),
-                                    width = 19.dp,
-                                    height = 27.dp,
+                                    width = 21.dp,
+                                    height = 30.dp,
                                     fourColorDeck = fourColorDeck,
                                 )
                             }
@@ -1028,52 +1002,55 @@ private fun HandSummaryCard(
                 }
             }
 
+            PokerHairlineDivider(color = PokerColors.BorderSubtle.copy(alpha = 0.65f))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                    Text(
-                        text = formattedTime,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PokerColors.TextMuted,
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (onToggleBookmark != null) {
-                            IconButton(
-                                onClick = onToggleBookmark,
-                                enabled = !bookmarkBusy,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("hand_bookmark_${item.handId}"),
-                            ) {
-                                Icon(
-                                    imageVector = if (item.bookmarked) {
-                                        Icons.Default.Bookmark
-                                    } else {
-                                        Icons.Default.BookmarkBorder
-                                    },
-                                    contentDescription = if (item.bookmarked) "Remove bookmark" else "Save hand",
-                                    tint = if (item.bookmarked) PokerColors.Gold else PokerColors.TextMuted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
+                Text(
+                    text = formattedTime,
+                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                    color = PokerColors.TextMuted,
+                    maxLines = 1,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onToggleBookmark != null) {
                         IconButton(
-                            onClick = onShare,
-                            modifier = Modifier.size(32.dp),
+                            onClick = onToggleBookmark,
+                            enabled = !bookmarkBusy,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("hand_bookmark_${item.handId}"),
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share Hand",
-                                tint = PokerColors.Gold,
-                                modifier = Modifier.size(16.dp),
+                                imageVector = if (item.bookmarked) {
+                                    Icons.Default.Bookmark
+                                } else {
+                                    Icons.Default.BookmarkBorder
+                                },
+                                contentDescription = if (item.bookmarked) "Remove bookmark" else "Save hand",
+                                tint = if (item.bookmarked) PokerColors.GoldBright else PokerColors.TextMuted,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
+                    IconButton(
+                        onClick = onShare,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share Hand",
+                            tint = PokerColors.Gold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
 
             if (item.wentToShowdown || item.hasRabbitHunt || (showBookmarkedBadge && item.bookmarked)) {
@@ -1082,13 +1059,17 @@ private fun HandSummaryCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (item.wentToShowdown) {
-                        HistoryBadge("Showdown", PokerColors.EmeraldAction)
+                        PokerStatusPill(text = "Showdown", tone = PokerPillTone.LIVE)
                     }
                     if (item.hasRabbitHunt) {
-                        HistoryBadge("Rabbit Hunt", PokerColors.CallSlate)
+                        PokerStatusPill(text = "Rabbit Hunt", tone = PokerPillTone.INFO)
                     }
                     if (showBookmarkedBadge && item.bookmarked) {
-                        HistoryBadge("Bookmarked", PokerColors.GoldSoft, textColor = PokerColors.Gold)
+                        PokerStatusPill(
+                            text = "Bookmarked",
+                            tone = PokerPillTone.GOLD,
+                            icon = Icons.Default.Bookmark,
+                        )
                     }
                 }
             }
@@ -1103,13 +1084,11 @@ private fun SessionTopSwingsStrip(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = "Key Hands",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = PokerColors.Gold,
+        PokerSectionHeader(
+            title = "Key Hands",
+            badgeText = "${highlights.size}",
         )
         Row(
             modifier = Modifier
@@ -1134,34 +1113,38 @@ private fun SessionTopSwingsStrip(
                 }.ifBlank { "Tap to replay" }
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 148.dp, max = 186.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PokerColors.SurfaceDark)
-                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .widthIn(min = 152.dp, max = 192.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                colors = listOf(PokerColors.CardGradientTop, PokerColors.CardGradientBottom),
+                            ),
+                        )
+                        .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                         .clickable { onOpenReplay(item.hand.handId) }
-                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                         .testTag("history_swing_card_${item.hand.handId}"),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = item.tag.uppercase(Locale.US),
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.5.sp,
                         color = accent,
                         maxLines = 1,
                     )
                     Text(
                         text = item.statLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.titleSmall.tabularNumbers(),
                         fontWeight = FontWeight.Bold,
                         color = PokerColors.TextPrimary,
                         maxLines = 1,
                     )
                     Text(
                         text = handCaption,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         color = PokerColors.TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1169,27 +1152,5 @@ private fun SessionTopSwingsStrip(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HistoryBadge(
-    label: String,
-    bgColor: Color,
-    textColor: Color = Color.White,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor.copy(alpha = 0.25f))
-            .border(1.dp, bgColor.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = textColor,
-        )
     }
 }

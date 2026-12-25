@@ -62,6 +62,8 @@ enum class PokerCue {
     CHIP_BET,
     ALL_IN,
     FOLD_MUCK,
+    FOLD_WHIP,
+    CHIP_SPLASH,
     CARD_PEEK,
     CARD_DEAL,
     YOUR_TURN,
@@ -102,6 +104,16 @@ internal object PokerHapticPatterns {
         PokerCue.FOLD_MUCK -> HapticWaveform(
             timingsMs = longArrayOf(0L, 26L),
             amplitudes = intArrayOf(0, 95),
+        )
+        // Snappy double card-flick snap for angled/whip fold
+        PokerCue.FOLD_WHIP -> HapticWaveform(
+            timingsMs = longArrayOf(0L, 10L, 18L, 14L),
+            amplitudes = intArrayOf(0, 130, 0, 165),
+        )
+        // Crisp cascading clay chip splash taps
+        PokerCue.CHIP_SPLASH -> HapticWaveform(
+            timingsMs = longArrayOf(0L, 10L, 22L, 12L, 20L, 14L, 24L, 16L),
+            amplitudes = intArrayOf(0, 120, 0, 155, 0, 185, 0, 140),
         )
         // Delicate paper-bend micro-tick
         PokerCue.CARD_PEEK -> HapticWaveform(
@@ -153,6 +165,8 @@ internal object PokerSoundSynth {
         PokerCue.CHIP_BET -> synthesizeChipBet()
         PokerCue.ALL_IN -> synthesizeAllIn()
         PokerCue.FOLD_MUCK -> synthesizeFoldMuck()
+        PokerCue.FOLD_WHIP -> synthesizeFoldWhip()
+        PokerCue.CHIP_SPLASH -> synthesizeChipSplash()
         PokerCue.CARD_PEEK -> synthesizeCardPeek()
         PokerCue.CARD_DEAL -> synthesizeCardDeal()
         PokerCue.YOUR_TURN -> synthesizeYourTurn()
@@ -336,6 +350,35 @@ internal object PokerSoundSynth {
         val rng = intArrayOf(0x71B2_9C43)
         addFeltSlide(buf, 0.002, 0.145, 0.88, rng)
         return toPcm(buf, gain = 0.70)
+    }
+
+    private fun synthesizeFoldWhip(): ShortArray {
+        val buf = DoubleArray((0.115 * SAMPLE_RATE).toInt())
+        val rng = intArrayOf(0x52D8_4A91)
+        val snapLen = (0.022 * SAMPLE_RATE).toInt()
+        var prev = 0.0
+        for (i in 0 until snapLen) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val n = nextNoise(rng)
+            val hp = n - prev * 0.72
+            prev = n
+            buf[i] += hp * exp(-t / 0.006) * 0.85
+        }
+        addFeltSlide(buf, 0.006, 0.095, 0.92, rng)
+        return toPcm(buf, gain = 0.78)
+    }
+
+    private fun synthesizeChipSplash(): ShortArray {
+        val buf = DoubleArray((0.26 * SAMPLE_RATE).toInt())
+        val rng = intArrayOf(0x6C41_B3E7)
+        addFeltSlide(buf, 0.002, 0.065, 0.28, rng)
+        val times = doubleArrayOf(0.005, 0.036, 0.068, 0.104, 0.148)
+        val amps = doubleArrayOf(0.76, 0.94, 0.88, 0.98, 0.72)
+        val pitches = doubleArrayOf(0.93, 1.06, 0.98, 1.11, 1.02)
+        for (k in times.indices) {
+            addDryClayChipClack(buf, times[k], amps[k], pitches[k], rng)
+        }
+        return toPcm(buf, gain = 0.88)
     }
 
     private fun synthesizeCardPeek(): ShortArray {

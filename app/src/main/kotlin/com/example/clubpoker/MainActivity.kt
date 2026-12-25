@@ -23,6 +23,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -1244,8 +1245,8 @@ private fun ClubPokerRoot(
     AnimatedContent(
         targetState = currentRoute,
         transitionSpec = {
-            (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 12 }) togetherWith
-                (fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 16 })
+            (fadeIn(tween(180)) + scaleIn(initialScale = 0.985f, animationSpec = tween(180))) togetherWith
+                fadeOut(tween(130))
         },
         label = "appRouteTransition",
     ) { r ->

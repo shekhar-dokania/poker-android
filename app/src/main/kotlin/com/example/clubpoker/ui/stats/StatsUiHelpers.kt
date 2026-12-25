@@ -8,10 +8,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,11 +29,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,6 +56,10 @@ import com.example.clubpoker.data.formatSampleConfidenceLabel
 import com.example.clubpoker.data.formatStackBucketLabel
 import com.example.clubpoker.data.formatStatsPct
 import com.example.clubpoker.data.parseStatsCardCode
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.table.PlayingCardView
 import com.example.clubpoker.ui.theme.PokerColors
 import java.text.SimpleDateFormat
@@ -155,6 +156,7 @@ fun SampleConfidenceBadge(
     ) {
         Text(
             text = label,
+            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
             color = accent,
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
@@ -213,10 +215,12 @@ fun StatsProPillBadge(modifier: Modifier = Modifier) {
         text = "PRO",
         fontSize = 9.sp,
         fontWeight = FontWeight.ExtraBold,
-        color = Color(0xFF1A1405),
+        letterSpacing = 0.4.sp,
+        color = PokerColors.OnGold,
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(PokerColors.Gold)
+            .border(0.75.dp, PokerColors.GoldBright.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
             .padding(horizontal = 6.dp, vertical = 1.5.dp),
     )
 }
@@ -232,13 +236,13 @@ fun StatsKpiTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(PokerColors.DeepBg)
-            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(PokerColors.DeepBg.copy(alpha = 0.88f))
+            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(12.dp))
             .then(if (onInfoClick != null) Modifier.clickable(onClick = onInfoClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -252,7 +256,7 @@ fun StatsKpiTile(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f),
             )
             if (onInfoClick != null) {
                 Icon(
@@ -260,14 +264,14 @@ fun StatsKpiTile(
                     contentDescription = "About $label",
                     tint = PokerColors.TextMuted.copy(alpha = 0.72f),
                     modifier = Modifier
-                        .padding(start = 3.dp)
-                        .size(11.dp),
+                        .padding(start = 4.dp)
+                        .size(12.dp),
                 )
             }
         }
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.tabularNumbers(),
             color = valueColor,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
@@ -276,7 +280,9 @@ fun StatsKpiTile(
         if (!sublabel.isNullOrBlank()) {
             Text(
                 text = sublabel,
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                 fontSize = 9.5.sp,
+                lineHeight = 12.sp,
                 color = PokerColors.TextMuted.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -296,11 +302,11 @@ fun StatsHandsSummaryTile(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(PokerColors.DeepBg)
-            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(PokerColors.DeepBg.copy(alpha = 0.88f))
+            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(12.dp))
             .then(if (onInfoClick != null) Modifier.clickable(onClick = onInfoClick) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 11.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -321,13 +327,13 @@ fun StatsHandsSummaryTile(
                         imageVector = Icons.Outlined.Info,
                         contentDescription = "About Hands Played",
                         tint = PokerColors.TextMuted.copy(alpha = 0.72f),
-                        modifier = Modifier.size(11.dp),
+                        modifier = Modifier.size(12.dp),
                     )
                 }
             }
             Text(
                 text = "Sample: ${formatSampleConfidenceLabel(confidence)}",
-                fontSize = 9.5.sp,
+                fontSize = 10.sp,
                 color = confColor,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -335,7 +341,7 @@ fun StatsHandsSummaryTile(
         }
         Text(
             text = handsDealt?.let { formatCompactNumber(it) } ?: "—",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.tabularNumbers(),
             color = PokerColors.TextPrimary,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
@@ -353,29 +359,36 @@ fun StatsLockedTeaserCard(
     onUpgrade: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-        border = BorderStroke(1.dp, PokerColors.GoldSoft),
+    PokerSurfaceCard(
+        modifier = modifier,
+        accentBorder = true,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = PokerColors.Gold,
-                    modifier = Modifier.size(15.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.Gold.copy(alpha = 0.14f))
+                        .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = PokerColors.Gold,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
@@ -389,14 +402,20 @@ fun StatsLockedTeaserCard(
                     StatsProPillBadge()
                 }
                 if (onInfoClick != null) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = "About $title",
-                        tint = PokerColors.Gold.copy(alpha = 0.8f),
+                    Box(
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
                             .clickable(onClick = onInfoClick),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "About $title",
+                            tint = PokerColors.Gold.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
             Text(
@@ -405,23 +424,11 @@ fun StatsLockedTeaserCard(
                 color = PokerColors.TextMuted,
                 textAlign = TextAlign.Center,
             )
-            Button(
+            PokerPrimaryButton(
+                text = ctaLabel,
                 onClick = onUpgrade,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PokerColors.Gold,
-                    contentColor = Color(0xFF1A1405),
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.height(38.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(ctaLabel, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
+                icon = Icons.Default.Star,
+            )
         }
     }
 }
@@ -482,7 +489,7 @@ fun AdvancedStatsGridCard(
             letterSpacing = 0.7.sp,
         )
         MetricPillGrid(items = preflopItems, onStatInfoClick = onStatInfoClick)
-        HorizontalDivider(color = PokerColors.SurfaceElevated)
+        PokerHairlineDivider()
         Text(
             text = "POSTFLOP & SHOWDOWN",
             style = MaterialTheme.typography.labelSmall,
@@ -499,19 +506,19 @@ private fun MetricPillGrid(
     items: List<MetricPillSpec>,
     onStatInfoClick: ((key: String, value: String, numeric: Double?) -> Unit)? = null,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         items.chunked(3).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 rowItems.forEach { item ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PokerColors.DeepBg)
-                            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(PokerColors.DeepBg.copy(alpha = 0.88f))
+                            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(11.dp))
                             .then(
                                 if (onStatInfoClick != null) {
                                     Modifier.clickable { onStatInfoClick(item.key, item.value, item.numeric) }
@@ -519,16 +526,17 @@ private fun MetricPillGrid(
                                     Modifier
                                 },
                             )
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.Center,
                         ) {
                             Text(
                                 text = item.label,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 color = PokerColors.TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -538,13 +546,16 @@ private fun MetricPillGrid(
                                 Icon(
                                     imageVector = Icons.Outlined.Info,
                                     contentDescription = "About ${item.label}",
-                                    tint = PokerColors.TextMuted.copy(alpha = 0.68f),
-                                    modifier = Modifier.size(10.dp),
+                                    tint = PokerColors.TextMuted.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .padding(start = 2.dp)
+                                        .size(10.dp),
                                 )
                             }
                         }
                         Text(
                             text = item.value,
+                            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = PokerColors.TextPrimary,
@@ -629,8 +640,9 @@ private fun ProfitBarRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -639,21 +651,21 @@ private fun ProfitBarRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(label, style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
                 if (onClick != null) {
                     Icon(
                         imageVector = Icons.Outlined.Info,
                         contentDescription = "About $label",
-                        tint = PokerColors.TextMuted.copy(alpha = 0.68f),
-                        modifier = Modifier.size(11.dp),
+                        tint = PokerColors.TextMuted.copy(alpha = 0.72f),
+                        modifier = Modifier.size(12.dp),
                     )
                 }
             }
             Text(
                 text = "${formatBbPer100(bbPer100)} BB/100",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                 fontWeight = FontWeight.Bold,
                 color = valueColor,
             )
@@ -663,7 +675,8 @@ private fun ProfitBarRow(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(PokerColors.DeepBg),
+                .background(PokerColors.DeepBg)
+                .border(0.75.dp, PokerColors.BorderSubtle, RoundedCornerShape(999.dp)),
         ) {
             if (frac > 0f) {
                 Box(
@@ -709,7 +722,10 @@ fun BetSizingBreakdownCard(
             buckets.forEach { (label, pctAndCnt, color) ->
                 val (pct, cnt) = pctAndCnt
                 val frac = ((pct ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(
+                    modifier = Modifier.padding(vertical = 1.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -717,7 +733,7 @@ fun BetSizingBreakdownCard(
                         Text(label, style = MaterialTheme.typography.bodySmall, color = PokerColors.TextMuted)
                         Text(
                             text = "${formatStatsPct(pct)} ($cnt)",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                             fontWeight = FontWeight.Bold,
                             color = PokerColors.TextPrimary,
                         )
@@ -725,15 +741,16 @@ fun BetSizingBreakdownCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
+                            .height(8.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(PokerColors.DeepBg),
+                            .background(PokerColors.DeepBg)
+                            .border(0.75.dp, PokerColors.BorderSubtle, RoundedCornerShape(999.dp)),
                     ) {
                         if (frac > 0f) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(frac.coerceAtLeast(0.03f))
-                                    .height(7.dp)
+                                    .height(8.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(color),
                             )
@@ -775,19 +792,19 @@ fun PositionBreakdownCard(
                 HeaderCell("3B", Modifier.weight(0.8f), TextAlign.End)
                 HeaderCell("BB/100", Modifier.weight(1.1f), TextAlign.End)
             }
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
-            sorted.forEach { row ->
+            PokerHairlineDivider()
+            sorted.forEachIndexed { idx, row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp),
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         formatPositionLabel(row.position),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
-                        color = PokerColors.Gold,
+                        color = PokerColors.GoldBright,
                         modifier = Modifier.weight(0.9f),
                     )
                     DataCell(formatCompactNumber(row.handsDealt), Modifier.weight(0.95f))
@@ -799,6 +816,9 @@ fun PositionBreakdownCard(
                         Modifier.weight(1.1f),
                         color = bbColor(row.bbPer100),
                     )
+                }
+                if (idx < sorted.lastIndex) {
+                    PokerHairlineDivider(color = PokerColors.BorderSubtle.copy(alpha = 0.55f))
                 }
             }
         }
@@ -834,12 +854,12 @@ fun StackDepthBreakdownCard(
                 HeaderCell("PFR", Modifier.weight(0.85f), TextAlign.End)
                 HeaderCell("BB/100", Modifier.weight(1.1f), TextAlign.End)
             }
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
-            sorted.forEach { row ->
+            PokerHairlineDivider()
+            sorted.forEachIndexed { idx, row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp),
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -857,6 +877,9 @@ fun StackDepthBreakdownCard(
                         Modifier.weight(1.1f),
                         color = bbColor(row.bbPer100),
                     )
+                }
+                if (idx < sorted.lastIndex) {
+                    PokerHairlineDivider(color = PokerColors.BorderSubtle.copy(alpha = 0.55f))
                 }
             }
         }
@@ -882,10 +905,10 @@ fun ShowdownSampleRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(PokerColors.DeepBg)
-            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(12.dp))
+            .background(PokerColors.DeepBg.copy(alpha = 0.9f))
+            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(12.dp))
             .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -910,13 +933,14 @@ fun ShowdownSampleRow(
                             append(ts)
                         }
                     },
+                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                     fontSize = 10.sp,
                     color = PokerColors.TextMuted,
                 )
             }
             Text(
                 text = "$deltaText chips",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
                 fontWeight = FontWeight.ExtraBold,
                 color = deltaColor,
             )
@@ -984,16 +1008,14 @@ fun StatsSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+    PokerSurfaceCard(
+        modifier = modifier,
+        accentBorder = isProBadge,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1003,16 +1025,25 @@ fun StatsSectionCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     if (leadingIcon != null) {
-                        Icon(
-                            imageVector = leadingIcon,
-                            contentDescription = null,
-                            tint = PokerColors.Gold,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = leadingIcon,
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                     Text(
                         text = title,
@@ -1027,19 +1058,26 @@ fun StatsSectionCard(
                         StatsProPillBadge()
                     }
                     if (onInfoClick != null) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = "About $title",
-                            tint = PokerColors.Gold.copy(alpha = 0.85f),
+                        Box(
                             modifier = Modifier
-                                .size(16.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
                                 .clickable(onClick = onInfoClick),
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = "About $title",
+                                tint = PokerColors.Gold.copy(alpha = 0.85f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         fontSize = 10.sp,
                         color = PokerColors.TextMuted,
                         maxLines = 1,
@@ -1076,6 +1114,7 @@ fun ColorTagSelectorRow(
             val dotColor = playerNoteTagColor(tag)
             Row(
                 modifier = Modifier
+                    .heightIn(min = 34.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         when {
@@ -1088,31 +1127,51 @@ fun ColorTagSelectorRow(
                         width = if (selected) 1.5.dp else 1.dp,
                         color = when {
                             selected && dotColor != null -> dotColor
-                            selected -> PokerColors.Gold
-                            else -> PokerColors.SurfaceElevated
+                            selected -> PokerColors.GoldBright
+                            else -> PokerColors.BorderSubtle
                         },
                         shape = RoundedCornerShape(999.dp),
                     )
                     .clickable {
                         if (locked) onLockedTagTap() else onSelectTag(tag)
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (dotColor != null) {
                     Box(
                         modifier = Modifier
-                            .size(9.dp)
+                            .size(14.dp)
                             .clip(CircleShape)
-                            .background(dotColor),
-                    )
+                            .then(
+                                if (selected) {
+                                    Modifier
+                                        .background(dotColor.copy(alpha = 0.25f))
+                                        .border(1.2.dp, dotColor.copy(alpha = 0.9f), CircleShape)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (selected) 8.dp else 9.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                    }
                 }
                 Text(
                     text = playerNoteTagLabel(tag),
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (locked) PokerColors.TextMuted else PokerColors.TextPrimary,
+                    color = when {
+                        locked -> PokerColors.TextMuted
+                        selected && dotColor == null -> PokerColors.GoldBright
+                        else -> PokerColors.TextPrimary
+                    },
                 )
                 if (locked) {
                     Icon(
@@ -1151,7 +1210,7 @@ private fun DataCell(
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodySmall.tabularNumbers(),
         color = color,
         fontWeight = FontWeight.Medium,
         textAlign = TextAlign.End,

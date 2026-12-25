@@ -1,39 +1,32 @@
 package com.example.clubpoker.ui.compliance
 
 import com.example.clubpoker.data.userFriendlyMessage
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -47,9 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.clubpoker.data.PokerApiClient
@@ -57,6 +48,16 @@ import com.example.clubpoker.BuildConfig
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -96,49 +97,53 @@ fun GrievanceScreen(
     Scaffold(
         containerColor = PokerColors.DeepBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = PokerColors.TextPrimary,
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = PokerColors.TextPrimary,
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = "Support & Grievance",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (BuildConfig.DEBUG) {
+                                    "Compliance & reporting • ${ServerEnvironment.shortLabel(session.serverUrl)}"
+                                } else {
+                                    "Compliance & reporting"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    },
+                    actions = {
+                        ActiveServerTag(
+                            serverUrl = session.serverUrl,
+                            modifier = Modifier.padding(end = 12.dp),
                         )
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = "Support & Grievance",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = if (BuildConfig.DEBUG) {
-                                "Compliance & reporting • ${ServerEnvironment.shortLabel(session.serverUrl)}"
-                            } else {
-                                "Compliance & reporting"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PokerColors.TextMuted,
-                        )
-                    }
-                },
-                actions = {
-                    ActiveServerTag(
-                        serverUrl = session.serverUrl,
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
-                },
-            )
+                    },
+                )
+                PokerHairlineDivider()
+            }
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .imePadding(),
+                .imePadding()
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             com.example.clubpoker.ui.common.TopMessageBanner(
@@ -164,17 +169,12 @@ fun GrievanceScreen(
         ) {
             val ticketId = submittedTicketId
             if (ticketId != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.FeltEdge),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                PokerSurfaceCard(
+                    accentBorder = true,
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(20.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -183,21 +183,30 @@ fun GrievanceScreen(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 tint = PokerColors.SignalGood,
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(30.dp),
                             )
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = "Grievance Submitted",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = PokerColors.SignalGood,
                                 )
-                                Text(
-                                    text = "Report Submitted",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = PokerColors.Gold,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Report Submitted",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PokerColors.GoldBright,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    PokerStatusPill(
+                                        text = selectedCategory,
+                                        tone = PokerPillTone.LIVE,
+                                    )
+                                }
                             }
                         }
 
@@ -211,44 +220,31 @@ fun GrievanceScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            OutlinedButton(
+                            PokerSecondaryButton(
+                                text = "Submit Another",
                                 onClick = {
                                     submittedTicketId = null
                                     subject = ""
                                     description = ""
                                     errorMessage = null
                                 },
+                                accentColor = PokerColors.TextPrimary,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Submit Another", color = PokerColors.TextPrimary)
-                            }
-                            Button(
+                            )
+                            PokerPrimaryButton(
+                                text = "Done",
                                 onClick = onBack,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokerColors.Gold,
-                                    contentColor = Color(0xFF1A1304),
-                                ),
-                            ) {
-                                Text("Done", fontWeight = FontWeight.Bold)
-                            }
+                            )
                         }
                     }
                 }
             } else {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+                PokerSurfaceCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             text = "Category",
                             style = MaterialTheme.typography.labelLarge,
@@ -263,10 +259,18 @@ fun GrievanceScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             categories.forEach { category ->
+                                val isSelected = selectedCategory == category.id
                                 FilterChip(
-                                    selected = selectedCategory == category.id,
+                                    selected = isSelected,
                                     onClick = { selectedCategory = category.id },
-                                    label = { Text(category.label) },
+                                    label = {
+                                        Text(
+                                            text = category.label,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    },
+                                    colors = pokerFilterChipColors(),
+                                    border = pokerFilterChipBorder(isSelected),
                                 )
                             }
                         }
@@ -281,8 +285,13 @@ fun GrievanceScreen(
                             placeholder = { Text("Brief summary of the issue") },
                             singleLine = true,
                             supportingText = {
-                                Text("${subject.trim().length}/$maxSubj")
+                                Text(
+                                    text = "${subject.trim().length}/$maxSubj",
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                    color = PokerColors.TextMuted,
+                                )
                             },
+                            colors = pokerOutlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
 
@@ -297,12 +306,18 @@ fun GrievanceScreen(
                             minLines = 5,
                             maxLines = 10,
                             supportingText = {
-                                Text("${description.trim().length}/$maxDesc")
+                                Text(
+                                    text = "${description.trim().length}/$maxDesc",
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                    color = PokerColors.TextMuted,
+                                )
                             },
+                            colors = pokerOutlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        Button(
+                        PokerPrimaryButton(
+                            text = if (submitting) "Submitting..." else "Submit Report",
                             onClick = {
                                 val cleanSubject = subject.trim()
                                 val cleanDesc = description.trim()
@@ -345,28 +360,11 @@ fun GrievanceScreen(
                                 }
                             },
                             enabled = !submitting,
+                            loading = submitting,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
                                 .testTag("grievance_submit_btn"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PokerColors.Gold,
-                                contentColor = Color(0xFF1A1304),
-                            ),
-                        ) {
-                            if (submitting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFF1A1304),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Submitting...", fontWeight = FontWeight.Bold)
-                            } else {
-                                Text("Submit Report", fontWeight = FontWeight.Bold)
-                            }
-                        }
+                        )
                     }
                 }
             }

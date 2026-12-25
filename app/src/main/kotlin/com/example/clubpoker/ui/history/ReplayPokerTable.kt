@@ -400,7 +400,7 @@ internal fun ReplayPokerTable(
             )
             // Gold trim
             drawRoundRect(
-                color = PokerColors.GoldSoft,
+                color = PokerColors.BorderGold.copy(alpha = 0.72f),
                 topLeft = Offset(padX - trimPx, padTop - trimPx),
                 size = Size(ovalW + trimPx * 2f, ovalH + trimPx * 2f),
                 cornerRadius = CornerRadius(corner + trimPx, corner + trimPx),
@@ -420,7 +420,7 @@ internal fun ReplayPokerTable(
             // Inner casino betting line ring
             if (ovalW > insetPx * 3f && ovalH > insetPx * 3f) {
                 drawRoundRect(
-                    color = Color(0x1AD9B25F),
+                    color = PokerColors.Gold.copy(alpha = 0.12f),
                     topLeft = Offset(padX + insetPx, padTop + insetPx),
                     size = Size(ovalW - insetPx * 2f, ovalH - insetPx * 2f),
                     cornerRadius = CornerRadius((corner - insetPx).coerceAtLeast(10f)),
@@ -506,9 +506,13 @@ internal fun ReplayPokerTable(
             if (frame.potTotal > 0L || frame.boardA.any { it != null }) {
                 Box(
                     modifier = Modifier
+                        .shadow(
+                            elevation = if (isCompactPreview) 2.dp else 6.dp,
+                            shape = RoundedCornerShape(999.dp),
+                        )
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x99000000))
-                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                        .background(Color(0xB806120F))
+                        .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(999.dp))
                         .padding(
                             horizontal = if (isCompactPreview) 9.dp else 14.dp,
                             vertical = if (isCompactPreview) 2.dp else 4.dp,
@@ -516,13 +520,14 @@ internal fun ReplayPokerTable(
                 ) {
                     Text(
                         text = "POT ${formatChipAmount(frame.potTotal, effectiveBb, displayInBigBlinds)}",
-                        color = PokerColors.Gold,
+                        color = PokerColors.GoldBright,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = when {
                             isCompactPreview -> 10.sp
                             frame.hasBoardB -> 12.5.sp
                             else -> 14.sp
                         },
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                     )
                 }
@@ -561,7 +566,7 @@ internal fun ReplayPokerTable(
                 if (frame.hasBoardB) {
                     Text(
                         text = "R1",
-                        color = PokerColors.Gold,
+                        color = PokerColors.GoldBright,
                         fontSize = if (isCompactPreview) 8.5.sp else 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.width(if (isCompactPreview) 14.dp else 15.dp),
@@ -579,7 +584,7 @@ internal fun ReplayPokerTable(
                                 .alpha(if (comboDimmed) 0.42f else 1f)
                                 .then(
                                     if (inCombo) {
-                                        Modifier.border(1.5.dp, PokerColors.Gold, RoundedCornerShape(cardCorner))
+                                        Modifier.border(1.5.dp, PokerColors.GoldBright, RoundedCornerShape(cardCorner))
                                     } else {
                                         Modifier
                                     },
@@ -594,7 +599,7 @@ internal fun ReplayPokerTable(
                             modifier = Modifier
                                 .size(width = cardW, height = cardH)
                                 .clip(RoundedCornerShape(cardCorner))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(cardCorner)),
+                                .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(cardCorner)),
                         )
                     }
                 }
@@ -608,7 +613,7 @@ internal fun ReplayPokerTable(
                 ) {
                     Text(
                         text = "R2",
-                        color = PokerColors.Gold,
+                        color = PokerColors.GoldBright,
                         fontSize = if (isCompactPreview) 8.5.sp else 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.width(if (isCompactPreview) 14.dp else 15.dp),
@@ -624,7 +629,7 @@ internal fun ReplayPokerTable(
                                     .alpha(if (comboDimmed) 0.42f else 1f)
                                     .then(
                                         if (inCombo) {
-                                            Modifier.border(1.5.dp, PokerColors.Gold, RoundedCornerShape(cardCorner))
+                                            Modifier.border(1.5.dp, PokerColors.GoldBright, RoundedCornerShape(cardCorner))
                                         } else {
                                             Modifier
                                         },
@@ -871,9 +876,9 @@ internal fun ReplayPokerTable(
                             .border(
                                 width = if (st.wonAmount > 0L || isActing) 1.5.dp else 1.dp,
                                 color = when {
-                                    st.wonAmount > 0L -> PokerColors.Gold
+                                    st.wonAmount > 0L -> PokerColors.GoldBright
                                     isActing -> PokerColors.SignalGood
-                                    else -> Color(0x33FFFFFF)
+                                    else -> PokerColors.BorderSubtle
                                 },
                                 shape = RoundedCornerShape(8.dp),
                             )
@@ -898,11 +903,11 @@ internal fun ReplayPokerTable(
                         )
                         Text(
                             text = formatChipAmount(st.stack, effectiveBb, displayInBigBlinds),
-                            color = if (st.wonAmount > 0L) PokerColors.SignalGood else PokerColors.Gold,
+                            color = if (st.wonAmount > 0L) PokerColors.SignalGood else PokerColors.GoldBright,
                             fontSize = if (isCompactPreview) 9.sp else if (geom.compact) 10.sp else 11.5.sp,
                             lineHeight = if (isCompactPreview) 10.sp else 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            style = tightStyle,
+                            style = tightStyle.copy(fontFeatureSettings = "tnum"),
                             maxLines = 1,
                         )
                     }
@@ -964,10 +969,18 @@ internal fun ReplayPokerTable(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(PokerColors.EmeraldAction)
-                            .border(1.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                            .border(1.dp, PokerColors.GoldBright, RoundedCornerShape(999.dp))
                             .padding(horizontal = 7.dp, vertical = 1.5.dp),
                     ) {
-                        Text(wonText, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                        Text(
+                            text = wonText,
+                            color = Color.White,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             } else if (!hasAnyWinner && st.actionLabel != null) {
@@ -991,7 +1004,15 @@ internal fun ReplayPokerTable(
                             .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
                             .padding(horizontal = 6.dp, vertical = 1.5.dp),
                     ) {
-                        Text(st.actionLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text(
+                            text = st.actionLabel,
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -1043,7 +1064,7 @@ private fun ReplayCasinoBetChipPill(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(Color(0xD9071310))
-            .border(1.dp, PokerColors.Gold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+            .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(999.dp))
             .padding(start = 4.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1084,6 +1105,7 @@ private fun ReplayCasinoBetChipPill(
             color = Color.White,
             fontSize = if (compact) 9.5.sp else 10.5.sp,
             fontWeight = FontWeight.ExtraBold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
             maxLines = 1,
             softWrap = false,
         )

@@ -119,8 +119,16 @@ import com.example.clubpoker.data.formatTournamentResultsShareText
 import com.example.clubpoker.data.formatTournamentVariantLabel
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -877,25 +885,26 @@ fun TournamentLobbyScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) PokerColors.GoldBright else PokerColors.TextMuted,
+                                        maxLines = 1,
+                                    )
+                                    if (badge != null) {
                                         Text(
-                                            text = tab.label,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                            color = if (selected) PokerColors.Gold else PokerColors.TextMuted,
-                                            maxLines = 1,
+                                            text = badge,
+                                            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) PokerColors.OnGold else PokerColors.TextPrimary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (selected) PokerColors.Gold else PokerColors.SurfaceElevated)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
                                         )
-                                        if (badge != null) {
-                                            Text(
-                                                text = badge,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (selected) Color(0xFF1A1304) else PokerColors.TextPrimary,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(if (selected) PokerColors.Gold else PokerColors.SurfaceElevated)
-                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                                            )
-                                        }
+                                    }
                                         if (tab == TournamentLobbyTab.PLAYERS && tabShowPendingAlert) {
                                             Text(
                                                 text = "$tabPendingCount pending",
@@ -919,7 +928,7 @@ fun TournamentLobbyScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(color = PokerColors.SurfaceElevated)
+                        PokerHairlineDivider()
 
                         // Tab Body
                         when (selectedTab) {
@@ -979,19 +988,17 @@ fun TournamentLobbyScreen(
     if (showAnnounceDialog) {
         AlertDialog(
             onDismissRequest = { showAnnounceDialog = false },
-            containerColor = PokerColors.SurfaceDark,
-            title = { Text("Broadcast Announcement", fontWeight = FontWeight.Bold) },
+            containerColor = PokerColors.SheetBg,
+            title = { Text("Broadcast Announcement", fontWeight = FontWeight.Bold, color = PokerColors.TextPrimary) },
             text = {
                 OutlinedTextField(
                     value = announceDraft,
                     onValueChange = { if (it.length <= 160) announceDraft = it },
                     label = { Text("Message to all active tables") },
-                    supportingText = { Text("${announceDraft.trim().length}/160", color = PokerColors.TextMuted) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PokerColors.Gold,
-                        focusedLabelColor = PokerColors.Gold,
-                        cursorColor = PokerColors.Gold,
-                    ),
+                    singleLine = false,
+                    shape = RoundedCornerShape(12.dp),
+                    supportingText = { Text("${announceDraft.trim().length}/160", style = MaterialTheme.typography.labelSmall.tabularNumbers(), color = PokerColors.TextMuted) },
+                    colors = pokerOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
@@ -1068,8 +1075,8 @@ fun TournamentLobbyScreen(
     if (showBreakDialog) {
         AlertDialog(
             onDismissRequest = { showBreakDialog = false },
-            containerColor = PokerColors.SurfaceDark,
-            title = { Text("Call Synchronized Break", fontWeight = FontWeight.Bold) },
+            containerColor = PokerColors.SheetBg,
+            title = { Text("Call Synchronized Break", fontWeight = FontWeight.Bold, color = PokerColors.TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Tables will pause after the current hand finishes.", color = PokerColors.TextMuted, fontSize = 13.sp)
@@ -1078,11 +1085,9 @@ fun TournamentLobbyScreen(
                             FilterChip(
                                 selected = breakDurationMins == mins,
                                 onClick = { breakDurationMins = mins },
-                                label = { Text("${mins}m", fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PokerColors.Gold,
-                                    selectedLabelColor = Color(0xFF1A1304),
-                                ),
+                                label = { Text("${mins}m", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium.tabularNumbers()) },
+                                colors = pokerFilterChipColors(),
+                                border = pokerFilterChipBorder(breakDurationMins == mins),
                             )
                         }
                     }
@@ -1159,30 +1164,20 @@ fun TournamentLobbyScreen(
 
 @Composable
 internal fun TournamentStatusPill(status: TournamentStatus) {
-    val (bg, fg) = when (status) {
-        TournamentStatus.REGISTERING -> PokerColors.Gold.copy(alpha = 0.2f) to PokerColors.Gold
-        TournamentStatus.RUNNING -> PokerColors.SignalGood.copy(alpha = 0.18f) to PokerColors.SignalGood
-        TournamentStatus.ON_BREAK -> PokerColors.SignalFair.copy(alpha = 0.2f) to PokerColors.SignalFair
-        TournamentStatus.HAND_FOR_HAND -> PokerColors.CrimsonFold.copy(alpha = 0.26f) to Color(0xFFFFD0CB)
-        TournamentStatus.PAUSED -> PokerColors.SignalFair.copy(alpha = 0.18f) to PokerColors.SignalFair
-        TournamentStatus.FINISHED -> PokerColors.SurfaceElevated to PokerColors.TextPrimary
-        TournamentStatus.CANCELLED -> PokerColors.CrimsonFold.copy(alpha = 0.2f) to PokerColors.SignalPoor
+    val tone = when (status) {
+        TournamentStatus.REGISTERING -> PokerPillTone.GOLD
+        TournamentStatus.RUNNING -> PokerPillTone.LIVE
+        TournamentStatus.ON_BREAK -> PokerPillTone.GOLD
+        TournamentStatus.HAND_FOR_HAND -> PokerPillTone.DANGER
+        TournamentStatus.PAUSED -> PokerPillTone.GOLD
+        TournamentStatus.FINISHED -> PokerPillTone.NEUTRAL
+        TournamentStatus.CANCELLED -> PokerPillTone.DANGER
     }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .border(1.dp, fg.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 8.dp, vertical = 2.5.dp),
-    ) {
-        Text(
-            text = status.label.uppercase(Locale.US),
-            color = fg,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-        )
-    }
+    PokerStatusPill(
+        text = status.label.uppercase(Locale.US),
+        tone = tone,
+        leadingDot = status == TournamentStatus.RUNNING || status == TournamentStatus.HAND_FOR_HAND,
+    )
 }
 
 @Composable
@@ -1191,47 +1186,52 @@ private fun TournamentKpiBanner(
     remainingMs: Long,
     nf: NumberFormat,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, PokerColors.GoldSoft),
-        modifier = Modifier.fillMaxWidth(),
+    PokerSurfaceCard(
+        accentBorder = true,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (lobby.currentBlinds.isBreak) {
                             "BREAK"
                         } else {
                             "LEVEL ${lobby.currentBlinds.level} • ${formatBlindsSummary(lobby.currentBlinds.smallBlind, lobby.currentBlinds.bigBlind, lobby.currentBlinds.ante, lobby.currentBlinds.bigBlindAnte)}"
                         },
+                        style = MaterialTheme.typography.titleSmall.tabularNumbers(),
                         color = if (lobby.currentBlinds.isBreak) PokerColors.SignalFair else PokerColors.TextPrimary,
-                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     val nextText = lobby.nextBlinds?.let {
                         "Next: ${formatBlindsSummary(it.smallBlind, it.bigBlind, it.ante, it.bigBlindAnte)}"
                     } ?: if (lobby.status == TournamentStatus.REGISTERING) {
                         "Starts when full or by director"
                     } else "Final level"
-                    Text(nextText, color = PokerColors.TextMuted, fontSize = 11.5.sp)
+                    Text(
+                        text = nextText,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                        color = PokerColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Surface(
                     color = PokerColors.DeepBg,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, PokerColors.BorderGold),
                 ) {
                     Text(
                         text = formatTournamentClock(remainingMs),
-                        color = PokerColors.Gold,
+                        style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+                        color = PokerColors.GoldBright,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -1240,19 +1240,24 @@ private fun TournamentKpiBanner(
                 }
             }
 
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            PokerHairlineDivider()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                KpiCell("Players", "${lobby.playersRemaining}/${lobby.totalEntries}", PokerColors.TextPrimary)
+                KpiCell("Entrants", "${lobby.playersRemaining}/${lobby.totalEntries}", PokerColors.TextPrimary)
+                KpiCell("Prize Chips", formatCompactNumber(lobby.prizePoolChips), PokerColors.SignalGood)
                 KpiCell(
                     "Avg Stack",
-                    if (lobby.avgStack > 0L) "${formatCompactNumber(lobby.avgStack)} (${formatStackInBigBlinds(lobby.avgStack, lobby.currentBlinds.bigBlind)})" else "—",
+                    if (lobby.avgStack > 0L) formatCompactNumber(lobby.avgStack) else "—",
                     PokerColors.TextPrimary,
                 )
-                KpiCell("Virtual Prize Pool", formatCompactNumber(lobby.prizePoolChips), PokerColors.SignalGood)
+                KpiCell(
+                    "Level",
+                    if (lobby.currentBlinds.isBreak) "BRK" else "L${lobby.currentBlinds.level}",
+                    PokerColors.GoldBright,
+                )
             }
 
             // Club Pool strictly shown ONLY when returned by backend (Owner/Manager private!)
@@ -1262,14 +1267,16 @@ private fun TournamentKpiBanner(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(PokerColors.Gold.copy(alpha = 0.14f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = PokerColors.Gold, modifier = Modifier.size(13.dp))
                     Text(
                         text = "Club Pool (Owner/Manager Private): ${nf.format(poolChips)} play chips",
-                        color = PokerColors.Gold,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                        color = PokerColors.GoldBright,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -1281,9 +1288,15 @@ private fun TournamentKpiBanner(
 
 @Composable
 private fun KpiCell(label: String, value: String, color: Color) {
-    Column {
-        Text(label, color = PokerColors.TextMuted, fontSize = 10.5.sp)
-        Text(value, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, color = PokerColors.TextMuted, fontSize = 10.sp)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.tabularNumbers(),
+            color = color,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
     }
 }
 
@@ -1675,11 +1688,8 @@ private fun PlayersTabContent(
                 placeholder = { Text("Search players…", fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = PokerColors.TextMuted, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = PokerColors.Gold,
-                    unfocusedBorderColor = PokerColors.SurfaceElevated,
-                    cursorColor = PokerColors.Gold,
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = pokerOutlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1764,12 +1774,12 @@ private fun TournamentPlayerRowCard(
     onRemove: (TournamentStanding) -> Unit,
     onApproveClubMember: (Long) -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+    PokerSurfaceCard(
+        accentBorder = p.status == TournamentEntryStatus.PENDING,
+        cornerRadius = 12.dp,
+        contentPadding = PaddingValues(12.dp),
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1928,7 +1938,7 @@ private fun TablesTabContent(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -1942,15 +1952,12 @@ private fun TablesTabContent(
         } else {
             items(ordered, key = { it.tableId }) { tbl ->
                 val isActive = tbl.status == TournamentTableStatus.ACTIVE
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (tbl.isFinalTable && isActive) Color(0xFF1A2920) else PokerColors.SurfaceDark,
-                    ),
-                    border = if (tbl.isFinalTable && isActive) BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)) else null,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                PokerSurfaceCard(
+                    accentBorder = tbl.isFinalTable && isActive,
+                    cornerRadius = 14.dp,
+                    contentPadding = PaddingValues(14.dp),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2263,11 +2270,13 @@ private fun PayoutsTabContent(
             }
             if (lobby.payouts.isEmpty()) {
                 item {
-                    Text(
-                        "Prize split will populate as players register.",
-                        color = PokerColors.TextMuted,
-                        fontSize = 13.sp,
-                    )
+                    PokerSurfaceCard {
+                        Text(
+                            "Prize split will populate as players register.",
+                            color = PokerColors.TextMuted,
+                            fontSize = 13.sp,
+                        )
+                    }
                 }
             } else {
                 items(lobby.payouts.size) { idx ->

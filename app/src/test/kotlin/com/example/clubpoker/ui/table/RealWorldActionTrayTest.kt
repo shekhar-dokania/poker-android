@@ -1052,4 +1052,89 @@ class RealWorldActionTrayTest {
             ),
         )
     }
+
+    @Test
+    fun classifyChipGestureDistinguishesButtonSlidePlacedPushArcedTossAndSplash() {
+        val btn = classifyChipGesture(
+            dxDp = 0f,
+            dyDp = 0f,
+            vxDpPerSec = 0f,
+            vyDpPerSec = 0f,
+            wasButtonOrQuickTap = true,
+            draggedOverTable = false,
+            isAllIn = false,
+        )
+        assertEquals(ChipMotionStyle.SMOOTH_SLIDE, btn.style)
+        assertEquals(PokerCue.CHIP_CALL, resolveChipFeedbackCue(ActionKind.CALL, btn))
+        assertEquals(PokerCue.CHIP_BET, resolveChipFeedbackCue(ActionKind.BET, btn))
+
+        val slowPush = classifyChipGesture(
+            dxDp = 12f,
+            dyDp = -120f,
+            vxDpPerSec = 40f,
+            vyDpPerSec = -260f,
+            wasButtonOrQuickTap = false,
+            draggedOverTable = true,
+            isAllIn = false,
+        )
+        assertEquals(ChipMotionStyle.PLACED_PUSH, slowPush.style)
+        assertEquals(PokerCue.CHIP_CALL, resolveChipFeedbackCue(ActionKind.CALL, slowPush))
+
+        val toss = classifyChipGesture(
+            dxDp = 50f,
+            dyDp = -110f,
+            vxDpPerSec = 320f,
+            vyDpPerSec = -780f,
+            wasButtonOrQuickTap = false,
+            draggedOverTable = false,
+            isAllIn = false,
+        )
+        assertEquals(ChipMotionStyle.ARCED_TOSS, toss.style)
+        assertTrue(toss.angleNorm > 0.25f)
+
+        val splash = classifyChipGesture(
+            dxDp = 140f,
+            dyDp = -120f,
+            vxDpPerSec = 1400f,
+            vyDpPerSec = -1500f,
+            wasButtonOrQuickTap = false,
+            draggedOverTable = true,
+            isAllIn = false,
+        )
+        assertEquals(ChipMotionStyle.CHIP_SPLASH, splash.style)
+        assertEquals(1f, splash.angleNorm, 1e-4f)
+        assertEquals(PokerCue.CHIP_SPLASH, resolveChipFeedbackCue(ActionKind.CALL, splash))
+
+        val allInSplash = classifyChipGesture(
+            dxDp = 0f,
+            dyDp = -160f,
+            vxDpPerSec = 0f,
+            vyDpPerSec = -1800f,
+            wasButtonOrQuickTap = false,
+            draggedOverTable = true,
+            isAllIn = true,
+        )
+        assertEquals(ChipMotionStyle.CHIP_SPLASH, allInSplash.style)
+        assertEquals(PokerCue.ALL_IN, resolveChipFeedbackCue(ActionKind.ALL_IN, allInSplash))
+
+        val briskThrow = classifyChipGesture(
+            dxDp = 45f,
+            dyDp = -105f,
+            vxDpPerSec = 350f,
+            vyDpPerSec = -980f,
+            wasButtonOrQuickTap = false,
+            draggedOverTable = false,
+            isAllIn = false,
+        )
+        assertEquals(ChipMotionStyle.CHIP_SPLASH, briskThrow.style)
+        assertEquals(PokerCue.CHIP_SPLASH, resolveChipFeedbackCue(ActionKind.CALL, briskThrow))
+
+        val oppBet = ChipGestureKinematics.opponentBet()
+        assertEquals(ChipMotionStyle.ARCED_TOSS, oppBet.style)
+        assertEquals(540, oppBet.feltDurationMs)
+
+        val oppAllIn = ChipGestureKinematics.opponentAllIn()
+        assertEquals(ChipMotionStyle.CHIP_SPLASH, oppAllIn.style)
+        assertEquals(720, oppAllIn.feltDurationMs)
+    }
 }

@@ -3760,11 +3760,29 @@ data class ClubGameSchedule(
     val canManage: Boolean = false,
     val inviteCode: String = "",
     val inviteUrl: String? = null,
+    val launchedTableId: Long? = null,
 ) {
     val isWeekly: Boolean get() = recurrence.equals("weekly", ignoreCase = true)
+    val isLive: Boolean get() = (launchedTableId ?: 0L) > 0L
     val resolvedInviteUrl: String?
         get() = inviteUrl?.takeIf { it.isNotBlank() }
             ?: inviteCode.takeIf { it.isNotBlank() }?.let { "https://acekicker.app/game/$it" }
+}
+
+const val CLUB_SCHEDULE_EXPIRY_GRACE_MS = 2L * 3_600_000L
+
+/**
+ * Defensive client-side visibility filter matching backend rules:
+ * hides unlaunched one-time schedules more than 2 hours past `scheduledStartMs`.
+ */
+fun filterVisibleClubSchedules(
+    schedules: List<ClubGameSchedule>,
+    nowMs: Long = System.currentTimeMillis(),
+): List<ClubGameSchedule> {
+    val cutoff = nowMs - CLUB_SCHEDULE_EXPIRY_GRACE_MS
+    return schedules.filter { s ->
+        s.isLive || s.isWeekly || s.scheduledStartMs >= cutoff
+    }
 }
 
 data class ClubSchedulesResponse(
@@ -3814,6 +3832,7 @@ fun parseClubGameSchedule(obj: Map<String, Any?>): ClubGameSchedule = ClubGameSc
     canManage = obj.optBool("can_manage", false),
     inviteCode = obj.optString("invite_code", "").uppercase(Locale.US),
     inviteUrl = obj.optStringOrNull("invite_url")?.takeIf { it.isNotBlank() },
+    launchedTableId = obj.optLongOrNull("launched_table_id")?.takeIf { it > 0L },
 )
 
 fun parseClubSchedulesResponse(json: String): ClubSchedulesResponse {

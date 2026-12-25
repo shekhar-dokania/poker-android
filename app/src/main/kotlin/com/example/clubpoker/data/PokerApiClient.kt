@@ -1934,6 +1934,7 @@ class PokerApiClient(
         clubPoolBps: Int = 0,
         clubPoolCapChips: Long = 0L,
         clubPoolNoFlopNoDrop: Boolean = true,
+        scheduleId: Long? = null,
     ): Result<CreatedClubTable> = executeAuthenticated(
         baseUrl = serverUrl,
         passedJwt = token,
@@ -1966,6 +1967,9 @@ class PokerApiClient(
             )
             if (actionClockMs != null) {
                 payloadMap["action_clock_ms"] = actionClockMs
+            }
+            if (scheduleId != null && scheduleId > 0L) {
+                payloadMap["schedule_id"] = scheduleId
             }
             val payload = MiniJson.stringify(payloadMap)
             Request.Builder()

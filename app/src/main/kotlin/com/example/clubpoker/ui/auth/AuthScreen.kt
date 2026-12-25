@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.clubpoker.BuildConfig
@@ -87,7 +88,13 @@ import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.ServerPreset
 import com.example.clubpoker.data.UserSession
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.ProdWarningPill
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -128,6 +135,7 @@ fun AuthScreen(
     }
     var isFirstProviderFetch by remember { mutableStateOf(true) }
     var activeAuthJob by remember { mutableStateOf<Job?>(null) }
+    var activeAuthProvider by remember { mutableStateOf<String?>(null) }
     var sandboxExpanded by remember { mutableStateOf(BuildConfig.DEBUG) }
     var serverPickerExpanded by remember { mutableStateOf(BuildConfig.DEBUG) }
     var sandboxName by remember { mutableStateOf("") }
@@ -205,11 +213,13 @@ fun AuthScreen(
     }
 
     fun launchSocialSignIn(
+        providerKey: String,
         failurePrefix: String,
         block: suspend (normalizedUrl: String) -> Result<AuthResponse>,
     ) {
         val normalizedUrl = validateServerUrl() ?: return
         activeAuthJob?.cancel()
+        activeAuthProvider = providerKey
         activeAuthJob = scope.launch {
             gateState = gateState.copy(loading = true, errorMessage = null)
             try {
@@ -226,6 +236,7 @@ fun AuthScreen(
                 throw ce
             } finally {
                 activeAuthJob = null
+                activeAuthProvider = null
             }
         }
     }
@@ -240,23 +251,40 @@ fun AuthScreen(
             ),
     ) {
         val viewportHeight = maxHeight
+        val isCompactWidth = maxWidth < 380.dp
+        val horizontalPad = if (isCompactWidth) 18.dp else 24.dp
         val glowCenterX = (constraints.maxWidth / 2f).coerceAtLeast(1f)
-        val glowCenterY = (constraints.maxHeight * 0.28f).coerceAtLeast(1f)
-        val glowRadius = (constraints.maxWidth * 0.85f).coerceAtLeast(1f)
+        val glowCenterY = (constraints.maxHeight * 0.25f).coerceAtLeast(1f)
+        val glowRadius = (constraints.maxWidth * 0.92f).coerceAtLeast(1f)
 
-        // Subtle ambient felt & gold radial glow behind the brand emblem
+        // Layered emerald & champagne-gold radial spotlight behind the brand emblem
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            PokerColors.Gold.copy(alpha = 0.10f),
-                            PokerColors.FeltCenter.copy(alpha = 0.24f),
+                            PokerColors.FeltCenter.copy(alpha = 0.42f),
+                            PokerColors.FeltEdge.copy(alpha = 0.16f),
                             Color.Transparent,
                         ),
                         center = Offset(x = glowCenterX, y = glowCenterY),
                         radius = glowRadius,
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            PokerColors.Gold.copy(alpha = 0.14f),
+                            PokerColors.GoldBright.copy(alpha = 0.04f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(x = glowCenterX, y = glowCenterY),
+                        radius = glowRadius * 0.58f,
                     ),
                 ),
         )
@@ -282,7 +310,7 @@ fun AuthScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .heightIn(min = viewportHeight)
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = horizontalPad, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -291,7 +319,7 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .widthIn(max = 420.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 // Brand emblem using the actual app icon artwork
                 Column(
@@ -299,7 +327,7 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
-                        modifier = Modifier.size(144.dp),
+                        modifier = Modifier.size(152.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -308,11 +336,20 @@ fun AuthScreen(
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            PokerColors.Gold.copy(alpha = 0.26f),
-                                            PokerColors.Gold.copy(alpha = 0.06f),
+                                            PokerColors.Gold.copy(alpha = 0.30f),
+                                            PokerColors.FeltCenter.copy(alpha = 0.14f),
                                             Color.Transparent,
                                         ),
                                     ),
+                                    shape = CircleShape,
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(124.dp)
+                                .border(
+                                    width = 1.dp,
+                                    color = PokerColors.BorderGold.copy(alpha = 0.45f),
                                     shape = CircleShape,
                                 ),
                         )
@@ -378,25 +415,21 @@ fun AuthScreen(
                 }
 
                 if (!pendingLinkContext.isNullOrBlank()) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.Gold.copy(alpha = 0.14f)),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_pending_link_banner"),
+                    PokerSurfaceCard(
+                        accentBorder = true,
+                        cornerRadius = 14.dp,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.testTag("auth_pending_link_banner"),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Link,
                                 contentDescription = null,
-                                tint = PokerColors.Gold,
+                                tint = PokerColors.GoldBright,
                                 modifier = Modifier.size(18.dp),
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -404,7 +437,7 @@ fun AuthScreen(
                                     text = pendingLinkContext,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = PokerColors.Gold,
+                                    color = PokerColors.GoldBright,
                                 )
                                 Text(
                                     text = "You'll go straight there after signing in.",
@@ -416,29 +449,36 @@ fun AuthScreen(
                     }
                 }
 
-                // Sign In card grouping social CTAs
+                // Sign In card grouping primary social CTAs
                 val showGoogle = providers.google.enabled && remoteConfig.auth.googleEnabled
                 val showApple = providers.apple.enabled && remoteConfig.auth.appleEnabled
                 val showFacebook = (BuildConfig.DEBUG || remoteConfig.auth.facebookEnabled) && providers.facebook.enabled && providers.facebook.oauthSupported
 
                 if (showGoogle || showApple || showFacebook) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, PokerColors.SurfaceElevated.copy(alpha = 0.85f)),
-                        modifier = Modifier.fillMaxWidth(),
+                    PokerSurfaceCard(
+                        accentBorder = true,
+                        cornerRadius = 20.dp,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            Text(
+                                text = "SIGN IN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PokerColors.Gold,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
+
                             // Google Sign-In CTA
                             if (showGoogle) {
+                                val googleLoading = gateState.loading && activeAuthProvider == "google"
                                 Button(
                                     onClick = {
-                                        launchSocialSignIn("Google Sign-In failed") { normalizedUrl ->
+                                        launchSocialSignIn("google", "Google Sign-In failed") { normalizedUrl ->
                                             resolvedSocialClient.signInWithGoogle(normalizedUrl, providers)
                                         }
                                     },
@@ -451,27 +491,41 @@ fun AuthScreen(
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color.White,
                                         contentColor = Color(0xFF1F1F1F),
+                                        disabledContainerColor = Color.White.copy(alpha = if (googleLoading) 0.92f else 0.55f),
+                                        disabledContentColor = Color(0xFF1F1F1F).copy(alpha = if (googleLoading) 0.85f else 0.55f),
                                     ),
                                 ) {
-                                    if (gateState.loading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Default.AccountCircle, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = stringResource(R.string.continue_with_google),
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 15.sp,
-                                        )
+                                    Box(
+                                        modifier = Modifier.size(20.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (googleLoading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color(0xFF1F1F1F),
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        }
                                     }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = if (googleLoading) "Signing in…" else stringResource(R.string.continue_with_google),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
 
                             // Sign in with Apple CTA (shown when enabled by /v1/auth/providers)
                             if (showApple) {
+                                val appleLoading = gateState.loading && activeAuthProvider == "apple"
                                 Button(
                                     onClick = {
-                                        launchSocialSignIn("Sign in with Apple failed") { normalizedUrl ->
+                                        launchSocialSignIn("apple", "Sign in with Apple failed") { normalizedUrl ->
                                             resolvedSocialClient.signInWithApple(normalizedUrl, providers)
                                         }
                                     },
@@ -481,27 +535,45 @@ fun AuthScreen(
                                         .height(52.dp)
                                         .testTag("auth_apple_btn"),
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                                    border = BorderStroke(1.dp, PokerColors.BorderSubtle),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFF0A0A0A),
                                         contentColor = Color.White,
+                                        disabledContainerColor = Color(0xFF0A0A0A).copy(alpha = if (appleLoading) 0.92f else 0.55f),
+                                        disabledContentColor = Color.White.copy(alpha = if (appleLoading) 0.85f else 0.55f),
                                     ),
                                 ) {
-                                    Icon(Icons.Default.PhoneIphone, contentDescription = null)
+                                    Box(
+                                        modifier = Modifier.size(20.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (appleLoading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.PhoneIphone, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = stringResource(R.string.continue_with_apple),
+                                        text = if (appleLoading) "Signing in…" else stringResource(R.string.continue_with_apple),
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
 
                             // Facebook Login CTA (Debug-only while Meta Business Verification is pending)
                             if (showFacebook) {
+                                val fbLoading = gateState.loading && activeAuthProvider == "facebook"
                                 Button(
                                     onClick = {
-                                        launchSocialSignIn("Facebook Login failed") { normalizedUrl ->
+                                        launchSocialSignIn("facebook", "Facebook Login failed") { normalizedUrl ->
                                             resolvedSocialClient.signInWithFacebook(normalizedUrl, providers)
                                         }
                                     },
@@ -514,14 +586,31 @@ fun AuthScreen(
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFF1877F2),
                                         contentColor = Color.White,
+                                        disabledContainerColor = Color(0xFF1877F2).copy(alpha = if (fbLoading) 0.92f else 0.55f),
+                                        disabledContentColor = Color.White.copy(alpha = if (fbLoading) 0.85f else 0.55f),
                                     ),
                                 ) {
-                                    Icon(Icons.Default.Public, contentDescription = null)
+                                    Box(
+                                        modifier = Modifier.size(20.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (fbLoading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = stringResource(R.string.continue_with_facebook),
+                                        text = if (fbLoading) "Signing in…" else stringResource(R.string.continue_with_facebook),
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -534,9 +623,11 @@ fun AuthScreen(
                     onClick = {
                         activeAuthJob?.cancel()
                         activeAuthJob = null
+                        activeAuthProvider = null
                         SocialAuthCallbackBus.shared.clearPending()
                         gateState = gateState.copy(loading = false)
                     },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Cancel sign-in", color = PokerColors.TextMuted)
                 }
@@ -544,35 +635,47 @@ fun AuthScreen(
 
             // Collapsible Sandbox Quick Login (Debug-only; hidden in release/beta APKs)
             if (BuildConfig.DEBUG && providers.devLoginEnabled) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(16.dp)),
+                PokerHairlineDivider(
+                    color = PokerColors.BorderSubtle,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                PokerSurfaceCard(
+                    accentBorder = false,
+                    cornerRadius = 16.dp,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clickable { sandboxExpanded = !sandboxExpanded },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = "Sandbox Quick Login",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = PokerColors.Gold,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            TextButton(onClick = { sandboxExpanded = !sandboxExpanded }) {
-                                Icon(
-                                    imageVector = if (sandboxExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (sandboxExpanded) "Collapse Sandbox" else "Expand Sandbox",
-                                    tint = PokerColors.TextMuted,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Sandbox Quick Login",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PokerColors.GoldBright,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
+                                PokerStatusPill(text = "DEBUG", tone = PokerPillTone.GOLD)
                             }
+                            Icon(
+                                imageVector = if (sandboxExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (sandboxExpanded) "Collapse Sandbox" else "Expand Sandbox",
+                                tint = PokerColors.TextMuted,
+                            )
                         }
                         AnimatedVisibility(visible = sandboxExpanded) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(
+                                modifier = Modifier.padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 Text(
                                     text = "Sign in with any nickname (1–32 chars) on $activeLabel.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -589,42 +692,48 @@ fun AuthScreen(
                                     singleLine = true,
                                     isError = sandboxNameError != null,
                                     supportingText = sandboxNameError?.let { msg -> { Text(msg) } },
+                                    colors = pokerOutlinedTextFieldColors(),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("auth_dev_name_input"),
                                 )
                                 val displayNameTrimmed = sandboxName.trim()
-                                OutlinedButton(
+                                val sandboxLoading = gateState.loading && activeAuthProvider == "sandbox"
+                                PokerSecondaryButton(
+                                    text = if (sandboxLoading) {
+                                        "Entering Sandbox…"
+                                    } else if (displayNameTrimmed.isNotEmpty()) {
+                                        "Enter Sandbox as $displayNameTrimmed"
+                                    } else {
+                                        "Enter Sandbox"
+                                    },
                                     onClick = {
-                                        val validName = validateSandboxName() ?: return@OutlinedButton
-                                        val normalizedUrl = validateServerUrl() ?: return@OutlinedButton
+                                        val validName = validateSandboxName() ?: return@PokerSecondaryButton
+                                        val normalizedUrl = validateServerUrl() ?: return@PokerSecondaryButton
+                                        activeAuthProvider = "sandbox"
                                         scope.launch {
                                             gateState = gateState.copy(loading = true, errorMessage = null)
-                                            api.devSignIn(normalizedUrl, validName)
-                                                .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
-                                                .onFailure { err ->
-                                                    gateState = gateState.copy(
-                                                        loading = false,
-                                                        errorMessage = err.userFriendlyMessage("Sandbox sign-in failed"),
-                                                    )
-                                                }
+                                            try {
+                                                api.devSignIn(normalizedUrl, validName)
+                                                    .onSuccess { auth -> handleSignInSuccess(normalizedUrl, auth) }
+                                                    .onFailure { err ->
+                                                        gateState = gateState.copy(
+                                                            loading = false,
+                                                            errorMessage = err.userFriendlyMessage("Sandbox sign-in failed"),
+                                                        )
+                                                    }
+                                            } finally {
+                                                activeAuthProvider = null
+                                            }
                                         }
                                     },
                                     enabled = !gateState.loading,
+                                    loading = sandboxLoading,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
                                         .testTag("auth_dev_signin_btn"),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Text(
-                                        if (displayNameTrimmed.isNotEmpty()) {
-                                            "Enter Sandbox as $displayNameTrimmed"
-                                        } else {
-                                            "Enter Sandbox"
-                                        },
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -634,25 +743,26 @@ fun AuthScreen(
             // Collapsible Server Environment card (Debug-only; release/beta APKs always use Fly.io)
             if (BuildConfig.DEBUG) {
             val showServerControls = serverPickerExpanded || serverUrlError != null
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+            PokerSurfaceCard(
+                accentBorder = false,
+                cornerRadius = 16.dp,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clickable { serverPickerExpanded = !serverPickerExpanded },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Dns,
@@ -669,30 +779,17 @@ fun AuthScreen(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(PokerColors.GoldSoft)
-                                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = activeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PokerColors.Gold,
-                                )
-                            }
-                            TextButton(onClick = { serverPickerExpanded = !serverPickerExpanded }) {
-                                Icon(
-                                    imageVector = if (showServerControls) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (showServerControls) "Collapse Server Picker" else "Expand Server Picker",
-                                    tint = PokerColors.TextMuted,
-                                )
-                            }
+                            PokerStatusPill(
+                                text = activeLabel,
+                                tone = if (activePreset == ServerPreset.FLY) PokerPillTone.DANGER else PokerPillTone.GOLD,
+                            )
+                            Icon(
+                                imageVector = if (showServerControls) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showServerControls) "Collapse Server Picker" else "Expand Server Picker",
+                                tint = PokerColors.TextMuted,
+                            )
                         }
                     }
 
@@ -743,6 +840,8 @@ fun AuthScreen(
                                 singleLine = true,
                                 isError = serverUrlError != null,
                                 supportingText = serverUrlError?.let { msg -> { Text(msg) } },
+                                colors = pokerOutlinedTextFieldColors(),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -754,11 +853,12 @@ fun AuthScreen(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 ) {
                     Text(
-                        text = "Play-money home games • 18+",
+                        text = "Play Chips home games • No Cash Value • 18+",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PokerColors.TextMuted.copy(alpha = 0.7f),
+                        color = PokerColors.TextMuted.copy(alpha = 0.78f),
                         textAlign = TextAlign.Center,
                     )
                     Text(
@@ -810,7 +910,7 @@ fun AuthScreen(
         var selectedUrl by remember(serverUrl) { mutableStateOf(serverUrl) }
         AlertDialog(
             onDismissRequest = { showSandboxEnvDialog = false },
-            containerColor = PokerColors.SurfaceDark,
+            containerColor = PokerColors.SheetBg,
             title = { Text("Switch Environment", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -898,6 +998,7 @@ fun AuthScreen(
     if (ageTarget != null) {
         AlertDialog(
             onDismissRequest = {},
+            containerColor = PokerColors.SheetBg,
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             icon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = PokerColors.Gold) },
             title = { Text("18+ Age & Terms Confirmation") },
@@ -1010,15 +1111,15 @@ private fun ServerPresetButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) PokerColors.Gold else PokerColors.SurfaceElevated,
+            color = if (selected) PokerColors.BorderGold else PokerColors.BorderSubtle,
         ),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (selected) PokerColors.GoldSoft else Color.Transparent,
-            contentColor = if (selected) PokerColors.Gold else PokerColors.TextPrimary,
+            containerColor = if (selected) Color(0xFF193C2E) else Color.Transparent,
+            contentColor = if (selected) PokerColors.GoldBright else PokerColors.TextPrimary,
         ),
     ) {
         if (selected) {

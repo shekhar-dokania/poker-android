@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,28 +20,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.StatGlossary
 import com.example.clubpoker.data.StatGlossaryCategory
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 
 data class ActiveStatInfo(
@@ -83,26 +85,26 @@ fun EarlySampleExplainerBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(PokerColors.Gold.copy(alpha = 0.09f))
-            .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
             imageVector = Icons.Outlined.Info,
             contentDescription = "Early sample note",
-            tint = PokerColors.Gold,
+            tint = PokerColors.GoldBright,
             modifier = Modifier
                 .padding(top = 1.dp)
                 .size(15.dp),
         )
         Text(
             text = hint,
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp,
+            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+            lineHeight = 17.sp,
             color = PokerColors.TextPrimary.copy(alpha = 0.92f),
             modifier = Modifier.weight(1f),
         )
@@ -121,7 +123,8 @@ fun StatInfoBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -135,7 +138,7 @@ fun StatInfoBottomSheet(
             if (entry == null) {
                 Text(
                     text = "Stat Details",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = PokerColors.TextPrimary,
                 )
@@ -150,32 +153,19 @@ fun StatInfoBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
+                    PokerStatusPill(
                         text = entry.badge,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF1A1405),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(PokerColors.Gold)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        tone = PokerPillTone.GOLD,
                     )
-                    Text(
+                    PokerStatusPill(
                         text = entry.category.title,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PokerColors.TextMuted,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(PokerColors.DeepBg)
-                            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        tone = PokerPillTone.NEUTRAL,
                     )
                 }
 
                 Text(
                     text = entry.fullName,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = PokerColors.TextPrimary,
                 )
@@ -186,37 +176,36 @@ fun StatInfoBottomSheet(
                         numericValue = info.numericValue,
                         handsDealt = info.handsDealt,
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(PokerColors.DeepBg)
-                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    PokerSurfaceCard(
+                        accentBorder = true,
+                        cornerRadius = 14.dp,
+                        contentPadding = PaddingValues(13.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "Current Reading:",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = PokerColors.TextMuted,
-                            )
-                            Text(
-                                text = info.currentValue,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PokerColors.Gold,
-                            )
-                        }
-                        if (!interpretation.isNullOrBlank()) {
-                            Text(
-                                text = interpretation,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokerColors.TextPrimary,
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Current Reading",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PokerColors.TextMuted,
+                                )
+                                Text(
+                                    text = info.currentValue,
+                                    style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PokerColors.GoldBright,
+                                )
+                            }
+                            if (!interpretation.isNullOrBlank()) {
+                                Text(
+                                    text = interpretation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    lineHeight = 18.sp,
+                                    color = PokerColors.TextPrimary,
+                                )
+                            }
                         }
                     }
                 }
@@ -233,35 +222,18 @@ fun StatInfoBottomSheet(
             Spacer(Modifier.height(2.dp))
 
             if (onOpenFullGuide != null) {
-                OutlinedButton(
+                PokerSecondaryButton(
+                    text = "Browse Full Stat Guide",
                     onClick = onOpenFullGuide,
-                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                ) {
-                    Text(
-                        text = "Browse Full Stat Guide",
-                        color = PokerColors.Gold,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
-            Button(
+            PokerPrimaryButton(
+                text = "Got It",
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PokerColors.Gold,
-                    contentColor = Color(0xFF1A1405),
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-            ) {
-                Text("Got It", fontWeight = FontWeight.ExtraBold)
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -275,26 +247,27 @@ private fun StatInfoBlock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (highlighted) PokerColors.EmeraldAction.copy(alpha = 0.16f) else PokerColors.DeepBg)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (highlighted) PokerColors.EmeraldAction.copy(alpha = 0.16f) else PokerColors.DeepBg.copy(alpha = 0.9f))
             .border(
                 1.dp,
-                if (highlighted) PokerColors.Gold.copy(alpha = 0.32f) else PokerColors.SurfaceElevated,
-                RoundedCornerShape(11.dp),
+                if (highlighted) PokerColors.BorderGold else PokerColors.BorderSubtle,
+                RoundedCornerShape(12.dp),
             )
-            .padding(11.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = label.uppercase(),
             fontSize = 10.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = if (highlighted) PokerColors.Gold else PokerColors.TextMuted,
-            letterSpacing = 0.6.sp,
+            color = if (highlighted) PokerColors.GoldBright else PokerColors.TextMuted,
+            letterSpacing = 0.7.sp,
         )
         Text(
             text = body,
             style = MaterialTheme.typography.bodySmall,
+            lineHeight = 18.sp,
             color = PokerColors.TextPrimary,
         )
     }
@@ -309,7 +282,8 @@ fun StatGuideBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -320,10 +294,10 @@ fun StatGuideBottomSheet(
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "Beginner's Stat Guide",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = PokerColors.TextPrimary,
                 )
@@ -342,16 +316,12 @@ fun StatGuideBottomSheet(
             StatGlossaryCategory.entries.forEach { category ->
                 val items = StatGlossary.entriesForCategory(category)
                 if (items.isNotEmpty()) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                        border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                    PokerSurfaceCard(
+                        cornerRadius = 14.dp,
+                        contentPadding = PaddingValues(13.dp),
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
@@ -363,27 +333,17 @@ fun StatGuideBottomSheet(
                             )
                             items.forEachIndexed { idx, entry ->
                                 if (idx > 0) {
-                                    HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.75f))
+                                    PokerHairlineDivider()
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(PokerColors.Gold.copy(alpha = 0.16f))
-                                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = entry.badge,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = PokerColors.Gold,
-                                            )
-                                        }
+                                        PokerStatusPill(
+                                            text = entry.badge,
+                                            tone = PokerPillTone.GOLD,
+                                        )
                                         Text(
                                             text = entry.fullName,
                                             style = MaterialTheme.typography.bodySmall,
@@ -393,14 +353,14 @@ fun StatGuideBottomSheet(
                                     }
                                     Text(
                                         text = entry.summary,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp,
-                                        color = PokerColors.TextPrimary.copy(alpha = 0.88f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        lineHeight = 17.sp,
+                                        color = PokerColors.TextPrimary.copy(alpha = 0.9f),
                                     )
                                     Text(
                                         text = "Typical: ${entry.typicalRange}",
-                                        fontSize = 10.5.sp,
-                                        color = PokerColors.Gold.copy(alpha = 0.9f),
+                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                        color = PokerColors.GoldBright.copy(alpha = 0.92f),
                                     )
                                 }
                             }
@@ -409,19 +369,11 @@ fun StatGuideBottomSheet(
                 }
             }
 
-            Button(
+            PokerPrimaryButton(
+                text = "Done",
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PokerColors.Gold,
-                    contentColor = Color(0xFF1A1405),
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-            ) {
-                Text("Done", fontWeight = FontWeight.ExtraBold)
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

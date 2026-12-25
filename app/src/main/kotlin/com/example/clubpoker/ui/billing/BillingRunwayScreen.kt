@@ -12,12 +12,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,14 +45,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,6 +88,16 @@ import com.example.clubpoker.data.ServerEnvironment
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.WalletSnapshot
 import com.example.clubpoker.ui.common.ActiveServerTag
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -609,7 +618,7 @@ fun BillingRunwayScreen(
         }
         AlertDialog(
             onDismissRequest = { if (purchasingSku == null) confirmPack = null },
-            containerColor = PokerColors.SurfaceDark,
+            containerColor = PokerColors.SheetBg,
             titleContentColor = PokerColors.TextPrimary,
             textContentColor = PokerColors.TextMuted,
             title = {
@@ -622,6 +631,7 @@ fun BillingRunwayScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "${pack.title}: +${formatCredits(pack.centiCredits)} Credits (${hours}h table hosting)",
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
                         color = PokerColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -639,7 +649,7 @@ fun BillingRunwayScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1B1405),
+                        contentColor = PokerColors.OnGold,
                     ),
                 ) {
                     Text("Top Up +${pack.credits} cr", fontWeight = FontWeight.Bold)
@@ -657,56 +667,60 @@ fun BillingRunwayScreen(
     Scaffold(
         containerColor = PokerColors.DeepBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = PokerColors.TextPrimary,
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = PokerColors.TextPrimary,
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = "Hosting Credits & Runway",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (BuildConfig.DEBUG) {
+                                    "Table hosting meter • ${ServerEnvironment.shortLabel(session.serverUrl)}"
+                                } else {
+                                    "Table hosting meter"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PokerColors.TextMuted,
+                            )
+                        }
+                    },
+                    actions = {
+                        ActiveServerTag(
+                            serverUrl = session.serverUrl,
+                            modifier = Modifier.padding(end = 4.dp),
                         )
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = "Hosting Credits & Runway",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = if (BuildConfig.DEBUG) {
-                                "Table hosting meter • ${ServerEnvironment.shortLabel(session.serverUrl)}"
-                            } else {
-                                "Table hosting meter"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PokerColors.TextMuted,
-                        )
-                    }
-                },
-                actions = {
-                    ActiveServerTag(
-                        serverUrl = session.serverUrl,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-                    IconButton(onClick = { loadBilling() }, enabled = !loading) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = PokerColors.TextMuted,
-                        )
-                    }
-                },
-            )
+                        IconButton(onClick = { loadBilling() }, enabled = !loading) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh",
+                                tint = PokerColors.TextMuted,
+                            )
+                        }
+                    },
+                )
+                PokerHairlineDivider()
+            }
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .imePadding(),
+                .imePadding()
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val activeTopError = errorMessage ?: purchaseError ?: promoError ?: catalogError
@@ -758,17 +772,12 @@ fun BillingRunwayScreen(
                 val tickCostCenti = catalog?.tickCostCentiCredits ?: DEFAULT_TICK_COST_CENTI_CREDITS
 
                 // 1. Wallet Balance Hero Card
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.FeltEdge),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(18.dp)),
+                PokerSurfaceCard(
+                    accentBorder = true,
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(18.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -780,28 +789,17 @@ fun BillingRunwayScreen(
                                 color = PokerColors.TextMuted,
                             )
                             val starterClaimed = wallet?.starterGrantClaimed ?: false
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (starterClaimed) PokerColors.GoldSoft else PokerColors.SurfaceElevated,
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = if (starterClaimed) "Starter Grant Claimed" else "Starter Grant Pending",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (starterClaimed) PokerColors.Gold else PokerColors.TextMuted,
-                                )
-                            }
+                            PokerStatusPill(
+                                text = if (starterClaimed) "Starter Grant Claimed" else "Starter Grant Pending",
+                                tone = if (starterClaimed) PokerPillTone.GOLD else PokerPillTone.NEUTRAL,
+                            )
                         }
 
                         Text(
                             text = "$creditsFormatted Credits",
-                            style = MaterialTheme.typography.headlineLarge,
+                            style = MaterialTheme.typography.headlineLarge.tabularNumbers(),
                             fontWeight = FontWeight.ExtraBold,
-                            color = PokerColors.Gold,
+                            color = PokerColors.GoldBright,
                         )
 
                         Text(
@@ -811,14 +809,14 @@ fun BillingRunwayScreen(
                                 tickDurationSecs = catalog?.tickDurationSecs?.takeIf { it > 0L }
                                     ?: remoteConfig.billing.rates.tickDurationSecs,
                             ),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.TextPrimary,
                         )
 
                         Text(
                             text = "${formatCredits(balanceCenti)} Credits • ${session.displayName.ifBlank { "Account" }}",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                             color = PokerColors.TextMuted,
                         )
                     }
@@ -830,22 +828,27 @@ fun BillingRunwayScreen(
 
                 val burn = runway?.totalHourlyBurn ?: 0L
                 val burnFormatted = formatCredits(burn)
+                val runwayMins = runway?.remainingMinutes
                 val runwayLabel = when {
-                    burn <= 0L || runway?.remainingMinutes == null -> "Unlimited"
-                    else -> formatMinutes(runway?.remainingMinutes ?: 0L)
+                    burn <= 0L || runwayMins == null -> "Unlimited"
+                    else -> formatMinutes(runwayMins)
+                }
+                val runwayProgress = when {
+                    burn <= 0L || runwayMins == null -> 1f
+                    else -> (runwayMins.toFloat() / (24f * 60f)).coerceIn(0f, 1f)
+                }
+                val runwayBarColor = when (warning) {
+                    "Exhausted" -> PokerColors.CrimsonFold
+                    "FiveMinutes" -> Color(0xFFFF7043)
+                    "FifteenMinutes" -> PokerColors.SignalFair
+                    else -> if (runwayLabel == "Unlimited") PokerColors.SignalGood else PokerColors.Gold
                 }
 
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+                PokerSurfaceCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             text = "Hosting Runway Estimate",
                             style = MaterialTheme.typography.titleMedium,
@@ -855,7 +858,7 @@ fun BillingRunwayScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Total Hourly Burn",
                                     style = MaterialTheme.typography.labelMedium,
@@ -863,18 +866,15 @@ fun BillingRunwayScreen(
                                 )
                                 Text(
                                     text = "$burnFormatted Credits/hr",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabularNumbers(),
                                     fontWeight = FontWeight.Bold,
                                     color = PokerColors.TextPrimary,
                                 )
-                                Text(
-                                    text = "$burnFormatted Credits/hr",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = PokerColors.TextMuted,
-                                )
                             }
-                            Column(horizontalAlignment = Alignment.End) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
                                     text = "Remaining Runway",
                                     style = MaterialTheme.typography.labelMedium,
@@ -882,21 +882,30 @@ fun BillingRunwayScreen(
                                 )
                                 Text(
                                     text = runwayLabel,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabularNumbers(),
                                     fontWeight = FontWeight.Bold,
-                                    color = if (runwayLabel == "Unlimited") PokerColors.SignalGood else PokerColors.Gold,
+                                    color = if (runwayLabel == "Unlimited") PokerColors.SignalGood else PokerColors.GoldBright,
                                 )
                                 val remSecs = runway?.remainingSeconds
                                 if (burn > 0L && remSecs != null) {
                                     Text(
                                         text = "${remSecs}s remaining",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                         color = PokerColors.TextMuted,
                                     )
                                 }
                             }
                         }
+                        LinearProgressIndicator(
+                            progress = { runwayProgress },
+                            color = runwayBarColor,
+                            trackColor = PokerColors.DeepBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .border(0.75.dp, PokerColors.BorderSubtle, RoundedCornerShape(999.dp)),
+                        )
                     }
                 }
 
@@ -906,21 +915,12 @@ fun BillingRunwayScreen(
                 val promoEnabled = ALLOW_DEV_BILLING_OPTIONS || remoteConfig.billing.promoRedemptionEnabled.android
                 val promoPrimaryInBeta = !playStoreActive && !effectiveBetaEnabled
                 if (promoEnabled) {
-                    Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            width = if (promoPrimaryInBeta) 1.5.dp else 1.dp,
-                            color = if (promoPrimaryInBeta) PokerColors.GoldSoft else PokerColors.SurfaceElevated,
-                            shape = RoundedCornerShape(16.dp),
-                        ),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    PokerSurfaceCard(
+                        accentBorder = promoPrimaryInBeta,
+                        cornerRadius = 16.dp,
+                        contentPadding = PaddingValues(16.dp),
                     ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -929,6 +929,7 @@ fun BillingRunwayScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ConfirmationNumber,
@@ -943,19 +944,11 @@ fun BillingRunwayScreen(
                                 )
                             }
                             if (promoPrimaryInBeta) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(PokerColors.GoldSoft)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        text = "Beta Active",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PokerColors.Gold,
-                                    )
-                                }
+                                Spacer(Modifier.width(8.dp))
+                                PokerStatusPill(
+                                    text = "Beta Active",
+                                    tone = PokerPillTone.GOLD,
+                                )
                             }
                         }
 
@@ -989,35 +982,15 @@ fun BillingRunwayScreen(
                                 keyboardActions = KeyboardActions(
                                     onDone = { if (!promoSubmitting) submitPromo() },
                                 ),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = PokerColors.Gold,
-                                    unfocusedBorderColor = PokerColors.SurfaceElevated,
-                                    focusedTextColor = PokerColors.TextPrimary,
-                                    unfocusedTextColor = PokerColors.TextPrimary,
-                                    focusedLabelColor = PokerColors.Gold,
-                                    unfocusedLabelColor = PokerColors.TextMuted,
-                                ),
+                                colors = pokerOutlinedTextFieldColors(),
                                 modifier = Modifier.weight(1f),
                             )
-                            Button(
+                            PokerPrimaryButton(
+                                text = "Redeem",
                                 onClick = { submitPromo() },
-                                enabled = !promoSubmitting && promoInput.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokerColors.Gold,
-                                    contentColor = Color(0xFF1B1405),
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                if (promoSubmitting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color(0xFF1B1405),
-                                    )
-                                } else {
-                                    Text("Redeem", fontWeight = FontWeight.Bold)
-                                }
-                            }
+                                enabled = promoInput.isNotBlank(),
+                                loading = promoSubmitting,
+                            )
                         }
 
                         if (remoteConfig.billing.promoHints.isNotEmpty()) {
@@ -1026,13 +999,16 @@ fun BillingRunwayScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 remoteConfig.billing.promoHints.forEach { hint ->
-                                    androidx.compose.material3.FilterChip(
-                                        selected = promoInput.equals(hint, ignoreCase = true),
+                                    val selectedHint = promoInput.equals(hint, ignoreCase = true)
+                                    FilterChip(
+                                        selected = selectedHint,
                                         onClick = {
                                             promoInput = hint
                                             promoError = null
                                         },
                                         enabled = !promoSubmitting,
+                                        colors = pokerFilterChipColors(),
+                                        border = pokerFilterChipBorder(selectedHint),
                                         label = {
                                             Text(
                                                 text = hint,
@@ -1057,17 +1033,11 @@ fun BillingRunwayScreen(
                 }
 
                 // 4. Top-Up Credit Packs Card
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+                PokerSurfaceCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1076,6 +1046,7 @@ fun BillingRunwayScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ShoppingCart,
@@ -1091,47 +1062,11 @@ fun BillingRunwayScreen(
                             }
                             val hasAnyStoreProduct = catalog?.packs?.any { storeProducts[it.sku] != null } == true
                             if (hasAnyStoreProduct) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(PokerColors.GoldSoft)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        text = "Google Play",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PokerColors.Gold,
-                                    )
-                                }
+                                PokerStatusPill(text = "Google Play", tone = PokerPillTone.GOLD)
                             } else if (effectiveBetaEnabled) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(PokerColors.GoldSoft)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        text = "Beta Sandbox",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PokerColors.Gold,
-                                    )
-                                }
+                                PokerStatusPill(text = "Beta Sandbox", tone = PokerPillTone.GOLD)
                             } else if (ALLOW_DEV_BILLING_OPTIONS && catalog != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(PokerColors.SurfaceElevated)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        text = "Play Store Soon",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PokerColors.TextMuted,
-                                    )
-                                }
+                                PokerStatusPill(text = "Play Store Soon", tone = PokerPillTone.NEUTRAL)
                             }
                         }
 
@@ -1236,17 +1171,11 @@ fun BillingRunwayScreen(
                 }
 
                 // 5. Credit Transaction History Card
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+                PokerSurfaceCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1279,12 +1208,8 @@ fun BillingRunwayScreen(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         )
                                     },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = PokerColors.GoldSoft,
-                                        selectedLabelColor = PokerColors.Gold,
-                                        containerColor = PokerColors.SurfaceElevated,
-                                        labelColor = PokerColors.TextMuted,
-                                    ),
+                                    colors = pokerFilterChipColors(),
+                                    border = pokerFilterChipBorder(selected),
                                 )
                             }
                         }
@@ -1320,7 +1245,7 @@ fun BillingRunwayScreen(
                                     historyEntries.forEachIndexed { idx, entry ->
                                         CreditHistoryRow(entry = entry)
                                         if (idx < historyEntries.lastIndex) {
-                                            HorizontalDivider(color = PokerColors.SurfaceElevated)
+                                            PokerHairlineDivider()
                                         }
                                     }
                                 }
@@ -1328,46 +1253,27 @@ fun BillingRunwayScreen(
                         }
 
                         if (history?.hasMore == true && history?.nextCursor != null) {
-                            OutlinedButton(
+                            PokerSecondaryButton(
+                                text = if (historyLoadingMore) "Loading…" else "Load More",
                                 onClick = { loadMoreHistory() },
                                 enabled = !historyLoadingMore,
+                                loading = historyLoadingMore,
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                if (historyLoadingMore) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = PokerColors.Gold,
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-                                Text(
-                                    text = if (historyLoadingMore) "Loading…" else "Load More",
-                                    color = PokerColors.Gold,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                            )
                         }
                     }
                 }
 
                 // 6. Active Hosted Tables Card
                 val activeTables = wallet?.activeTables.orEmpty()
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+                PokerSurfaceCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Active Hosted Tables (${activeTables.size})",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.tabularNumbers(),
                             fontWeight = FontWeight.Bold,
                         )
                         if (activeTables.isEmpty()) {
@@ -1382,7 +1288,8 @@ fun BillingRunwayScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(PokerColors.SurfaceElevated)
+                                        .background(PokerColors.DeepBg)
+                                        .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(10.dp))
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     Text(
@@ -1419,24 +1326,24 @@ private fun CreditPackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(PokerColors.SurfaceElevated)
+            .clip(RoundedCornerShape(14.dp))
+            .background(PokerColors.DeepBg.copy(alpha = 0.9f))
             .border(
                 width = 1.dp,
-                color = if (pack.badge != null) PokerColors.GoldSoft else Color.Transparent,
-                shape = RoundedCornerShape(12.dp),
+                color = if (!pack.badge.isNullOrBlank()) PokerColors.BorderGold else PokerColors.BorderSubtle,
+                shape = RoundedCornerShape(14.dp),
             )
-            .padding(12.dp),
+            .padding(horizontal = 13.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Text(
                     text = pack.title,
@@ -1445,26 +1352,17 @@ private fun CreditPackRow(
                     color = PokerColors.TextPrimary,
                 )
                 if (!pack.badge.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(PokerColors.GoldSoft)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = pack.badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = PokerColors.Gold,
-                        )
-                    }
+                    PokerStatusPill(
+                        text = pack.badge,
+                        tone = PokerPillTone.GOLD,
+                    )
                 }
             }
             Text(
                 text = "${pack.credits} Credits • ${estimatedHours}h hosting • $displayPrice",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                 fontWeight = FontWeight.SemiBold,
-                color = PokerColors.Gold,
+                color = PokerColors.GoldBright,
             )
             if (pack.subtitle.isNotBlank()) {
                 Text(
@@ -1475,41 +1373,25 @@ private fun CreditPackRow(
             }
         }
         Spacer(modifier = Modifier.width(10.dp))
-        Button(
+        PokerPrimaryButton(
+            text = if (purchaseMode != PurchaseMode.Unavailable) {
+                "Top Up"
+            } else if (ALLOW_DEV_BILLING_OPTIONS) {
+                "Beta Soon"
+            } else {
+                unavailableLabel
+            },
             onClick = onTopUpClick,
             enabled = purchaseMode != PurchaseMode.Unavailable && !anyBuying,
+            loading = isLoading,
+            containerColor = if (!pack.badge.isNullOrBlank()) PokerColors.Gold else PokerColors.EmeraldAction,
+            contentColor = if (!pack.badge.isNullOrBlank()) PokerColors.OnGold else Color.White,
             modifier = if (pack.sku.contains("starter", ignoreCase = true)) {
                 Modifier.testTag("billing_pack_starter")
             } else {
                 Modifier
             },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = PokerColors.EmeraldAction,
-                contentColor = Color.White,
-                disabledContainerColor = PokerColors.SurfaceDark,
-                disabledContentColor = PokerColors.TextMuted,
-            ),
-            shape = RoundedCornerShape(10.dp),
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White,
-                )
-            } else {
-                Text(
-                    text = if (purchaseMode != PurchaseMode.Unavailable) {
-                        "Top Up"
-                    } else if (ALLOW_DEV_BILLING_OPTIONS) {
-                        "Beta Soon"
-                    } else {
-                        unavailableLabel
-                    },
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
+        )
     }
 }
 
@@ -1540,7 +1422,7 @@ private fun CreditHistoryRow(entry: CreditLedgerEntryItem) {
             ) {
                 Text(
                     text = formatBillingTimestamp(entry.createdAtSecs),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                     color = PokerColors.TextMuted,
                 )
                 if (!entry.tableId.isNullOrBlank() || !entry.tableName.isNullOrBlank()) {
@@ -1563,14 +1445,13 @@ private fun CreditHistoryRow(entry: CreditLedgerEntryItem) {
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = formatSignedCreditDelta(entry.deltaCentiCredits),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
                 fontWeight = FontWeight.Bold,
                 color = deltaColor,
             )
             Text(
                 text = "Bal: ${formatCredits(entry.balanceAfterCentiCredits)} cr",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                 color = PokerColors.TextMuted,
             )
         }

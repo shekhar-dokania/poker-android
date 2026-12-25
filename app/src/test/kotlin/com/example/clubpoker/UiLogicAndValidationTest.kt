@@ -1575,8 +1575,8 @@ class UiLogicAndValidationTest {
         )
         val akData = com.example.clubpoker.ui.history.buildHandStoryCardData(aceKickerHand)
         assertEquals("ACE KICKER! \u2022 20 BB", akData.headlineRibbon)
-        assertEquals("Ace Kicker \u2022 Board Sevens", akData.handRankLabel)
-        assertEquals("Queen Kicker \u2022 Board Sevens", akData.runnerUpHandLabel)
+        assertEquals("Board Pair of Sevens \u2022 Ace kicker", akData.handRankLabel)
+        assertEquals("Board Pair of Sevens \u2022 Queen kicker", akData.runnerUpHandLabel)
 
         // 5. Board quads with Ace Kicker uses ACE KICKER! instead of QUADS!
         val boardQuadsHand = aceKickerHand.copy(
@@ -1590,7 +1590,7 @@ class UiLogicAndValidationTest {
         )
         val bqData = com.example.clubpoker.ui.history.buildHandStoryCardData(boardQuadsHand)
         assertEquals("ACE KICKER!", bqData.headlineRibbon)
-        assertEquals("Ace Kicker \u2022 Board Quads", bqData.handRankLabel)
+        assertEquals("Board Quads \u2022 Ace kicker", bqData.handRankLabel)
     }
 
     @Test
@@ -2046,5 +2046,28 @@ class UiLogicAndValidationTest {
         )
         assertEquals("America/Los_Angeles", req.timezone)
         assertEquals("weekly", req.recurrence)
+    }
+
+    @Test
+    fun parseClubGameScheduleAndFilterVisibleSchedules() {
+        val now = 1_800_000_000_000L
+        val liveJson = """
+            {"id":10,"club_id":1,"title":"Live Game","variant":"NLH","small_blind":10,"big_blind":20,"max_seats":6,"scheduled_start_ms":${now - 5L * 3_600_000L},"recurrence":"once","timezone":"UTC","launched_table_id":77}
+        """.trimIndent()
+        val parsedLive = com.example.clubpoker.data.parseClubGameSchedule(
+            com.example.clubpoker.data.MiniJson.parseObject(liveJson),
+        )
+        assertEquals(77L, parsedLive.launchedTableId)
+        assertTrue(parsedLive.isLive)
+
+        val unlaunchedRecent = parsedLive.copy(id = 11, launchedTableId = null, scheduledStartMs = now - 3_600_000L)
+        val unlaunchedExpired = parsedLive.copy(id = 12, launchedTableId = null, scheduledStartMs = now - 3L * 3_600_000L)
+        val weeklyOld = parsedLive.copy(id = 13, launchedTableId = null, recurrence = "weekly", scheduledStartMs = now - 4L * 3_600_000L)
+
+        val visible = com.example.clubpoker.data.filterVisibleClubSchedules(
+            listOf(parsedLive, unlaunchedRecent, unlaunchedExpired, weeklyOld),
+            nowMs = now,
+        )
+        assertEquals(listOf(10L, 11L, 13L), visible.map { it.id })
     }
 }

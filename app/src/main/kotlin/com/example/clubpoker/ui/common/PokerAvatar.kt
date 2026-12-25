@@ -134,7 +134,7 @@ fun PokerAvatarBadge(
     initialColor: Color = PokerColors.TextPrimary,
 ) {
     val preset = remember(avatarId) { PokerAvatarCatalog.find(avatarId) }
-    val effectiveBorder = borderColor ?: preset?.accentRim?.copy(alpha = 0.75f) ?: Color(0xFF2D594B)
+    val effectiveBorder = borderColor ?: preset?.accentRim?.copy(alpha = 0.80f) ?: PokerColors.BorderGold.copy(alpha = 0.45f)
 
     Box(
         modifier = modifier
@@ -238,7 +238,8 @@ fun AvatarPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!saving && !deleting) onDismiss() },
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
@@ -322,14 +323,8 @@ fun AvatarPickerBottomSheet(
                     Text(text = statusText, color = statusColor)
                 },
                 isError = trimmedName.length < 2 || (nameCheck != null && !nameCheck!!.available),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = PokerColors.Gold,
-                    unfocusedBorderColor = PokerColors.TextMuted.copy(alpha = 0.4f),
-                    focusedLabelColor = PokerColors.Gold,
-                    unfocusedLabelColor = PokerColors.TextMuted,
-                    focusedTextColor = PokerColors.TextPrimary,
-                    unfocusedTextColor = PokerColors.TextPrimary,
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = pokerOutlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { if (!it.isFocused) editedName = editedName.trim() },

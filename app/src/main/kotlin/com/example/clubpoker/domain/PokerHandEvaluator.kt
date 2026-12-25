@@ -140,12 +140,12 @@ object PokerHandEvaluator {
             } else {
                 val high = if (r0 >= r1) r0 else r1
                 val low = if (r0 >= r1) r1 else r0
-                val label = "${SINGULAR_RANK_NAMES[high]}-High"
+                val label = "${SINGULAR_RANK_NAMES[high]} High"
                 EvaluatedHand(
                     rank = HandRank.HIGH_CARD,
                     score = packScore(HandRank.HIGH_CARD, high, low, 0, 0, 0),
                     label = label,
-                    shortLabel = label,
+                    shortLabel = "${SINGULAR_RANK_NAMES[high]}-High",
                 )
             }
         }
@@ -181,12 +181,12 @@ object PokerHandEvaluator {
                 shortLabel = "Pair",
             )
             else -> {
-                val label = "${SINGULAR_RANK_NAMES[maxRank]}-High"
+                val label = "${SINGULAR_RANK_NAMES[maxRank]} High"
                 EvaluatedHand(
                     rank = HandRank.HIGH_CARD,
                     score = packScore(HandRank.HIGH_CARD, maxRank, 0, 0, 0, 0),
                     label = label,
-                    shortLabel = label,
+                    shortLabel = "${SINGULAR_RANK_NAMES[maxRank]}-High",
                 )
             }
         }
@@ -428,17 +428,17 @@ object PokerHandEvaluator {
         return k0 to k1
     }
 
-    private fun formatShortKickers(k0: Int, k1: Int): String = when {
-        k0 >= 0 && k1 >= 0 -> "${SHORT_RANK_NAMES[k0]}-${SHORT_RANK_NAMES[k1]}"
-        k0 >= 0 -> SHORT_RANK_NAMES[k0]
+    private fun formatFullKickers(k0: Int, k1: Int): String = when {
+        k0 >= 0 && k1 >= 0 -> "${SINGULAR_RANK_NAMES[k0]} & ${SINGULAR_RANK_NAMES[k1]} kickers"
+        k0 >= 0 -> "${SINGULAR_RANK_NAMES[k0]} kicker"
         else -> ""
     }
 
-    private fun formatKickerFirst(k0: Int, k1: Int, context: String): Pair<String, String> = when {
+    private fun formatBoardKickers(k0: Int, k1: Int, context: String): Pair<String, String> = when {
         k0 >= 0 && k1 >= 0 ->
-            "${SINGULAR_RANK_NAMES[k0]}-${SHORT_RANK_NAMES[k1]} Kickers • $context" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
+            "$context • ${SINGULAR_RANK_NAMES[k0]} & ${SINGULAR_RANK_NAMES[k1]} kickers" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
         k0 >= 0 ->
-            "${SINGULAR_RANK_NAMES[k0]} Kicker • $context" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
+            "$context • ${SINGULAR_RANK_NAMES[k0]} kicker" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
         else ->
             "Playing the Board • $context" to "Board"
     }
@@ -464,13 +464,13 @@ object PokerHandEvaluator {
         val (label, shortLabel) = when (rank) {
             HandRank.HIGH_CARD -> {
                 val (k0, k1) = extractHeroKickerRanks(holeUsed, holeUsedCount, t0)
-                val base = "${SINGULAR_RANK_NAMES[t0]}-High"
+                val base = "${SINGULAR_RANK_NAMES[t0]} High"
                 if (countHoleRank(holeUsed, holeUsedCount, t0) > 0) {
-                    val kickers = formatShortKickers(k0, k1)
+                    val kickers = formatFullKickers(k0, k1)
                     val lbl = if (kickers.isNotEmpty()) "$base • $kickers" else base
-                    lbl to base
+                    lbl to "${SINGULAR_RANK_NAMES[t0]}-High"
                 } else {
-                    formatKickerFirst(k0, k1, base)
+                    formatBoardKickers(k0, k1, base)
                 }
             }
             HandRank.ONE_PAIR -> {
@@ -479,14 +479,13 @@ object PokerHandEvaluator {
                 when {
                     boardCounts[t0] >= 2 && holePairCount == 0 ->
                         if (k0 >= 0) {
-                            formatKickerFirst(k0, k1, "Board ${PLURAL_RANK_NAMES[t0]}")
+                            formatBoardKickers(k0, k1, "Board Pair of ${PLURAL_RANK_NAMES[t0]}")
                         } else {
                             "Playing the Board • ${PLURAL_RANK_NAMES[t0]}" to "Board"
                         }
                     holePairCount == 2 -> "Pocket ${PLURAL_RANK_NAMES[t0]}" to "Pair"
-                    k0 == 12 && k1 < 0 -> "Pair of ${PLURAL_RANK_NAMES[t0]} • Ace Kicker" to "Pair"
                     else -> {
-                        val kickers = formatShortKickers(k0, k1)
+                        val kickers = formatFullKickers(k0, k1)
                         val kSuffix = if (kickers.isNotEmpty()) " • $kickers" else ""
                         "Pair of ${PLURAL_RANK_NAMES[t0]}$kSuffix" to "Pair"
                     }
@@ -498,7 +497,7 @@ object PokerHandEvaluator {
                 if (boardCounts[t0] >= 2 && boardCounts[t1] >= 2 && h0 == 0 && h1 == 0) {
                     val (k0, _) = extractHeroKickerRanks(holeUsed, holeUsedCount, t0, t1)
                     if (k0 >= 0) {
-                        "${SINGULAR_RANK_NAMES[k0]} Kicker • Board Two Pair" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
+                        "Board Two Pair • ${SINGULAR_RANK_NAMES[k0]} kicker" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
                     } else {
                         "Playing the Board • Two Pair" to "Board"
                     }
@@ -513,18 +512,15 @@ object PokerHandEvaluator {
                     holeTripsCount == 2 -> "Set of ${PLURAL_RANK_NAMES[t0]}" to "Trips"
                     boardCounts[t0] >= 3 && holeTripsCount == 0 ->
                         if (k0 >= 0) {
-                            formatKickerFirst(k0, k1, "Board ${PLURAL_RANK_NAMES[t0]}")
+                            formatBoardKickers(k0, k1, "Board Trips of ${PLURAL_RANK_NAMES[t0]}")
                         } else {
                             "Playing the Board • Trips" to "Board"
                         }
-                    boardCounts[t0] >= 2 && holeTripsCount == 1 ->
-                        if (k0 == 12 && k1 < 0) {
-                            "Trips • ${PLURAL_RANK_NAMES[t0]} • Ace Kicker" to "Trips"
-                        } else {
-                            val kickers = formatShortKickers(k0, k1)
-                            val kSuffix = if (kickers.isNotEmpty()) " • $kickers" else ""
-                            "Trips • ${PLURAL_RANK_NAMES[t0]}$kSuffix" to "Trips"
-                        }
+                    boardCounts[t0] >= 2 && holeTripsCount == 1 -> {
+                        val kickers = formatFullKickers(k0, k1)
+                        val kSuffix = if (kickers.isNotEmpty()) " • $kickers" else ""
+                        "Trips (${PLURAL_RANK_NAMES[t0]})$kSuffix" to "Trips"
+                    }
                     else -> "Three ${PLURAL_RANK_NAMES[t0]}" to "Trips"
                 }
             }
@@ -537,14 +533,14 @@ object PokerHandEvaluator {
                 if (holeUsedCount == 0) "Playing the Board • Flush" to "Board" else base to "Flush"
             }
             HandRank.FULL_HOUSE -> {
-                val base = "${PLURAL_RANK_NAMES[t0]} over ${PLURAL_RANK_NAMES[t1]}"
+                val base = "Full House • ${PLURAL_RANK_NAMES[t0]} full of ${PLURAL_RANK_NAMES[t1]}"
                 if (holeUsedCount == 0) "Playing the Board • Full House" to "Board" else base to "Full House"
             }
             HandRank.FOUR_OF_A_KIND -> {
                 if (boardCounts[t0] >= 4 && countHoleRank(holeUsed, holeUsedCount, t0) == 0) {
                     val (k0, _) = extractHeroKickerRanks(holeUsed, holeUsedCount, t0)
                     if (k0 >= 0) {
-                        "${SINGULAR_RANK_NAMES[k0]} Kicker • Board Quads" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
+                        "Board Quads • ${SINGULAR_RANK_NAMES[k0]} kicker" to "${SINGULAR_RANK_NAMES[k0]} Kicker"
                     } else {
                         "Playing the Board • Quads" to "Board"
                     }

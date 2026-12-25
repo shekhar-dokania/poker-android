@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,10 +97,17 @@ import com.example.clubpoker.data.friendlyTimeZoneCityLabel
 import com.example.clubpoker.data.generatePreviewBlindLevels
 import com.example.clubpoker.data.resolveSafeTimeZone
 import com.example.clubpoker.data.userFriendlyMessage
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TimezonePickerSheet
-import java.util.TimeZone
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -107,6 +115,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 private enum class TournamentPreset(val label: String) {
     CLUB_MTT("Club MTT"),
@@ -548,11 +557,13 @@ fun CreateTournamentSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!submitting) onDismiss() },
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .navigationBarsPadding(),
         ) {
             // Pinned Header
@@ -644,12 +655,8 @@ fun CreateTournamentSheet(
                                 selected = activePreset == preset,
                                 onClick = { applyPreset(preset) },
                                 label = { Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PokerColors.Gold,
-                                    selectedLabelColor = Color(0xFF1A1304),
-                                    containerColor = PokerColors.SurfaceElevated,
-                                    labelColor = PokerColors.TextPrimary,
-                                ),
+                                colors = pokerFilterChipColors(),
+                                border = pokerFilterChipBorder(activePreset == preset),
                             )
                         }
                     }
@@ -767,11 +774,9 @@ fun CreateTournamentSheet(
                                         scheduledStartMs = System.currentTimeMillis() + mins * 60_000L
                                         dstWarningNote = null
                                     },
-                                    label = { Text(lbl, fontSize = 11.5.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = PokerColors.SurfaceElevated,
-                                        labelColor = PokerColors.Gold,
-                                    ),
+                                    label = { Text(lbl, fontSize = 11.5.sp, style = MaterialTheme.typography.labelSmall.tabularNumbers()) },
+                                    colors = pokerFilterChipColors(),
+                                    border = pokerFilterChipBorder(false),
                                 )
                             }
                         }
@@ -1143,12 +1148,8 @@ fun CreateTournamentSheet(
                                     activePreset = null
                                 },
                                 label = { Text(payoutKindLabel(key), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PokerColors.Gold,
-                                    selectedLabelColor = Color(0xFF1A1304),
-                                    containerColor = PokerColors.SurfaceElevated,
-                                    labelColor = PokerColors.TextPrimary,
-                                ),
+                                colors = pokerFilterChipColors(),
+                                border = pokerFilterChipBorder(resolvedPayoutKind == key),
                             )
                         }
                     }
@@ -1507,33 +1508,54 @@ fun CreateTournamentSheet(
                 }
 
                 // 10. Per-Entry Breakdown Summary
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, PokerColors.GoldSoft),
-                    modifier = Modifier.fillMaxWidth(),
+                PokerSurfaceCard(
+                    accentBorder = true,
+                    cornerRadius = 14.dp,
+                    contentPadding = PaddingValues(14.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("PER-ENTRY BREAKDOWN (PLAY CHIPS)", color = PokerColors.Gold, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "PER-ENTRY BREAKDOWN (PLAY CHIPS)",
+                            color = PokerColors.GoldBright,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp,
+                        )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Virtual Prize Pool", color = PokerColors.TextMuted, fontSize = 12.sp)
-                            Text(nf.format(prizePoolPerEntry), color = PokerColors.SignalGood, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = nf.format(prizePoolPerEntry),
+                                style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                color = PokerColors.SignalGood,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                         if (effectiveBountyMode != BountyMode.NONE) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Bounty Share", color = PokerColors.TextMuted, fontSize = 12.sp)
-                                Text(nf.format(previewBountyPerEntry), color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = nf.format(previewBountyPerEntry),
+                                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                    color = PokerColors.GoldBright,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         }
                         if (canUseClubPool && clubPoolEnabled && clubPoolPerEntry > 0L) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Club Pool (Private)", color = PokerColors.TextMuted, fontSize = 12.sp)
-                                Text(nf.format(clubPoolPerEntry), color = PokerColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = nf.format(clubPoolPerEntry),
+                                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                    color = PokerColors.GoldBright,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         }
+                        PokerHairlineDivider()
                         Text(
                             text = "Hosting meter: 1 credit / active table-hour (stops automatically as tables break).",
                             color = PokerColors.TextMuted,
@@ -1545,34 +1567,20 @@ fun CreateTournamentSheet(
 
             // Pinned Submit Button
             Surface(
-                color = PokerColors.SurfaceDark,
+                color = PokerColors.SheetBg,
                 shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Button(
-                    enabled = !submitting,
-                    onClick = { submitCreate() },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                        .height(50.dp),
-                ) {
-                    if (submitting) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF1A1304),
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Creating…", fontWeight = FontWeight.Bold)
-                    } else {
-                        Text("Create Tournament", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    }
+                Column {
+                    PokerHairlineDivider()
+                    PokerPrimaryButton(
+                        text = if (submitting) "Creating…" else "Create Tournament",
+                        loading = submitting,
+                        onClick = { submitCreate() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                    )
                 }
             }
         }
@@ -1613,23 +1621,23 @@ private fun ChoiceChipPill(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = if (selected) PokerColors.Gold else PokerColors.SurfaceElevated,
+        color = if (selected) Color(0xFF193C2E) else PokerColors.DeepBg,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) PokerColors.Gold else Color(0x28FFFFFF),
+            width = if (selected) 1.2.dp else 1.dp,
+            color = if (selected) PokerColors.BorderGold else PokerColors.BorderSubtle,
         ),
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
-                color = if (selected) Color(0xFF1A1304) else PokerColors.TextPrimary,
+                color = if (selected) PokerColors.GoldBright else PokerColors.TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -1696,17 +1704,10 @@ private fun TournamentTextField(
         onValueChange = onValueChange,
         label = { Text(label, fontSize = 12.sp) },
         singleLine = true,
+        shape = RoundedCornerShape(12.dp),
         supportingText = supporting?.let { { Text(it, color = PokerColors.TextMuted, fontSize = 10.5.sp) } },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = PokerColors.TextPrimary,
-            unfocusedTextColor = PokerColors.TextPrimary,
-            focusedBorderColor = PokerColors.Gold,
-            unfocusedBorderColor = PokerColors.SurfaceElevated,
-            focusedLabelColor = PokerColors.Gold,
-            unfocusedLabelColor = PokerColors.TextMuted,
-            cursorColor = PokerColors.Gold,
-        ),
+        colors = pokerOutlinedTextFieldColors(),
         modifier = modifier.fillMaxWidth(),
     )
 }

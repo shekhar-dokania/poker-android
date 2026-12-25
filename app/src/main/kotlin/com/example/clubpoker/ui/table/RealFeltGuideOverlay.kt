@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -22,11 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +37,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 
 internal data class RealFeltGuideTip(
@@ -86,33 +87,35 @@ fun RealFeltGuideOverlay(
         modifier = modifier
             .fillMaxSize()
             .zIndex(80f)
-            .background(Color(0xB8030A07))
+            .background(Color(0xC8030A07))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss,
             )
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-            shape = RoundedCornerShape(20.dp),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
-                .border(1.5.dp, PokerColors.Gold, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(PokerColors.SheetBg)
+                .border(1.2.dp, PokerColors.BorderGold, RoundedCornerShape(22.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}, // Consume clicks inside the card so only outside scrim dismisses
                 ),
         ) {
+            PokerSheetDragHandle()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -138,9 +141,10 @@ fun RealFeltGuideOverlay(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(PokerColors.SurfaceElevated),
+                            .background(PokerColors.SurfaceElevated)
+                            .border(1.dp, PokerColors.BorderSubtle, CircleShape),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -151,73 +155,61 @@ fun RealFeltGuideOverlay(
                     }
                 }
 
-                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                PokerHairlineDivider()
 
                 REAL_FELT_GUIDE_TIPS.forEach { tip ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0E1D17))
-                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
+                    PokerSurfaceCard(
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(PokerColors.GoldSoft)
-                                .border(1.dp, PokerColors.Gold, CircleShape),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Text(
-                                text = tip.number.toString(),
-                                color = PokerColors.Gold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = tip.title,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = PokerColors.Gold,
-                            )
-                            Text(
-                                text = tip.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokerColors.TextPrimary,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(PokerColors.Gold.copy(alpha = 0.16f))
+                                    .border(1.dp, PokerColors.BorderGold, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = tip.number.toString(),
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                    color = PokerColors.GoldBright,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = tip.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.GoldBright,
+                                )
+                                Text(
+                                    text = tip.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PokerColors.TextPrimary,
+                                )
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Button(
+                PokerPrimaryButton(
+                    text = "Got it",
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1304),
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                ) {
-                    Text(
-                        text = "Got it",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.sp,
-                    )
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -134,12 +136,15 @@ fun TimezonePickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -185,12 +190,8 @@ fun TimezonePickerSheet(
                     }
                 },
                 singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = PokerColors.Gold,
-                    unfocusedBorderColor = PokerColors.SurfaceElevated,
-                    focusedTextColor = PokerColors.TextPrimary,
-                    unfocusedTextColor = PokerColors.TextPrimary,
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = pokerOutlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -268,12 +269,13 @@ private fun TimezoneRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) PokerColors.Gold.copy(alpha = 0.14f) else PokerColors.SurfaceElevated)
+            .background(if (selected) PokerColors.Gold.copy(alpha = 0.14f) else PokerColors.SurfaceDark)
             .border(
                 BorderStroke(
-                    width = if (selected) 1.2.dp else 1.dp,
-                    color = if (selected) PokerColors.Gold else Color.Transparent,
+                    width = if (selected) 1.25.dp else 1.dp,
+                    color = if (selected) PokerColors.Gold else PokerColors.BorderSubtle,
                 ),
                 shape = RoundedCornerShape(12.dp),
             )
@@ -325,9 +327,9 @@ private fun TimezoneRow(
         ) {
             Text(
                 text = liveClock,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
                 fontWeight = FontWeight.Bold,
-                color = PokerColors.TextPrimary,
+                color = if (selected) PokerColors.GoldBright else PokerColors.TextPrimary,
             )
             if (selected) {
                 Icon(

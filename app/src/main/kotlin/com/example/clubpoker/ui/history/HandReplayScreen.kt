@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -54,20 +55,17 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -112,6 +110,14 @@ import com.example.clubpoker.domain.PokerHandEvaluator
 import com.example.clubpoker.proto.GameVariant
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.table.PlayingCardView
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.delay
@@ -215,179 +221,183 @@ fun HandReplayScreen(
     Scaffold(
         containerColor = PokerColors.DeepBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = PokerColors.TextPrimary,
-                        )
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = if (!shareSlug.isNullOrBlank()) "Shared Hand Replay" else "Hand Replay",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val r = replay
-                        Text(
-                            text = if (r != null) {
-                                "${r.variant.uppercase()} • ${r.smallBlind}/${r.bigBlind} • Pot ${r.totalPot}"
-                            } else {
-                                "Loading hand..."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PokerColors.Gold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    val currentReplay = replay
-                    if (currentReplay != null) {
-                        Row(
-                            modifier = Modifier
-                                .padding(end = 4.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0x24D9B25F))
-                                .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
-                                .clickable(enabled = !sharingStoryCard) {
-                                    scope.launch {
-                                        sharingStoryCard = true
-                                        runCatching {
-                                            renderHandStoryCardPreview(
-                                                context = context,
-                                                replay = currentReplay,
-                                                fourColorDeck = fourColorDeck,
-                                                heroUserId = session.userId,
-                                                handNumber = currentReplay.handId,
-                                            )
-                                        }.onSuccess { preview ->
-                                            storyPreview = preview
-                                        }.onFailure { err ->
-                                            errorMessage = err.userFriendlyMessage("Unable to create story card")
-                                        }
-                                        sharingStoryCard = false
-                                    }
-                                }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
-                                .testTag("replay_share_story_btn"),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PokerColors.SurfaceDark),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = Icons.Default.PhotoLibrary,
-                                contentDescription = "Share story card",
-                                tint = PokerColors.Gold,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = if (sharingStoryCard) "Creating..." else "Story Card",
-                                color = PokerColors.Gold,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = PokerColors.TextPrimary,
                             )
                         }
-                        if (shareSlug.isNullOrBlank()) {
-                            IconButton(
-                                onClick = {
-                                    if (bookmarkBusy || currentReplay.handId <= 0L) return@IconButton
-                                    val prev = currentReplay
-                                    val targetBookmarked = !prev.bookmarked
-                                    replay = prev.copy(bookmarked = targetBookmarked)
-                                    ScreenDataCache.updateHandBookmarked(
-                                        session.serverUrl,
-                                        session.userId,
-                                        prev.handId,
-                                        targetBookmarked,
-                                    )
-                                    bookmarkBusy = true
-                                    errorMessage = null
-                                    scope.launch {
-                                        val res = if (targetBookmarked) {
-                                            api.bookmarkHand(session.serverUrl, session.accessToken, prev.handId)
-                                        } else {
-                                            api.unbookmarkHand(session.serverUrl, session.accessToken, prev.handId)
-                                        }
-                                        res.onSuccess { confirmed ->
-                                            replay = replay?.let {
-                                                if (it.handId == prev.handId) it.copy(bookmarked = confirmed) else it
-                                            }
-                                            ScreenDataCache.updateHandBookmarked(
-                                                session.serverUrl,
-                                                session.userId,
-                                                prev.handId,
-                                                confirmed,
-                                            )
-                                        }.onFailure { err ->
-                                            replay = replay?.let {
-                                                if (it.handId == prev.handId) it.copy(bookmarked = prev.bookmarked) else it
-                                            }
-                                            ScreenDataCache.updateHandBookmarked(
-                                                session.serverUrl,
-                                                session.userId,
-                                                prev.handId,
-                                                prev.bookmarked,
-                                            )
-                                            errorMessage = err.userFriendlyMessage(
-                                                if (targetBookmarked) {
-                                                    "Couldn't save hand (limit reached or unavailable)."
-                                                } else {
-                                                    "Couldn't remove saved hand."
-                                                },
-                                            )
-                                        }
-                                        bookmarkBusy = false
-                                    }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = if (!shareSlug.isNullOrBlank()) "Shared Hand Replay" else "Hand Replay",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val r = replay
+                            Text(
+                                text = if (r != null) {
+                                    "${r.variant.uppercase()} • ${r.smallBlind}/${r.bigBlind} • Pot ${r.totalPot}"
+                                } else {
+                                    "Loading hand..."
                                 },
-                                enabled = !bookmarkBusy,
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                color = PokerColors.GoldBright,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    actions = {
+                        val currentReplay = replay
+                        if (currentReplay != null) {
+                            Row(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("replay_bookmark_btn"),
+                                    .padding(end = 4.dp)
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0x28D9B25F))
+                                    .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !sharingStoryCard) {
+                                        scope.launch {
+                                            sharingStoryCard = true
+                                            runCatching {
+                                                renderHandStoryCardPreview(
+                                                    context = context,
+                                                    replay = currentReplay,
+                                                    fourColorDeck = fourColorDeck,
+                                                    heroUserId = session.userId,
+                                                    handNumber = currentReplay.handId,
+                                                )
+                                            }.onSuccess { preview ->
+                                                storyPreview = preview
+                                            }.onFailure { err ->
+                                                errorMessage = err.userFriendlyMessage("Unable to create story card")
+                                            }
+                                            sharingStoryCard = false
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("replay_share_story_btn"),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = if (currentReplay.bookmarked) {
-                                        Icons.Default.Bookmark
-                                    } else {
-                                        Icons.Default.BookmarkBorder
+                                    imageVector = Icons.Default.PhotoLibrary,
+                                    contentDescription = "Share story card",
+                                    tint = PokerColors.GoldBright,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = if (sharingStoryCard) "Creating..." else "Story Card",
+                                    color = PokerColors.GoldBright,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (shareSlug.isNullOrBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        if (bookmarkBusy || currentReplay.handId <= 0L) return@IconButton
+                                        val prev = currentReplay
+                                        val targetBookmarked = !prev.bookmarked
+                                        replay = prev.copy(bookmarked = targetBookmarked)
+                                        ScreenDataCache.updateHandBookmarked(
+                                            session.serverUrl,
+                                            session.userId,
+                                            prev.handId,
+                                            targetBookmarked,
+                                        )
+                                        bookmarkBusy = true
+                                        errorMessage = null
+                                        scope.launch {
+                                            val res = if (targetBookmarked) {
+                                                api.bookmarkHand(session.serverUrl, session.accessToken, prev.handId)
+                                            } else {
+                                                api.unbookmarkHand(session.serverUrl, session.accessToken, prev.handId)
+                                            }
+                                            res.onSuccess { confirmed ->
+                                                replay = replay?.let {
+                                                    if (it.handId == prev.handId) it.copy(bookmarked = confirmed) else it
+                                                }
+                                                ScreenDataCache.updateHandBookmarked(
+                                                    session.serverUrl,
+                                                    session.userId,
+                                                    prev.handId,
+                                                    confirmed,
+                                                )
+                                            }.onFailure { err ->
+                                                replay = replay?.let {
+                                                    if (it.handId == prev.handId) it.copy(bookmarked = prev.bookmarked) else it
+                                                }
+                                                ScreenDataCache.updateHandBookmarked(
+                                                    session.serverUrl,
+                                                    session.userId,
+                                                    prev.handId,
+                                                    prev.bookmarked,
+                                                )
+                                                errorMessage = err.userFriendlyMessage(
+                                                    if (targetBookmarked) {
+                                                        "Couldn't save hand (limit reached or unavailable)."
+                                                    } else {
+                                                        "Couldn't remove saved hand."
+                                                    },
+                                                )
+                                            }
+                                            bookmarkBusy = false
+                                        }
                                     },
-                                    contentDescription = if (currentReplay.bookmarked) "Remove bookmark" else "Save hand",
-                                    tint = if (currentReplay.bookmarked) PokerColors.Gold else PokerColors.TextMuted,
+                                    enabled = !bookmarkBusy,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("replay_bookmark_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (currentReplay.bookmarked) {
+                                            Icons.Default.Bookmark
+                                        } else {
+                                            Icons.Default.BookmarkBorder
+                                        },
+                                        contentDescription = if (currentReplay.bookmarked) "Remove bookmark" else "Save hand",
+                                        tint = if (currentReplay.bookmarked) PokerColors.GoldBright else PokerColors.TextMuted,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { showShareSheet = true },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Share hand",
+                                    tint = PokerColors.Gold,
                                 )
                             }
                         }
                         IconButton(
-                            onClick = { showShareSheet = true },
-                            modifier = Modifier.size(36.dp),
+                            onClick = { loadReplay(forceReset = true) },
+                            enabled = !loading,
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share hand",
-                                tint = PokerColors.Gold,
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh",
+                                tint = PokerColors.TextMuted,
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = { loadReplay(forceReset = true) },
-                        enabled = !loading,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = PokerColors.TextMuted,
-                        )
-                    }
-                },
-            )
+                    },
+                )
+                PokerHairlineDivider()
+            }
         },
     ) { padding ->
         Column(
@@ -540,29 +550,27 @@ fun HandReplayScreen(
                     val tileCardW = if (compactTileCards) 24.dp else 28.dp
                     val tileCardH = if (compactTileCards) 34.dp else 40.dp
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.FeltEdge),
-                        shape = RoundedCornerShape(16.dp),
+                    PokerSurfaceCard(
+                        accentBorder = true,
+                        cornerRadius = 16.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                            .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(16.dp)),
+                            .padding(horizontal = 14.dp),
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Text(
                                     text = winnerHeadline,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabularNumbers(),
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = PokerColors.Gold,
+                                    color = PokerColors.GoldBright,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -572,40 +580,20 @@ fun HandReplayScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (isRunItTwice) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0x33D9B25F))
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = "RUN IT TWICE",
-                                                color = PokerColors.Gold,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                            )
-                                        }
+                                        PokerStatusPill(
+                                            text = "RUN IT TWICE",
+                                            tone = PokerPillTone.GOLD,
+                                        )
                                     } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0x331D8A5E))
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = winningHandLabel,
-                                                color = PokerColors.SignalGood,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                        PokerStatusPill(
+                                            text = winningHandLabel,
+                                            tone = PokerPillTone.LIVE,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
                                     }
                                     Text(
                                         text = "${r.variant.uppercase()} • ${r.smallBlind}/${r.bigBlind}",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                         color = PokerColors.TextMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -628,7 +616,7 @@ fun HandReplayScreen(
                                     cardH = tileCardH,
                                     fourColorDeck = fourColorDeck,
                                 )
-                                HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
+                                PokerHairlineDivider()
                                 ReplayBoardComboStrip(
                                     runTag = "RUN 2",
                                     runWinnerLabel = run2Title,
@@ -664,7 +652,7 @@ fun HandReplayScreen(
                             }
 
                             if (otherVisibleHands.isNotEmpty()) {
-                                HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
+                                PokerHairlineDivider()
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -673,6 +661,7 @@ fun HandReplayScreen(
                                         text = "OTHER HANDS",
                                         color = PokerColors.TextMuted,
                                         fontSize = 9.sp,
+                                        letterSpacing = 0.6.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     otherVisibleHands.forEach { loser ->
@@ -697,7 +686,7 @@ fun HandReplayScreen(
                                         }
                                         val deltaColor = when {
                                             loser.netDelta > 0L -> PokerColors.SignalGood
-                                            loser.netDelta < 0L -> Color(0xFFFF8A80)
+                                            loser.netDelta < 0L -> PokerColors.SignalPoor
                                             else -> PokerColors.TextMuted
                                         }
                                         Row(
@@ -752,7 +741,7 @@ fun HandReplayScreen(
                                             }
                                             Text(
                                                 text = deltaText,
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
                                                 fontWeight = FontWeight.Bold,
                                                 color = deltaColor,
                                             )
@@ -806,6 +795,7 @@ fun HandReplayScreen(
                             val isSelected = activeStreet == st
                             Box(
                                 modifier = Modifier
+                                    .heightIn(min = 36.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         when {
@@ -817,9 +807,9 @@ fun HandReplayScreen(
                                     .border(
                                         width = 1.dp,
                                         color = when {
-                                            isSelected -> PokerColors.Gold
-                                            enabled -> PokerColors.SurfaceElevated
-                                            else -> Color(0x22FFFFFF)
+                                            isSelected -> PokerColors.GoldBright
+                                            enabled -> PokerColors.BorderSubtle
+                                            else -> Color(0x18FFFFFF)
                                         },
                                         shape = RoundedCornerShape(999.dp),
                                     )
@@ -827,16 +817,17 @@ fun HandReplayScreen(
                                         isPlaying = false
                                         stepIndex = computeStepIndexForPreviewStreet(r, st)
                                     }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = st.label,
                                     color = when {
-                                        isSelected -> Color(0xFF1A1304)
+                                        isSelected -> PokerColors.OnGold
                                         enabled -> PokerColors.TextPrimary
-                                        else -> PokerColors.TextMuted.copy(alpha = 0.45f)
+                                        else -> PokerColors.TextMuted.copy(alpha = 0.42f)
                                     },
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                     maxLines = 1,
                                 )
@@ -852,7 +843,7 @@ fun HandReplayScreen(
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             streetActions.forEach { chip ->
@@ -865,23 +856,25 @@ fun HandReplayScreen(
                                 }
                                 Box(
                                     modifier = Modifier
+                                        .heightIn(min = 32.dp)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(if (isChipSelected) PokerColors.Gold.copy(alpha = 0.22f) else accent.copy(alpha = 0.24f))
+                                        .background(if (isChipSelected) PokerColors.Gold.copy(alpha = 0.22f) else accent.copy(alpha = 0.22f))
                                         .border(
                                             width = if (isChipSelected) 1.25.dp else 0.75.dp,
-                                            color = if (isChipSelected) PokerColors.Gold else accent.copy(alpha = 0.75f),
+                                            color = if (isChipSelected) PokerColors.BorderGold else accent.copy(alpha = 0.72f),
                                             shape = RoundedCornerShape(999.dp),
                                         )
                                         .clickable {
                                             isPlaying = false
                                             stepIndex = chip.stepIndex
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = "${chip.playerName} ${chip.label}",
-                                        color = if (isChipSelected) PokerColors.Gold else PokerColors.TextPrimary,
-                                        fontSize = 10.5.sp,
+                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                        color = if (isChipSelected) PokerColors.GoldBright else PokerColors.TextPrimary,
                                         fontWeight = if (isChipSelected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         softWrap = false,
@@ -891,30 +884,33 @@ fun HandReplayScreen(
                         }
                     }
 
-                    // 3. Play / Pause / Step / Speed Transport Bar
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                        shape = RoundedCornerShape(16.dp),
+                    // 3. Play / Pause / Step / Speed Transport Dock
+                    PokerSurfaceCard(
+                        accentBorder = false,
+                        cornerRadius = 18.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp),
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                PokerStatusPill(
+                                    text = if (totalSteps == 0) "SUMMARY" else frame.streetLabel.uppercase(),
+                                    tone = if (totalSteps == 0) PokerPillTone.NEUTRAL else PokerPillTone.GOLD,
+                                )
                                 Text(
                                     text = if (totalSteps == 0) {
-                                        "Summary only (no action steps)"
+                                        "No action steps"
                                     } else {
-                                        "${frame.streetLabel} • ${frame.caption}"
+                                        frame.caption
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = PokerColors.TextPrimary,
@@ -925,9 +921,10 @@ fun HandReplayScreen(
                                 )
                                 Text(
                                     text = "$stepIndex / $totalSteps",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = PokerColors.Gold,
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.GoldBright,
+                                    maxLines = 1,
                                 )
                             }
 
@@ -940,8 +937,9 @@ fun HandReplayScreen(
                                     },
                                     valueRange = 0f..totalSteps.toFloat(),
                                     colors = SliderDefaults.colors(
-                                        thumbColor = PokerColors.Gold,
+                                        thumbColor = PokerColors.GoldBright,
                                         activeTrackColor = PokerColors.Gold,
+                                        inactiveTrackColor = PokerColors.BorderSubtle,
                                     ),
                                 )
                             }
@@ -957,8 +955,13 @@ fun HandReplayScreen(
                                         isPlaying = false
                                         stepIndex = 0
                                     },
+                                    modifier = Modifier.size(44.dp),
                                 ) {
-                                    Icon(Icons.Default.Replay, contentDescription = "Restart", tint = if (totalSteps > 0) PokerColors.TextPrimary else PokerColors.TextMuted)
+                                    Icon(
+                                        Icons.Default.Replay,
+                                        contentDescription = "Restart",
+                                        tint = if (totalSteps > 0) PokerColors.TextPrimary else PokerColors.TextMuted.copy(alpha = 0.5f),
+                                    )
                                 }
                                 IconButton(
                                     enabled = stepIndex > 0,
@@ -966,8 +969,13 @@ fun HandReplayScreen(
                                         isPlaying = false
                                         stepIndex = (stepIndex - 1).coerceAtLeast(0)
                                     },
+                                    modifier = Modifier.size(44.dp),
                                 ) {
-                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = PokerColors.TextPrimary)
+                                    Icon(
+                                        Icons.Default.SkipPrevious,
+                                        contentDescription = "Previous",
+                                        tint = if (stepIndex > 0) PokerColors.TextPrimary else PokerColors.TextMuted.copy(alpha = 0.45f),
+                                    )
                                 }
                                 Button(
                                     enabled = totalSteps > 0,
@@ -983,14 +991,23 @@ fun HandReplayScreen(
                                     contentPadding = PaddingValues(0.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = PokerColors.Gold,
-                                        contentColor = Color(0xFF1A1304),
+                                        contentColor = PokerColors.OnGold,
+                                        disabledContainerColor = PokerColors.Gold.copy(alpha = 0.35f),
+                                        disabledContentColor = PokerColors.OnGold.copy(alpha = 0.5f),
                                     ),
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .shadow(
+                                            elevation = if (totalSteps > 0) 6.dp else 0.dp,
+                                            shape = CircleShape,
+                                            ambientColor = PokerColors.Gold,
+                                            spotColor = PokerColors.Gold,
+                                        ),
                                 ) {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                         contentDescription = if (isPlaying) "Pause" else "Play",
-                                        modifier = Modifier.size(26.dp),
+                                        modifier = Modifier.size(28.dp),
                                     )
                                 }
                                 IconButton(
@@ -999,14 +1016,35 @@ fun HandReplayScreen(
                                         isPlaying = false
                                         stepIndex = (stepIndex + 1).coerceAtMost(totalSteps)
                                     },
+                                    modifier = Modifier.size(44.dp),
                                 ) {
-                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = PokerColors.TextPrimary)
+                                    Icon(
+                                        Icons.Default.SkipNext,
+                                        contentDescription = "Next",
+                                        tint = if (stepIndex < totalSteps) PokerColors.TextPrimary else PokerColors.TextMuted.copy(alpha = 0.45f),
+                                    )
                                 }
-                                TextButton(onClick = { fastSpeed = !fastSpeed }) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .widthIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (fastSpeed) PokerColors.Gold.copy(alpha = 0.2f) else PokerColors.SurfaceElevated)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (fastSpeed) PokerColors.BorderGold else PokerColors.BorderSubtle,
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                        .clickable { fastSpeed = !fastSpeed }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     Text(
                                         text = if (fastSpeed) "2x" else "1x",
-                                        color = PokerColors.Gold,
+                                        style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                                        color = if (fastSpeed) PokerColors.GoldBright else PokerColors.Gold,
                                         fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -1026,7 +1064,9 @@ fun HandReplayScreen(
                     // 5. Optional Collapsible Text Log
                     TextButton(
                         onClick = { showTextLog = !showTextLog },
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .heightIn(min = 44.dp),
                     ) {
                         Text(
                             text = if (showTextLog) "Hide Text Action Log" else "Show Text Action Log",
@@ -1036,9 +1076,10 @@ fun HandReplayScreen(
                     }
 
                     if (showTextLog) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
+                        PokerSurfaceCard(
+                            accentBorder = false,
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp),
@@ -1048,14 +1089,13 @@ fun HandReplayScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = PokerColors.TextPrimary,
-                                modifier = Modifier.padding(14.dp),
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.navigationBarsPadding().height(16.dp))
         }
         }
         }
@@ -1138,17 +1178,17 @@ private fun HandStoryCardPreviewDialog(
                     )
                     Text(
                         text = "Hand #${preview.handId} • 9:16 Preview",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PokerColors.Gold,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                        color = PokerColors.GoldBright,
                     )
                 }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(PokerColors.SurfaceElevated)
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .border(1.dp, PokerColors.BorderSubtle, CircleShape)
                         .testTag("story_preview_close_btn"),
                 ) {
                     Icon(
@@ -1177,7 +1217,7 @@ private fun HandStoryCardPreviewDialog(
                         .size(width = fitW, height = fitH)
                         .shadow(14.dp, RoundedCornerShape(18.dp))
                         .clip(RoundedCornerShape(18.dp))
-                        .border(1.2.dp, PokerColors.GoldSoft, RoundedCornerShape(18.dp))
+                        .border(1.2.dp, PokerColors.BorderGold, RoundedCornerShape(18.dp))
                         .testTag("story_preview_image"),
                 )
             }
@@ -1188,62 +1228,29 @@ private fun HandStoryCardPreviewDialog(
                     .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedButton(
+                PokerSecondaryButton(
+                    text = if (copied) "Copied!" else "Copy",
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         val clip = ClipData.newUri(context.contentResolver, "Ace Kicker Story Card", preview.uri)
                         cm?.setPrimaryClip(clip)
                         copied = true
                     },
-                    border = BorderStroke(
-                        1.dp,
-                        if (copied) PokerColors.SignalGood.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = PokerColors.SurfaceElevated,
-                        contentColor = if (copied) PokerColors.SignalGood else PokerColors.TextPrimary,
-                    ),
+                    accentColor = if (copied) PokerColors.SignalGood else PokerColors.TextPrimary,
+                    icon = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
                         .testTag("story_preview_copy_btn"),
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (copied) "Copied!" else "Copy",
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                )
 
-                Button(
+                PokerPrimaryButton(
+                    text = "Share",
                     onClick = onShare,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = PokerColors.DeepBg,
-                    ),
+                    icon = Icons.Default.Share,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
                         .testTag("story_preview_share_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Share",
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
+                )
             }
         }
     }
@@ -1277,7 +1284,7 @@ private fun ReplayBoardComboStrip(
             ) {
                 Text(
                     text = runTag,
-                    color = PokerColors.Gold,
+                    color = PokerColors.GoldBright,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -1292,21 +1299,10 @@ private fun ReplayBoardComboStrip(
                     )
                 }
                 if (!runHandLabel.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x331D8A5E))
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = runHandLabel,
-                            color = PokerColors.SignalGood,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    PokerStatusPill(
+                        text = runHandLabel,
+                        tone = PokerPillTone.LIVE,
+                    )
                 }
             }
         }
@@ -1371,7 +1367,7 @@ private fun ReplayBoardComboStrip(
                         modifier = Modifier
                             .width(1.dp)
                             .height(cardH)
-                            .background(PokerColors.SurfaceElevated),
+                            .background(PokerColors.BorderSubtle),
                     )
                 }
 
@@ -1382,8 +1378,9 @@ private fun ReplayBoardComboStrip(
                     ) {
                         Text(
                             text = if (hasWinningCombo) "BOARD • BEST 5 HIGHLIGHTED" else "BOARD",
-                            color = if (hasWinningCombo) PokerColors.Gold else PokerColors.TextMuted,
+                            color = if (hasWinningCombo) PokerColors.GoldBright else PokerColors.TextMuted,
                             fontSize = 9.sp,
+                            letterSpacing = 0.5.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Row(
@@ -1447,21 +1444,33 @@ internal fun ShareHandBottomSheet(
     var copied by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val sheetSwitchColors = SwitchDefaults.colors(
+        checkedThumbColor = PokerColors.OnGold,
+        checkedTrackColor = PokerColors.Gold,
+        checkedBorderColor = PokerColors.GoldBright,
+        uncheckedThumbColor = PokerColors.TextMuted,
+        uncheckedTrackColor = PokerColors.SurfaceElevated,
+        uncheckedBorderColor = PokerColors.BorderSubtle,
+    )
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 text = "Share Hand",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
+                color = PokerColors.TextPrimary,
             )
 
             Row(
@@ -1469,15 +1478,15 @@ internal fun ShareHandBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Anonymize player names", style = MaterialTheme.typography.bodyMedium)
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Anonymize player names", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                     Text(
                         "Replaces names with Seat 1, Seat 2, etc.",
                         style = MaterialTheme.typography.labelSmall,
                         color = PokerColors.TextMuted,
                     )
                 }
-                Switch(checked = anonymizeNames, onCheckedChange = { anonymizeNames = it })
+                Switch(checked = anonymizeNames, onCheckedChange = { anonymizeNames = it }, colors = sheetSwitchColors)
             }
 
             Row(
@@ -1485,26 +1494,28 @@ internal fun ShareHandBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Show my hole cards", style = MaterialTheme.typography.bodyMedium)
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Show my hole cards", style = MaterialTheme.typography.bodyMedium, color = PokerColors.TextPrimary)
                     Text(
                         "Include your dealt cards in the shared replay",
                         style = MaterialTheme.typography.labelSmall,
                         color = PokerColors.TextMuted,
                     )
                 }
-                Switch(checked = showSharerHoleCards, onCheckedChange = { showSharerHoleCards = it })
+                Switch(checked = showSharerHoleCards, onCheckedChange = { showSharerHoleCards = it }, colors = sheetSwitchColors)
             }
 
             if (error != null) {
                 Text(
                     text = error.orEmpty(),
-                    color = Color(0xFFFFB4AB),
+                    color = PokerColors.ErrorTint,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
 
-            Button(
+            PokerPrimaryButton(
+                text = if (generating) "Generating Link..." else "Create Share Link",
+                loading = generating,
                 onClick = {
                     scope.launch {
                         generating = true
@@ -1526,38 +1537,23 @@ internal fun ShareHandBottomSheet(
                         generating = false
                     }
                 },
-                enabled = !generating,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PokerColors.Gold,
-                    contentColor = Color(0xFF1A1304),
-                ),
-            ) {
-                Text(
-                    text = if (generating) "Generating Link..." else "Create Share Link",
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             val url = shareUrl
             if (url != null) {
-                HorizontalDivider(color = PokerColors.SurfaceElevated)
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp)),
+                PokerHairlineDivider()
+                PokerSurfaceCard(
+                    accentBorder = true,
+                    cornerRadius = 12.dp,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = url,
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
-                        color = PokerColors.Gold,
-                        modifier = Modifier.padding(12.dp),
+                        color = PokerColors.GoldBright,
                     )
                 }
 
@@ -1565,25 +1561,22 @@ internal fun ShareHandBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedButton(
+                    PokerSecondaryButton(
+                        text = if (copied) "Copied!" else "Copy Link",
+                        icon = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                        accentColor = if (copied) PokerColors.SignalGood else PokerColors.Gold,
                         onClick = {
                             clipboardManager.setText(AnnotatedString(url))
                             copied = true
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = PokerColors.Gold,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (copied) "Copied!" else "Copy Link", color = PokerColors.TextPrimary)
-                    }
+                    )
 
-                    Button(
+                    PokerPrimaryButton(
+                        text = "Share",
+                        icon = Icons.Default.Share,
+                        containerColor = PokerColors.EmeraldAction,
+                        contentColor = Color.White,
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -1597,20 +1590,11 @@ internal fun ShareHandBottomSheet(
                             }
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PokerColors.EmeraldAction,
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share", fontWeight = FontWeight.Bold)
-                    }
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -1655,21 +1639,22 @@ private fun ReplayFairnessCard(
         verifiedContributors = verifiedContributors,
     )
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
+    Surface(
+        color = PokerColors.SurfaceDark,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1701,7 +1686,7 @@ private fun ReplayFairnessCard(
             }
 
             if (expanded) {
-                HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
+                PokerHairlineDivider()
 
                 // Plain-English verification checklist
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1729,7 +1714,7 @@ private fun ReplayFairnessCard(
                 if (proof != null && proof.runoutCards.isNotEmpty()) {
                     Text(
                         text = "Sealed Board Cards (${proof.runoutCards.size} cards)",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         color = PokerColors.TextMuted,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -1753,13 +1738,14 @@ private fun ReplayFairnessCard(
                 Surface(
                     color = PokerColors.DeepBg,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, PokerColors.SurfaceElevated.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, PokerColors.BorderSubtle),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 44.dp)
                                 .clickable { showTechnical = !showTechnical }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1780,13 +1766,13 @@ private fun ReplayFairnessCard(
                         }
 
                         if (showTechnical) {
-                            HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
+                            PokerHairlineDivider()
                             Column(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (proof != null) {
-                                    FairnessMonoField(label = "SHA-256 Hash", value = proof.hash, valueColor = PokerColors.Gold)
+                                    FairnessMonoField(label = "SHA-256 Hash", value = proof.hash, valueColor = PokerColors.GoldBright)
                                     FairnessMonoField(label = "Salt (256-bit)", value = proof.salt, valueColor = PokerColors.TextPrimary)
                                     FairnessMonoField(label = "Canonical Preimage", value = proof.preimage, valueColor = PokerColors.TextPrimary)
 
@@ -1794,36 +1780,32 @@ private fun ReplayFairnessCard(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        OutlinedButton(
+                                        PokerSecondaryButton(
+                                            text = if (copiedLabel == "hash") "Hash Copied" else "Copy Hash",
+                                            icon = if (copiedLabel == "hash") Icons.Default.Check else Icons.Default.ContentCopy,
+                                            accentColor = if (copiedLabel == "hash") PokerColors.SignalGood else PokerColors.Gold,
                                             onClick = {
                                                 clipboardManager.setText(AnnotatedString(proof.hash))
                                                 copiedLabel = "hash"
                                             },
                                             modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(10.dp),
-                                        ) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(if (copiedLabel == "hash") "Hash Copied" else "Copy Hash", fontSize = 12.sp, color = PokerColors.TextPrimary)
-                                        }
-                                        OutlinedButton(
+                                        )
+                                        PokerSecondaryButton(
+                                            text = if (copiedLabel == "preimage") "Copied" else "Copy Preimage",
+                                            icon = if (copiedLabel == "preimage") Icons.Default.Check else Icons.Default.ContentCopy,
+                                            accentColor = if (copiedLabel == "preimage") PokerColors.SignalGood else PokerColors.Gold,
                                             onClick = {
                                                 clipboardManager.setText(AnnotatedString(proof.preimage))
                                                 copiedLabel = "preimage"
                                             },
                                             modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(10.dp),
-                                        ) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PokerColors.Gold)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(if (copiedLabel == "preimage") "Preimage Copied" else "Copy Preimage", fontSize = 12.sp, color = PokerColors.TextPrimary)
-                                        }
+                                        )
                                     }
                                 }
 
                                 if (seedProof != null && seedResult != null) {
                                     if (proof != null) {
-                                        HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.7f))
+                                        PokerHairlineDivider()
                                     }
                                     Text(
                                         text = if (seedVerified) {
@@ -1831,12 +1813,12 @@ private fun ReplayFairnessCard(
                                         } else {
                                             "Multi-Party Seed Ceremony • Failed (${seedResult.reason ?: "Mismatch"})"
                                         },
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                         color = if (seedVerified) PokerColors.SignalGood else PokerColors.CrimsonFold,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     FairnessMonoField(label = "Server Commit", value = seedProof.serverCommit, valueColor = PokerColors.TextPrimary)
-                                    FairnessMonoField(label = "Server Seed (Revealed)", value = seedProof.serverSeed, valueColor = PokerColors.Gold)
+                                    FairnessMonoField(label = "Server Seed (Revealed)", value = seedProof.serverSeed, valueColor = PokerColors.GoldBright)
                                     FairnessMonoField(label = "Final Mixed Seed (CP_SEED_V1)", value = seedProof.finalSeed, valueColor = PokerColors.TextPrimary)
                                     seedProof.contributions.sortedBy { it.seat }.forEach { c ->
                                         val statusTag = when {

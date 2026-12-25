@@ -75,7 +75,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -112,6 +111,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -380,10 +385,10 @@ internal fun FloatingChatOverlay(
                             .size(fabSizeDp)
                             .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
                             .clip(CircleShape)
-                            .background(Color(0xE60D211A))
+                            .background(PokerColors.SheetBg.copy(alpha = 0.94f))
                             .border(
-                                width = 1.5.dp,
-                                color = if (quickReactExpanded) Color.White else PokerColors.Gold,
+                                width = 1.4.dp,
+                                color = if (quickReactExpanded) Color.White else PokerColors.BorderGold,
                                 shape = CircleShape,
                             ),
                         contentAlignment = Alignment.Center,
@@ -466,14 +471,14 @@ private fun QuickGreetChip(
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = Color(0xE60D211A),
-        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.72f)),
+        color = PokerColors.SheetBg.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, PokerColors.BorderGold),
         shadowElevation = 6.dp,
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Text(
             text = "Say Hi 👋",
-            color = PokerColors.Gold,
+            color = PokerColors.GoldBright,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -491,8 +496,8 @@ private fun QuickReactionBar(
     val haptic = LocalHapticFeedback.current
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = Color(0xF20D211A),
-        border = BorderStroke(1.2.dp, PokerColors.Gold),
+        color = PokerColors.SheetBg.copy(alpha = 0.96f),
+        border = BorderStroke(1.1.dp, PokerColors.BorderGold),
         shadowElevation = 8.dp,
     ) {
         Row(
@@ -507,8 +512,8 @@ private fun QuickReactionBar(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF173529))
-                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                        .background(PokerColors.SurfaceElevated)
+                        .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                         .clickable {
                             if (hapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -611,8 +616,8 @@ private fun ChatPreviewPill(
     } else {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = Color(0xDC0C1814),
-            border = BorderStroke(0.75.dp, Color(0x24FFFFFF)),
+            color = PokerColors.SheetBg.copy(alpha = 0.90f),
+            border = BorderStroke(0.75.dp, PokerColors.BorderSubtle),
             shadowElevation = 8.dp,
             modifier = dragModifier,
         ) {
@@ -710,8 +715,9 @@ internal fun OneHandedChatSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
-        scrimColor = Color.Black.copy(alpha = 0.28f),
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
+        scrimColor = Color.Black.copy(alpha = 0.34f),
     ) {
         Column(
             modifier = Modifier
@@ -719,7 +725,7 @@ internal fun OneHandedChatSheet(
                 .heightIn(min = 310.dp, max = if (pickerOpen) 450.dp else 385.dp)
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 4.dp),
+                .padding(horizontal = 14.dp, vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Header: Title + "Your turn" guard + Mute toggle
@@ -737,37 +743,34 @@ internal fun OneHandedChatSheet(
                 )
 
                 if (isHeroTurn) {
-                    Row(
+                    PokerStatusPill(
+                        text = "Your turn • Tap to act",
+                        tone = PokerPillTone.GOLD,
+                        leadingDot = true,
                         modifier = Modifier
                             .graphicsLayer { alpha = pulseAlphaState?.value ?: 1f }
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(PokerColors.Gold)
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Your turn • Tap to act",
-                            color = Color(0xFF1A1304),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                        )
-                    }
+                            .clickable(onClick = onDismiss),
+                    )
                 }
 
                 IconButton(
                     onClick = { onToggleMute(!chatMuted) },
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.SurfaceElevated)
+                        .border(1.dp, PokerColors.BorderSubtle, CircleShape),
                 ) {
                     Icon(
                         imageVector = if (chatMuted) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
                         contentDescription = if (chatMuted) "Unmute Chat" else "Mute Chat",
                         tint = if (chatMuted) PokerColors.CrimsonFold else PokerColors.Gold,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
+
+            PokerHairlineDivider()
 
             if (blockedCount > 0 || moderationFeedback != null) {
                 Row(
@@ -965,14 +968,7 @@ internal fun OneHandedChatSheet(
                         imeAction = ImeAction.Send,
                     ),
                     keyboardActions = KeyboardActions(onSend = { submitDraft() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFF0E1D17),
-                        unfocusedContainerColor = Color(0xFF0E1D17),
-                        focusedBorderColor = PokerColors.Gold,
-                        unfocusedBorderColor = PokerColors.Gold.copy(alpha = 0.35f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                    ),
+                    colors = pokerOutlinedTextFieldColors(),
                     modifier = Modifier.weight(1f),
                 )
                 Box(
@@ -1031,26 +1027,17 @@ private fun ChatHandDivider(label: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(0.5.dp)
-                .background(PokerColors.Gold.copy(alpha = 0.22f)),
-        )
+        PokerHairlineDivider(modifier = Modifier.weight(1f), color = PokerColors.BorderGold.copy(alpha = 0.28f))
         Text(
             text = label,
+            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
             color = PokerColors.TextMuted.copy(alpha = 0.85f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(0.5.dp)
-                .background(PokerColors.Gold.copy(alpha = 0.22f)),
-        )
+        PokerHairlineDivider(modifier = Modifier.weight(1f), color = PokerColors.BorderGold.copy(alpha = 0.28f))
     }
 }
 
@@ -1063,10 +1050,10 @@ private fun QuickChip(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (isAccent) Color(0xFF18382B) else Color(0xFF10241D))
+            .background(if (isAccent) PokerColors.SurfaceElevated else PokerColors.DeepBg)
             .border(
                 width = 1.dp,
-                color = if (isAccent) PokerColors.Gold.copy(alpha = 0.45f) else PokerColors.TextMuted.copy(alpha = 0.35f),
+                color = if (isAccent) PokerColors.BorderGold.copy(alpha = 0.72f) else PokerColors.BorderSubtle,
                 shape = RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -1122,7 +1109,8 @@ private fun ChatBubbleRow(
                 if (timeText.isNotEmpty()) {
                     Text(
                         text = timeText,
-                        color = PokerColors.TextMuted.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                        color = PokerColors.TextMuted.copy(alpha = 0.82f),
                         fontSize = 10.sp,
                     )
                 }
@@ -1163,7 +1151,12 @@ private fun ChatBubbleRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isHero) PokerColors.Gold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+                            .background(if (isHero) PokerColors.Gold.copy(alpha = 0.16f) else PokerColors.SurfaceElevated.copy(alpha = 0.88f))
+                            .border(
+                                width = 0.75.dp,
+                                color = if (isHero) PokerColors.BorderGold.copy(alpha = 0.55f) else PokerColors.BorderSubtle,
+                                shape = RoundedCornerShape(14.dp),
+                            )
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
@@ -1216,8 +1209,8 @@ private fun PokerStickerGridTray(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0B1611))
-            .border(1.dp, PokerColors.Gold.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            .background(PokerColors.DeepBg)
+            .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
             .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),

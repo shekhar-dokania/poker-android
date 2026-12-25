@@ -53,6 +53,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.text.input.KeyboardType
 import java.util.Locale
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -155,6 +156,23 @@ internal fun formatTableHeaderVariant(
  * Pure helper: Hero can drag/flick their hole cards upward to fold whenever it is Hero's turn
  * and Hero is active in the hand — even when `toCall == 0` (check is an option).
  */
+internal fun computeShowCashRebuyCta(
+    inTournamentMode: Boolean,
+    isQuickSeat: Boolean,
+    heroStack: Long?,
+    heroStatus: SeatStatus?,
+    isHeroTurn: Boolean,
+    isPaused: Boolean,
+    tableTerminated: Boolean,
+    street: Street,
+): Boolean {
+    if (inTournamentMode || isQuickSeat || heroStack == null || heroStatus == null) return false
+    if (heroStack != 0L || isHeroTurn || isPaused || tableTerminated) return false
+    return street == Street.WAITING ||
+        street == Street.SHOWDOWN ||
+        (heroStatus != SeatStatus.ACTIVE && heroStatus != SeatStatus.ALL_IN)
+}
+
 internal fun computeCanDragToFold(
     isHeroTurn: Boolean,
     heroStatus: SeatStatus?,
@@ -949,6 +967,8 @@ fun RealWorldSplitTableLayout(
     onOpenGuide: () -> Unit = {},
     onBottomMatHeightChanged: (Int) -> Unit = {},
     onSaveWheelPosition: (Float, Float) -> Unit,
+    onHeroFoldKinematics: (FoldGestureKinematics) -> Unit = {},
+    onHeroChipActionKinematics: (ChipGestureKinematics) -> Unit = {},
     tableContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1104,6 +1124,8 @@ fun RealWorldSplitTableLayout(
     // Live wheel drag state (for repositioning inside action felt OR dragging onto table to bet)
     val wheelDragX = remember { Animatable(0f) }
     val wheelDragY = remember { Animatable(0f) }
+    val wheelTossRot = remember { Animatable(0f) }
+    val wheelTossScale = remember { Animatable(1f) }
     val wheelTossAlpha = remember { Animatable(1f) }
     var wheelDragBanner by remember { mutableStateOf<String?>(null) }
     var wheelOverTable by remember { mutableStateOf(false) }
@@ -1115,6 +1137,16 @@ fun RealWorldSplitTableLayout(
         animationSpec = tween(100),
         label = "wheelFadeAlpha",
     )
+
+    LaunchedEffect(state.handId) {
+        wheelDragX.snapTo(0f)
+        wheelDragY.snapTo(0f)
+        wheelTossRot.snapTo(0f)
+        wheelTossScale.snapTo(1f)
+        wheelTossAlpha.snapTo(1f)
+        wheelDragBanner = null
+        wheelOverTable = false
+    }
 
     val isRitEligible = hero != null && (state.ritEligibleSeats.isEmpty() || hero.seat in state.ritEligibleSeats)
     val hasCardsInHand = hero != null && (hero.holeCards.isNotEmpty() || hero.holeCardCount > 0)
@@ -1128,15 +1160,19 @@ fun RealWorldSplitTableLayout(
         state.street == Street.SHOWDOWN &&
         state.showMuckDecidedHandId == state.handId &&
         state.showMuckChoice == ShowMask.MUCK
-    val showRebuyCta = hero != null &&
-        !state.inTournamentMode &&
-        hero.stack == 0L &&
-        !state.isHeroTurn &&
-        !state.isPaused &&
-        !state.tableTerminated &&
-        state.street in listOf(Street.WAITING, Street.SHOWDOWN)
+    val showRebuyCta = computeShowCashRebuyCta(
+        inTournamentMode = state.inTournamentMode,
+        isQuickSeat = state.isQuickSeat,
+        heroStack = hero?.stack,
+        heroStatus = hero?.status,
+        isHeroTurn = state.isHeroTurn,
+        isPaused = state.isPaused,
+        tableTerminated = state.tableTerminated,
+        street = state.street,
+    )
     val showImBackCta = hero != null &&
         hero.status == SeatStatus.SITTING_OUT &&
+        !showRebuyCta &&
         !state.tableTerminated
     val canDoubleTapCheck = hero != null && (state.isHeroTurn || preActionActive) && toCall == 0L && enabled
     fun triggerDoubleTapCheck(tapPos: Offset?) {
@@ -1170,8 +1206,10 @@ fun RealWorldSplitTableLayout(
     }
     val showHeroTurnTimer = state.isHeroTurn && state.turnRemainingMs > 0
     val hasQueuedPreAction = preActionActive && state.viewerPreAction != PreActionKind.PRE_ACTION_NONE
+    val showRebuyInTier1 = showRebuyCta && hasCardsInHand
     val hasPrompt = showHeroTurnTimer ||
         showImBackCta ||
+        showRebuyInTier1 ||
         hasQueuedPreAction ||
         (state.ritOffered && isRitEligible) ||
         state.rabbitHuntAvailable ||
@@ -1343,439 +1381,721 @@ fun RealWorldSplitTableLayout(
                 Column(modifier = Modifier.fillMaxSize()) {
                     // TIER 1: Top Strip (Turn Timer + +TB, "I'm Back", RIT / Rabbit / Show-Muck Prompts)
                     if (hasPrompt) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .zIndex(20f)
-                                .onSizeChanged { tier1HeightPx = it.height }
-                                .padding(top = 8.dp, start = 12.dp, end = 12.dp),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (showHeroTurnTimer) {
-                                val secs = formatCountdownSeconds(state.turnRemainingMs)
-                                val tbMs = hero?.timebankRemainingMs ?: 0
-                                val tbSecs = formatCountdownSeconds(tbMs)
-                                val pillBg = when {
-                                    state.isDisconnectGrace -> Color(0xE692400E)
-                                    state.isTimebankActive -> Color(0xE678350F)
-                                    secs <= 3 -> Color(0xE67F1D1D)
-                                    secs <= 5 -> Color(0xE678350F)
-                                    else -> Color(0xE60B291E)
-                                }
-                                val pillBorder = when {
-                                    state.isTimebankActive -> Color(0xFFF59E0B)
-                                    state.isDisconnectGrace -> PokerColors.SignalFair
-                                    secs <= 3 -> PokerColors.CrimsonFold
-                                    secs <= 5 -> PokerColors.Gold
-                                    else -> PokerColors.EmeraldAction
-                                }
-                                val timerLabel = when {
-                                    state.isDisconnectGrace -> "RECONNECT • ${secs}s"
-                                    state.isTimebankActive -> "TIMEBANK • ${secs}s"
-                                    else -> "YOUR TURN • ${secs}s"
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(pillBg)
-                                            .border(1.2.dp, pillBorder, RoundedCornerShape(999.dp))
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = timerLabel,
-                                            color = if (state.isTimebankActive) PokerColors.Gold else Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    val tbChips = hero?.timebankChips ?: 0
-                                    if (!state.isDisconnectGrace && tbChips > 0) {
-                                        val tbLabel = formatTimebankActionChipLabel(
-                                            timebankChipMs = state.timebankChipMs,
-                                            timebankRemainingMs = tbMs,
-                                            timebankChips = tbChips,
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color(0xE62E2208))
-                                                .border(1.2.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
-                                                .clickable(enabled = enabled) { onActivateTimebank() }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = tbLabel,
-                                                color = PokerColors.Gold,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (showImBackCta) {
-                                Button(
-                                    onClick = { onToggleSitOut(false) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PokerColors.Gold,
-                                        contentColor = Color(0xFF1A1304),
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp),
-                                ) {
-                                    Text("I'm Back", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                                }
-                            }
-
-                            if (hasQueuedPreAction) {
-                                QueuedPreActionPill(
-                                    viewerPreAction = state.viewerPreAction,
-                                    viewerPreActionAmount = state.viewerPreActionAmount,
-                                    bigBlind = state.bigBlind.coerceAtLeast(1L),
-                                    displayInBigBlinds = displayPrefs.displayInBigBlinds,
-                                    onCancel = {
-                                        if (displayPrefs.hapticsEnabled) {
-                                            feedback.play(PokerCue.CARD_PEEK, playSound = false, playHaptic = true)
-                                        }
-                                        onSetPreAction(PreActionKind.PRE_ACTION_NONE, 0L)
-                                    },
-                                )
-                            }
-
-                            if (state.ritOffered && isRitEligible) {
-                                val ritSecs = formatCountdownSeconds(state.ritRemainingMs)
-                                val ritProgress = (state.ritRemainingMs.toFloat() / 8000f).coerceIn(0f, 1f)
-                                val heroChoice = hero?.let { state.ritChoices[it.seat] }
-                                val hasHeroVoted = heroChoice != null && heroChoice != com.example.clubpoker.proto.RitChoiceKind.PENDING
-                                val voteSummary = state.ritEligibleSeats.map { seatIdx ->
-                                    val seatName = state.seats.firstOrNull { it.seat == seatIdx }?.displayName?.ifBlank { null } ?: "Seat ${seatIdx + 1}"
-                                    val firstName = seatName.substringBefore(' ')
-                                    val tag = when (state.ritChoices[seatIdx]) {
-                                        com.example.clubpoker.proto.RitChoiceKind.TWICE -> "2x"
-                                        com.example.clubpoker.proto.RitChoiceKind.ONCE -> "1x"
-                                        else -> "…"
-                                    }
-                                    "$firstName: $tag"
-                                }.joinToString(" • ")
-                                Column(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xCC0A1C15))
-                                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (hasHeroVoted && heroChoice != null) {
-                                        val choiceLabel = if (heroChoice == com.example.clubpoker.proto.RitChoiceKind.TWICE) "Twice (2x)" else "Once (1x)"
-                                        Text(
-                                            text = "You chose $choiceLabel • Waiting…",
-                                            color = PokerColors.Gold,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    } else {
-                                        Text(
-                                            text = if (ritSecs > 0) "Run It Twice? • ${ritSecs}s" else "Run It Twice?",
-                                            color = PokerColors.Gold,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                    if (state.ritRemainingMs > 0) {
-                                        LinearProgressIndicator(
-                                            progress = { ritProgress },
-                                            color = PokerColors.Gold,
-                                            trackColor = Color(0x33FFFFFF),
-                                            modifier = Modifier
-                                                .width(136.dp)
-                                                .height(3.dp)
-                                                .clip(RoundedCornerShape(999.dp)),
-                                        )
-                                    }
-                                    if (!hasHeroVoted) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = { onRit(true) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                                modifier = Modifier
-                                                    .height(28.dp)
-                                                    .testTag("rit_accept_btn"),
-                                            ) { Text("YES (2x)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                                            OutlinedButton(
-                                                onClick = { onRit(false) },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(28.dp),
-                                            ) { Text("Once (1x)", color = Color.White, fontSize = 11.5.sp, maxLines = 1) }
-                                        }
-                                    }
-                                    if (voteSummary.isNotBlank()) {
-                                        Text(
-                                            text = voteSummary,
-                                            color = PokerColors.TextMuted,
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (state.rabbitHuntAvailable) {
-                                val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xCC0A1C15))
-                                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
-                                        .clickable { onRabbitHunt() }
-                                        .padding(horizontal = 14.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = if (postSecs > 0) "Rabbit Hunt • ${postSecs}s" else "Rabbit Hunt Peek",
-                                        color = PokerColors.Gold,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-
-                            if (showMuckPending && hero != null) {
-                                val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
-                                val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
-                                ShowMuckPickerBar(
-                                    postSecs = postSecs,
-                                    cardCount = cardCount.coerceIn(2, 4),
-                                    selectedShowMask = selectedShowMask,
-                                    alreadyShownMask = alreadyShownMask,
-                                    onShowCards = { mask, customMask ->
-                                        onShowCards(mask, customMask)
-                                        selectedShowMask = 0
-                                    },
-                                )
-                            }
-                        }
-                        }
+                        RealWorldTier1PromptStrip(
+                            state = state,
+                            hero = hero,
+                            displayPrefs = displayPrefs,
+                            feedback = feedback,
+                            enabled = enabled,
+                            showHeroTurnTimer = showHeroTurnTimer,
+                            showRebuyInTier1 = showRebuyInTier1,
+                            showImBackCta = showImBackCta,
+                            hasQueuedPreAction = hasQueuedPreAction,
+                            isRitEligible = isRitEligible,
+                            showMuckPending = showMuckPending,
+                            selectedShowMask = selectedShowMask,
+                            alreadyShownMask = alreadyShownMask,
+                            onSelectedShowMaskChange = { selectedShowMask = it },
+                            onHeightMeasured = { tier1HeightPx = it },
+                            onOpenTopUp = onOpenTopUp,
+                            onToggleSitOut = onToggleSitOut,
+                            onActivateTimebank = onActivateTimebank,
+                            onSetPreAction = onSetPreAction,
+                            onRit = onRit,
+                            onRabbitHunt = onRabbitHunt,
+                            onShowCards = onShowCards,
+                        )
                     }
 
                     // TIER 2: Middle Play Zone (Fanned Hole Cards / Rebuy CTA — non-overlapping with Wheel & Tier 3)
-                    Box(
+                    RealWorldTier2CardZone(
+                        state = state,
+                        hero = hero,
+                        displayPrefs = displayPrefs,
+                        feedback = feedback,
+                        heroAlreadyShown = heroAlreadyShown,
+                        heroMucked = heroMucked,
+                        showMuckPending = showMuckPending,
+                        selectedShowMask = selectedShowMask,
+                        alreadyShownMask = alreadyShownMask,
+                        showRebuyCta = showRebuyCta,
+                        preActionActive = preActionActive,
+                        toCall = toCall,
+                        canDoubleTapCheck = canDoubleTapCheck,
+                        animatedCardW = animatedCardW,
+                        animatedCardH = animatedCardH,
+                        animatedCardSpacing = animatedCardSpacing,
+                        cardsHorizontalBiasOffsetDp = cardsHorizontalBiasOffsetDp,
+                        onSelectedShowMaskChange = { selectedShowMask = it },
+                        onHeroFoldKinematics = onHeroFoldKinematics,
+                        onAction = onAction,
+                        onSetPreAction = onSetPreAction,
+                        onDoubleTapCheck = { triggerDoubleTapCheck(null) },
+                        onOpenTopUp = onOpenTopUp,
+                        onCardInteractionChanged = { progress, isFolding ->
+                            cardPeekProgress = progress
+                            cardFoldDragging = isFolding
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (hero != null && hero.holeCards.isNotEmpty()) {
-                            val heroWinningCards = if (hero.seat in state.winningSeatIndices && state.winningCardsAll.isNotEmpty()) {
-                                state.winningCardsAll
-                            } else {
-                                emptySet()
-                            }
-                            val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
-                                hideByDefaultPref = if (
-                                    state.street == Street.SHOWDOWN ||
-                                    (state.isAllInRunout && hero.status != SeatStatus.FOLDED)
-                                ) {
-                                    false
-                                } else {
-                                    displayPrefs.hideHoleCardsByDefault
-                                },
-                                heroAlreadyShown = heroAlreadyShown,
-                                showMuckChoice = state.showMuckChoice,
-                                decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
-                                hasWinningCombo = heroWinningCards.isNotEmpty(),
-                                showMuckCustomMask = state.showMuckCustomMask,
-                            )
-                            val canDragToFold = computeCanDragToFold(
-                                isHeroTurn = state.isHeroTurn,
-                                heroStatus = hero.status,
-                                pendingAction = state.pendingActionMsgId != null,
-                            )
-                            val isTwoCard = hero.holeCards.size == 2
-                            val handStrengthLabel = remember(
-                                displayPrefs.showHandStrength,
-                                hero.holeCards,
-                                hero.status,
-                                heroMucked,
-                                state.boardA,
-                                state.boardB,
-                                state.variant,
-                            ) {
-                                if (displayPrefs.showHandStrength && hero.holeCards.isNotEmpty() && hero.status != SeatStatus.FOLDED && !heroMucked) {
-                                    PokerHandEvaluator.evaluateLabel(
-                                        holeCards = hero.holeCards,
-                                        boardA = state.boardA,
-                                        boardB = state.boardB,
-                                        variant = state.variant,
-                                    )
-                                } else {
-                                    null
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = cardsHorizontalBiasOffsetDp)
-                                    .zIndex(5f),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PeekableHoleCardTray(
-                                    cards = hero.holeCards,
-                                    handId = state.handId,
-                                    hideByDefault = hideCards,
-                                    dimmed = heroMucked,
-                                    fourColorDeck = displayPrefs.fourColorDeck,
-                                    hapticsEnabled = displayPrefs.hapticsEnabled,
-                                    soundEnabled = displayPrefs.soundEffectsEnabled,
-                                    feedback = feedback,
-                                    canDragToFold = canDragToFold || preActionActive,
-                                    selectableForShow = showMuckPending,
-                                    selectedShowMask = selectedShowMask,
-                                    alreadyShownMask = alreadyShownMask,
-                                    onToggleShowCardIndex = { idx ->
-                                        selectedShowMask = selectedShowMask xor (1 shl idx)
-                                    },
-                                    onFoldByMuck = {
-                                        if (state.isHeroTurn) {
-                                            onAction(ActionKind.FOLD, 0L)
-                                        } else if (preActionActive) {
-                                            val targetKind = if (toCall == 0L) {
-                                                PreActionKind.PRE_ACTION_CHECK_OR_FOLD
-                                            } else {
-                                                PreActionKind.PRE_ACTION_FOLD
-                                            }
-                                            val nextKind = if (state.viewerPreAction == targetKind) {
-                                                PreActionKind.PRE_ACTION_NONE
-                                            } else {
-                                                targetKind
-                                            }
-                                            onSetPreAction(nextKind, 0L)
-                                        }
-                                    },
-                                    canDoubleTapCheck = canDoubleTapCheck,
-                                    onDoubleTapCheck = { triggerDoubleTapCheck(null) },
-                                    highlightedCards = heroWinningCards,
-                                    forcedRevealedIndices = forcedRevealed,
-                                    cardWidth = animatedCardW,
-                                    cardHeight = animatedCardH,
-                                    cardSpacing = animatedCardSpacing,
-                                    fanAngleDeg = if (isTwoCard) 4f else 0f,
-                                    showPeekHint = false,
-                                    handStrengthLabel = handStrengthLabel,
-                                    onCardInteractionChanged = { progress, isFolding ->
-                                        cardPeekProgress = progress
-                                        cardFoldDragging = isFolding
-                                    },
-                                )
-                            }
-                        } else if (showRebuyCta) {
-                            Button(
-                                onClick = onOpenTopUp,
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokerColors.Gold,
-                                    contentColor = Color(0xFF1A1304),
-                                ),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
-                            ) {
-                                Text("Rebuy Chips", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                        }
-                    }
+                    )
 
                     // TIER 3: Dedicated Bottom Whisper Bar (24.dp height, zero overlap with cards or wheel)
-                    val actingName = state.actingSeat?.let { sIdx ->
-                        state.seats.firstOrNull { it.seat == sIdx }?.displayName?.ifBlank { "Seat ${sIdx + 1}" }
-                    }
-                    val footerText = computeRealFeltWhisperText(
-                        isHeroTurn = state.isHeroTurn,
+                    RealWorldTier3WhisperBar(
+                        state = state,
+                        hero = hero,
                         toCall = toCall,
-                        hasCards = hasCardsInHand,
-                        postHandRemainingMs = state.postHandRemainingMs,
-                        street = state.street,
-                        isPaused = state.isPaused,
-                        tableTerminated = state.tableTerminated,
-                        heroSeated = hero != null,
-                        actingPlayerName = actingName,
-                        seatedCount = state.seatedCount,
+                        hasCardsInHand = hasCardsInHand,
+                        onOpenGuide = onOpenGuide,
                     )
-                    Row(
+                }
+            }
+        }
+
+        // 4. Movable Radial Casino Betting Wheel, scrub pill, overbet/exact controls, keypad, and drop banner
+        RealWorldWheelSection(
+            state = state,
+            hero = hero,
+            displayPrefs = displayPrefs,
+            feedback = feedback,
+            haptic = haptic,
+            scope = scope,
+            chipSpec = chipSpec,
+            wedges = wedges,
+            arcLandmarks = arcLandmarks,
+            liveSizingBadge = liveSizingBadge,
+            toCall = toCall,
+            minRaise = minRaise,
+            maxTotal = maxTotal,
+            potRaiseAmount = potRaiseAmount,
+            bbStep = bbStep,
+            isPlo4 = isPlo4,
+            canRaise = canRaise,
+            enabled = enabled,
+            preActionActive = preActionActive,
+            hasOverbetBank = hasOverbetBank,
+            raiseMode = raiseMode,
+            selectedRaise = selectedRaise,
+            showOverbetBank = showOverbetBank,
+            selectedWedgeIndex = selectedWedgeIndex,
+            isScrubbingArc = isScrubbingArc,
+            customKeypadOpen = customKeypadOpen,
+            wheelFadeAlpha = wheelFadeAlpha,
+            wheelDragX = wheelDragX,
+            wheelDragY = wheelDragY,
+            wheelTossRot = wheelTossRot,
+            wheelTossScale = wheelTossScale,
+            wheelTossAlpha = wheelTossAlpha,
+            wheelDragBanner = wheelDragBanner,
+            wheelOverTable = wheelOverTable,
+            bannerWidthPx = bannerWidthPx,
+            totalWidthPx = totalWidthPx,
+            totalHeightPx = totalHeightPx,
+            dividerYPx = dividerYPx,
+            wheelSizeDp = wheelSizeDp,
+            wheelSizePx = wheelSizePx,
+            minWheelX = minWheelX,
+            maxWheelX = maxWheelX,
+            minWheelY = minWheelY,
+            maxWheelY = maxWheelY,
+            restingWheelX = restingWheelX,
+            restingWheelY = restingWheelY,
+            onRaiseModeChange = { raiseMode = it },
+            onSliderValueChange = { sliderValue = it },
+            onShowOverbetBankChange = { showOverbetBank = it },
+            onSelectedWedgeIndexChange = { selectedWedgeIndex = it },
+            onIsScrubbingArcChange = { isScrubbingArc = it },
+            onCustomKeypadOpenChange = { customKeypadOpen = it },
+            onWheelDragBannerChange = { wheelDragBanner = it },
+            onWheelOverTableChange = { wheelOverTable = it },
+            onBannerWidthPxChange = { bannerWidthPx = it },
+            onSaveWheelPosition = onSaveWheelPosition,
+            onHeroChipActionKinematics = onHeroChipActionKinematics,
+            onAction = onAction,
+            onSetPreAction = onSetPreAction,
+        )
+    }
+}
+
+@Composable
+private fun RealWorldTier1PromptStrip(
+    state: TableUiState,
+    hero: com.example.clubpoker.proto.SeatView?,
+    displayPrefs: GameplayDisplayPrefs,
+    feedback: PokerFeedbackEngine,
+    enabled: Boolean,
+    showHeroTurnTimer: Boolean,
+    showRebuyInTier1: Boolean,
+    showImBackCta: Boolean,
+    hasQueuedPreAction: Boolean,
+    isRitEligible: Boolean,
+    showMuckPending: Boolean,
+    selectedShowMask: Int,
+    alreadyShownMask: Int,
+    onSelectedShowMaskChange: (Int) -> Unit,
+    onHeightMeasured: (Int) -> Unit,
+    onOpenTopUp: () -> Unit,
+    onToggleSitOut: (Boolean) -> Unit,
+    onActivateTimebank: () -> Unit,
+    onSetPreAction: (PreActionKind, Long) -> Unit,
+    onRit: (Boolean) -> Unit,
+    onRabbitHunt: () -> Unit,
+    onShowCards: (ShowMask, Int) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(20f)
+            .onSizeChanged { onHeightMeasured(it.height) }
+            .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (showHeroTurnTimer) {
+                val secs = formatCountdownSeconds(state.turnRemainingMs)
+                val tbMs = hero?.timebankRemainingMs ?: 0
+                val pillBg = when {
+                    state.isDisconnectGrace -> Color(0xE692400E)
+                    state.isTimebankActive -> Color(0xE678350F)
+                    secs <= 3 -> Color(0xE67F1D1D)
+                    secs <= 5 -> Color(0xE678350F)
+                    else -> Color(0xE60B291E)
+                }
+                val pillBorder = when {
+                    state.isTimebankActive -> Color(0xFFF59E0B)
+                    state.isDisconnectGrace -> PokerColors.SignalFair
+                    secs <= 3 -> PokerColors.CrimsonFold
+                    secs <= 5 -> PokerColors.Gold
+                    else -> PokerColors.EmeraldAction
+                }
+                val timerLabel = when {
+                    state.isDisconnectGrace -> "RECONNECT • ${secs}s"
+                    state.isTimebankActive -> "TIMEBANK • ${secs}s"
+                    else -> "YOUR TURN • ${secs}s"
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(24.dp)
-                            .background(Color(0x5506140E))
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pillBg)
+                            .border(1.2.dp, pillBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = footerText,
-                            color = if (state.isHeroTurn) PokerColors.GoldSoft else PokerColors.TextMuted,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            text = timerLabel,
+                            color = if (state.isTimebankActive) PokerColors.Gold else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    val tbChips = hero?.timebankChips ?: 0
+                    if (!state.isDisconnectGrace && tbChips > 0) {
+                        val tbLabel = formatTimebankActionChipLabel(
+                            timebankChipMs = state.timebankChipMs,
+                            timebankRemainingMs = tbMs,
+                            timebankChips = tbChips,
                         )
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xE60A1C15))
-                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.65f), CircleShape)
-                                .clickable { onOpenGuide() },
-                            contentAlignment = Alignment.Center,
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xE62E2208))
+                                .border(1.2.dp, PokerColors.Gold, RoundedCornerShape(999.dp))
+                                .clickable(enabled = enabled) { onActivateTimebank() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = "?",
+                                text = tbLabel,
                                 color = PokerColors.Gold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
                             )
                         }
                     }
                 }
             }
-        }
 
-        // 4. Movable Radial Casino Betting Wheel (or compact standalone Auto-Call casino chip off-turn)
-        //    confined strictly INSIDE action felt at rest; crosses onto the table side ONLY when dragged upward!
-        val isCompactPreAction = isPreActionCompactChipMode(
-            isHeroTurn = state.isHeroTurn,
-            preActionActive = preActionActive,
-            toCall = toCall,
-        )
-        val isAutoCallArmed = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
-            state.viewerPreActionAmount >= state.currentBet
-        val compactChipSizeDp = computePreActionChipSizeDp(wheelSizeDp.value).dp
-
-        val handleCenterDragMove: (RealWorldChipActionSpec, Float, Float, Boolean) -> Unit =
-            { spec, dx, dy, isMoving ->
-                val minDx = minWheelX - restingWheelX
-                val maxDx = maxWheelX - restingWheelX
-                val maxDy = maxWheelY - restingWheelY
-                val minTableDy = (dividerYPx - wheelSizePx * 0.9f) - restingWheelY
-                val clampedDx = dx.coerceIn(minDx, maxDx)
-                val clampedDy = dy.coerceIn(minTableDy, maxDy)
-                val centerY = restingWheelY + wheelSizePx / 2f + clampedDy
-                val overTable = isWheelBetDraggedOntoTable(centerY, dividerYPx)
-                if (overTable && !wheelOverTable) {
-                    feedback.play(PokerCue.DRAG_THRESHOLD, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
+            if (showRebuyInTier1) {
+                Button(
+                    onClick = onOpenTopUp,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .testTag("cash_rebuy_cta"),
+                ) {
+                    Text("Rebuy Chips", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                 }
-                wheelOverTable = overTable
-                wheelDragBanner = when {
+            }
+
+            if (showImBackCta) {
+                Button(
+                    onClick = { onToggleSitOut(false) },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PokerColors.Gold,
+                        contentColor = Color(0xFF1A1304),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Text("I'm Back", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                }
+            }
+
+            if (hasQueuedPreAction) {
+                QueuedPreActionPill(
+                    viewerPreAction = state.viewerPreAction,
+                    viewerPreActionAmount = state.viewerPreActionAmount,
+                    bigBlind = state.bigBlind.coerceAtLeast(1L),
+                    displayInBigBlinds = displayPrefs.displayInBigBlinds,
+                    onCancel = {
+                        if (displayPrefs.hapticsEnabled) {
+                            feedback.play(PokerCue.CARD_PEEK, playSound = false, playHaptic = true)
+                        }
+                        onSetPreAction(PreActionKind.PRE_ACTION_NONE, 0L)
+                    },
+                )
+            }
+
+            if (state.ritOffered && isRitEligible) {
+                val ritSecs = formatCountdownSeconds(state.ritRemainingMs)
+                val ritProgress = (state.ritRemainingMs.toFloat() / 8000f).coerceIn(0f, 1f)
+                val heroChoice = hero?.let { state.ritChoices[it.seat] }
+                val hasHeroVoted = heroChoice != null && heroChoice != com.example.clubpoker.proto.RitChoiceKind.PENDING
+                val voteSummary = state.ritEligibleSeats.map { seatIdx ->
+                    val seatName = state.seats.firstOrNull { it.seat == seatIdx }?.displayName?.ifBlank { null } ?: "Seat ${seatIdx + 1}"
+                    val firstName = seatName.substringBefore(' ')
+                    val tag = when (state.ritChoices[seatIdx]) {
+                        com.example.clubpoker.proto.RitChoiceKind.TWICE -> "2x"
+                        com.example.clubpoker.proto.RitChoiceKind.ONCE -> "1x"
+                        else -> "…"
+                    }
+                    "$firstName: $tag"
+                }.joinToString(" • ")
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xCC0A1C15))
+                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (hasHeroVoted && heroChoice != null) {
+                        val choiceLabel = if (heroChoice == com.example.clubpoker.proto.RitChoiceKind.TWICE) "Twice (2x)" else "Once (1x)"
+                        Text(
+                            text = "You chose $choiceLabel • Waiting…",
+                            color = PokerColors.Gold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    } else {
+                        Text(
+                            text = if (ritSecs > 0) "Run It Twice? • ${ritSecs}s" else "Run It Twice?",
+                            color = PokerColors.Gold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (state.ritRemainingMs > 0) {
+                        LinearProgressIndicator(
+                            progress = { ritProgress },
+                            color = PokerColors.Gold,
+                            trackColor = Color(0x33FFFFFF),
+                            modifier = Modifier
+                                .width(136.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                        )
+                    }
+                    if (!hasHeroVoted) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onRit(true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .testTag("rit_accept_btn"),
+                            ) { Text("YES (2x)", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = { onRit(false) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                modifier = Modifier.height(28.dp),
+                            ) { Text("Once (1x)", color = Color.White, fontSize = 11.5.sp, maxLines = 1) }
+                        }
+                    }
+                    if (voteSummary.isNotBlank()) {
+                        Text(
+                            text = voteSummary,
+                            color = PokerColors.TextMuted,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            if (state.rabbitHuntAvailable) {
+                val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xCC0A1C15))
+                        .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(999.dp))
+                        .clickable { onRabbitHunt() }
+                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (postSecs > 0) "Rabbit Hunt • ${postSecs}s" else "Rabbit Hunt Peek",
+                        color = PokerColors.Gold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            if (showMuckPending && hero != null) {
+                val postSecs = formatCountdownSeconds(state.postHandRemainingMs)
+                val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
+                ShowMuckPickerBar(
+                    postSecs = postSecs,
+                    cardCount = cardCount.coerceIn(2, 4),
+                    selectedShowMask = selectedShowMask,
+                    alreadyShownMask = alreadyShownMask,
+                    onShowCards = { mask, customMask ->
+                        onShowCards(mask, customMask)
+                        onSelectedShowMaskChange(0)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealWorldTier2CardZone(
+    state: TableUiState,
+    hero: com.example.clubpoker.proto.SeatView?,
+    displayPrefs: GameplayDisplayPrefs,
+    feedback: PokerFeedbackEngine,
+    heroAlreadyShown: Boolean,
+    heroMucked: Boolean,
+    showMuckPending: Boolean,
+    selectedShowMask: Int,
+    alreadyShownMask: Int,
+    showRebuyCta: Boolean,
+    preActionActive: Boolean,
+    toCall: Long,
+    canDoubleTapCheck: Boolean,
+    animatedCardW: androidx.compose.ui.unit.Dp,
+    animatedCardH: androidx.compose.ui.unit.Dp,
+    animatedCardSpacing: androidx.compose.ui.unit.Dp,
+    cardsHorizontalBiasOffsetDp: androidx.compose.ui.unit.Dp,
+    onSelectedShowMaskChange: (Int) -> Unit,
+    onHeroFoldKinematics: (FoldGestureKinematics) -> Unit,
+    onAction: (ActionKind, Long) -> Unit,
+    onSetPreAction: (PreActionKind, Long) -> Unit,
+    onDoubleTapCheck: () -> Unit,
+    onOpenTopUp: () -> Unit,
+    onCardInteractionChanged: (Float, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        if (hero != null && hero.holeCards.isNotEmpty()) {
+            val heroWinningCards = if (hero.seat in state.winningSeatIndices && state.winningCardsAll.isNotEmpty()) {
+                state.winningCardsAll
+            } else {
+                emptySet()
+            }
+            val (hideCards, forcedRevealed) = resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = if (
+                    state.street == Street.SHOWDOWN ||
+                    (state.isAllInRunout && hero.status != SeatStatus.FOLDED)
+                ) {
+                    false
+                } else {
+                    displayPrefs.hideHoleCardsByDefault
+                },
+                heroAlreadyShown = heroAlreadyShown,
+                showMuckChoice = state.showMuckChoice,
+                decidedThisHand = state.street == Street.SHOWDOWN && state.showMuckDecidedHandId == state.handId,
+                hasWinningCombo = heroWinningCards.isNotEmpty(),
+                showMuckCustomMask = state.showMuckCustomMask,
+            )
+            val canDragToFold = computeCanDragToFold(
+                isHeroTurn = state.isHeroTurn,
+                heroStatus = hero.status,
+                pendingAction = state.pendingActionMsgId != null,
+            )
+            val isTwoCard = hero.holeCards.size == 2
+            val handStrengthLabel = remember(
+                displayPrefs.showHandStrength,
+                hero.holeCards,
+                hero.status,
+                heroMucked,
+                state.boardA,
+                state.boardB,
+                state.variant,
+            ) {
+                if (displayPrefs.showHandStrength && hero.holeCards.isNotEmpty() && hero.status != SeatStatus.FOLDED && !heroMucked) {
+                    PokerHandEvaluator.evaluateLabel(
+                        holeCards = hero.holeCards,
+                        boardA = state.boardA,
+                        boardB = state.boardB,
+                        variant = state.variant,
+                    )
+                } else {
+                    null
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = cardsHorizontalBiasOffsetDp)
+                    .zIndex(5f),
+                contentAlignment = Alignment.Center,
+            ) {
+                PeekableHoleCardTray(
+                    cards = hero.holeCards,
+                    handId = state.handId,
+                    hideByDefault = hideCards,
+                    dimmed = heroMucked,
+                    fourColorDeck = displayPrefs.fourColorDeck,
+                    hapticsEnabled = displayPrefs.hapticsEnabled,
+                    soundEnabled = displayPrefs.soundEffectsEnabled,
+                    feedback = feedback,
+                    canDragToFold = canDragToFold || preActionActive,
+                    selectableForShow = showMuckPending,
+                    selectedShowMask = selectedShowMask,
+                    alreadyShownMask = alreadyShownMask,
+                    onToggleShowCardIndex = { idx ->
+                        onSelectedShowMaskChange(selectedShowMask xor (1 shl idx))
+                    },
+                    onFoldByMuckKinematics = { kin ->
+                        if (state.isHeroTurn) {
+                            onHeroFoldKinematics(kin)
+                        }
+                    },
+                    onFoldByMuck = {
+                        if (state.isHeroTurn) {
+                            onAction(ActionKind.FOLD, 0L)
+                        } else if (preActionActive) {
+                            val targetKind = if (toCall == 0L) {
+                                PreActionKind.PRE_ACTION_CHECK_OR_FOLD
+                            } else {
+                                PreActionKind.PRE_ACTION_FOLD
+                            }
+                            val nextKind = if (state.viewerPreAction == targetKind) {
+                                PreActionKind.PRE_ACTION_NONE
+                            } else {
+                                targetKind
+                            }
+                            onSetPreAction(nextKind, 0L)
+                        }
+                    },
+                    canDoubleTapCheck = canDoubleTapCheck,
+                    onDoubleTapCheck = onDoubleTapCheck,
+                    highlightedCards = heroWinningCards,
+                    forcedRevealedIndices = forcedRevealed,
+                    cardWidth = animatedCardW,
+                    cardHeight = animatedCardH,
+                    cardSpacing = animatedCardSpacing,
+                    fanAngleDeg = if (isTwoCard) 4f else 0f,
+                    showPeekHint = false,
+                    handStrengthLabel = handStrengthLabel,
+                    onCardInteractionChanged = onCardInteractionChanged,
+                )
+            }
+        } else if (showRebuyCta) {
+            Button(
+                onClick = onOpenTopUp,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PokerColors.Gold,
+                    contentColor = Color(0xFF1A1304),
+                ),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                modifier = Modifier.testTag("cash_rebuy_cta"),
+            ) {
+                Text("Rebuy Chips", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealWorldTier3WhisperBar(
+    state: TableUiState,
+    hero: com.example.clubpoker.proto.SeatView?,
+    toCall: Long,
+    hasCardsInHand: Boolean,
+    onOpenGuide: () -> Unit,
+) {
+    val actingName = state.actingSeat?.let { sIdx ->
+        state.seats.firstOrNull { it.seat == sIdx }?.displayName?.ifBlank { "Seat ${sIdx + 1}" }
+    }
+    val footerText = computeRealFeltWhisperText(
+        isHeroTurn = state.isHeroTurn,
+        toCall = toCall,
+        hasCards = hasCardsInHand,
+        postHandRemainingMs = state.postHandRemainingMs,
+        street = state.street,
+        isPaused = state.isPaused,
+        tableTerminated = state.tableTerminated,
+        heroSeated = hero != null,
+        actingPlayerName = actingName,
+        seatedCount = state.seatedCount,
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .background(Color(0x5506140E))
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = footerText,
+            color = if (state.isHeroTurn) PokerColors.GoldSoft else PokerColors.TextMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color(0xE60A1C15))
+                .border(1.dp, PokerColors.Gold.copy(alpha = 0.65f), CircleShape)
+                .clickable { onOpenGuide() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "?",
+                color = PokerColors.Gold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Black,
+            )
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
+    state: TableUiState,
+    hero: com.example.clubpoker.proto.SeatView?,
+    displayPrefs: GameplayDisplayPrefs,
+    feedback: PokerFeedbackEngine,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    scope: kotlinx.coroutines.CoroutineScope,
+    chipSpec: RealWorldChipActionSpec?,
+    wedges: List<RadialPresetWedge>,
+    arcLandmarks: List<ArcLandmark>,
+    liveSizingBadge: String,
+    toCall: Long,
+    minRaise: Long,
+    maxTotal: Long,
+    potRaiseAmount: Long,
+    bbStep: Long,
+    isPlo4: Boolean,
+    canRaise: Boolean,
+    enabled: Boolean,
+    preActionActive: Boolean,
+    hasOverbetBank: Boolean,
+    raiseMode: Boolean,
+    selectedRaise: Long,
+    showOverbetBank: Boolean,
+    selectedWedgeIndex: Int?,
+    isScrubbingArc: Boolean,
+    customKeypadOpen: Boolean,
+    wheelFadeAlpha: Float,
+    wheelDragX: Animatable<Float, *>,
+    wheelDragY: Animatable<Float, *>,
+    wheelTossRot: Animatable<Float, *>,
+    wheelTossScale: Animatable<Float, *>,
+    wheelTossAlpha: Animatable<Float, *>,
+    wheelDragBanner: String?,
+    wheelOverTable: Boolean,
+    bannerWidthPx: Int,
+    totalWidthPx: Float,
+    totalHeightPx: Float,
+    dividerYPx: Float,
+    wheelSizeDp: androidx.compose.ui.unit.Dp,
+    wheelSizePx: Float,
+    minWheelX: Float,
+    maxWheelX: Float,
+    minWheelY: Float,
+    maxWheelY: Float,
+    restingWheelX: Float,
+    restingWheelY: Float,
+    onRaiseModeChange: (Boolean) -> Unit,
+    onSliderValueChange: (Float) -> Unit,
+    onShowOverbetBankChange: (Boolean) -> Unit,
+    onSelectedWedgeIndexChange: (Int?) -> Unit,
+    onIsScrubbingArcChange: (Boolean) -> Unit,
+    onCustomKeypadOpenChange: (Boolean) -> Unit,
+    onWheelDragBannerChange: (String?) -> Unit,
+    onWheelOverTableChange: (Boolean) -> Unit,
+    onBannerWidthPxChange: (Int) -> Unit,
+    onSaveWheelPosition: (Float, Float) -> Unit,
+    onHeroChipActionKinematics: (ChipGestureKinematics) -> Unit,
+    onAction: (ActionKind, Long) -> Unit,
+    onSetPreAction: (PreActionKind, Long) -> Unit,
+) {
+    val density = LocalDensity.current
+    val latestState by rememberUpdatedState(state)
+    val latestPreActionActive by rememberUpdatedState(preActionActive)
+    val latestToCall by rememberUpdatedState(toCall)
+    val latestOnAction by rememberUpdatedState(onAction)
+    val latestOnSetPreAction by rememberUpdatedState(onSetPreAction)
+    val latestOnHeroChipActionKinematics by rememberUpdatedState(onHeroChipActionKinematics)
+    val latestWheelDragBanner by rememberUpdatedState(wheelDragBanner)
+
+    val isCompactPreAction = isPreActionCompactChipMode(
+        isHeroTurn = state.isHeroTurn,
+        preActionActive = preActionActive,
+        toCall = toCall,
+    )
+    val isAutoCallArmed = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+        state.viewerPreActionAmount >= state.currentBet
+    val compactChipSizeDp = computePreActionChipSizeDp(wheelSizeDp.value).dp
+
+    val handleCenterDragMove: (RealWorldChipActionSpec, Float, Float, Boolean) -> Unit =
+        { spec, dx, dy, isMoving ->
+            val minDx = minWheelX - restingWheelX
+            val maxDx = maxWheelX - restingWheelX
+            val maxDy = maxWheelY - restingWheelY
+            val minTableDy = (dividerYPx - wheelSizePx * 0.9f) - restingWheelY
+            val clampedDx = dx.coerceIn(minDx, maxDx)
+            val clampedDy = dy.coerceIn(minTableDy, maxDy)
+            val centerY = restingWheelY + wheelSizePx / 2f + clampedDy
+            val overTable = isWheelBetDraggedOntoTable(centerY, dividerYPx)
+            if (overTable && !wheelOverTable) {
+                feedback.play(PokerCue.DRAG_THRESHOLD, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
+            }
+            onWheelOverTableChange(overTable)
+            onWheelDragBannerChange(
+                when {
                     !isMoving -> null
                     isCompactPreAction && overTable ->
                         if (isAutoCallArmed) "✓ Release on table to Cancel Auto-Call"
@@ -1785,194 +2105,242 @@ fun RealWorldSplitTableLayout(
                         else "Move chip • Flick up to Auto-Call"
                     overTable -> "✓ Release on table to ${spec.title} ${spec.amountLabel}"
                     else -> "Move wheel • Flick up to ${spec.title}"
-                }
-                scope.launch {
-                    wheelDragX.snapTo(clampedDx)
-                    wheelDragY.snapTo(clampedDy)
-                }
+                },
+            )
+            scope.launch {
+                wheelDragX.snapTo(clampedDx)
+                wheelDragY.snapTo(clampedDy)
             }
+        }
 
-        val handleCenterDragEnd: (RealWorldChipActionSpec, Float, Float, Float, Boolean) -> Unit =
-            { spec, dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
-                val isAllInCommit = state.isHeroTurn && spec.actionKind == ActionKind.ALL_IN
-                val finalCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
-                val flickVelThreshold = with(density) { 720.dp.toPx() }
-                val flickMinDist = with(density) { 24.dp.toPx() }
-                val draggedOverTable = isWheelBetDraggedOntoTable(finalCenterY, dividerYPx)
-                val flickCommitted = !isAllInCommit && isUpwardFlickCommit(
-                    dx = dx,
-                    dy = dy,
-                    upwardVelocityPxPerSec = upwardVelocityPxPerSec,
-                    velocityThresholdPxPerSec = flickVelThreshold,
-                    minUpwardDistancePx = flickMinDist,
+    val handleCenterDragEnd: (RealWorldChipActionSpec, Float, Float, Float, Float, Boolean) -> Unit =
+        { spec, dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap ->
+            val commitHandId = state.handId
+            val isAllInCommit = state.isHeroTurn && spec.actionKind == ActionKind.ALL_IN
+            val finalCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
+            val flickVelThreshold = with(density) { 720.dp.toPx() }
+            val flickMinDist = with(density) { 24.dp.toPx() }
+            val draggedOverTable = isWheelBetDraggedOntoTable(finalCenterY, dividerYPx)
+            val flickCommitted = !isAllInCommit && isUpwardFlickCommit(
+                dx = dx,
+                dy = dy,
+                upwardVelocityPxPerSec = upwardVelocityPxPerSec,
+                velocityThresholdPxPerSec = flickVelThreshold,
+                minUpwardDistancePx = flickMinDist,
+            )
+            val committedByDragOrFlick = draggedOverTable || flickCommitted
+            onWheelDragBannerChange(null)
+            onWheelOverTableChange(false)
+
+            if (committedByDragOrFlick) {
+                val d = density.density.coerceAtLeast(1f)
+                val kin = classifyChipGesture(
+                    dxDp = dx / d,
+                    dyDp = dy / d,
+                    vxDpPerSec = velocityXPxPerSec / d,
+                    vyDpPerSec = -upwardVelocityPxPerSec / d,
+                    wasButtonOrQuickTap = false,
+                    draggedOverTable = draggedOverTable,
+                    isAllIn = isAllInCommit,
                 )
-                val committedByDragOrFlick = draggedOverTable || flickCommitted
-                wheelDragBanner = null
-                wheelOverTable = false
-
-                if (committedByDragOrFlick) {
-                    feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
-                    scope.launch {
+                feedback.play(
+                    resolveChipFeedbackCue(spec.actionKind, kin),
+                    displayPrefs.soundEffectsEnabled,
+                    displayPrefs.hapticsEnabled,
+                )
+                val exitMs = kin.exitDurationMs
+                val targetX = wheelDragX.value + kin.angleNorm * with(density) { (36f + kin.intensity * 56f).dp.toPx() }
+                val targetY = wheelDragY.value - with(density) { (84f + kin.intensity * 44f).dp.toPx() }
+                val targetRot = kin.angleNorm * (6f + kin.intensity * 10f)
+                val targetScale = (0.92f - kin.intensity * 0.08f)
+                scope.launch {
+                    try {
                         launch {
-                            wheelDragY.animateTo(
-                                wheelDragY.value - with(density) { 92.dp.toPx() },
-                                tween(130, easing = FastOutLinearInEasing),
-                            )
+                            wheelDragX.animateTo(targetX, tween(exitMs, easing = FastOutLinearInEasing))
                         }
                         launch {
-                            wheelTossAlpha.animateTo(0f, tween(130))
+                            wheelDragY.animateTo(targetY, tween(exitMs, easing = FastOutLinearInEasing))
+                        }
+                        launch {
+                            wheelTossRot.animateTo(targetRot, tween(exitMs, easing = FastOutLinearInEasing))
+                        }
+                        launch {
+                            wheelTossScale.animateTo(targetScale, tween(exitMs, easing = FastOutLinearInEasing))
+                        }
+                        launch {
+                            wheelTossAlpha.animateTo(0f, tween(exitMs))
                         }.join()
-                        if (state.isHeroTurn) {
-                            onAction(spec.actionKind, spec.commitAmount)
-                        } else if (preActionActive && toCall > 0L) {
-                            val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
-                                state.viewerPreActionAmount >= state.currentBet
-                            onSetPreAction(
-                                if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
-                                if (isSame) 0L else state.currentBet,
-                            )
+                        val curState = latestState
+                        if (curState.handId == commitHandId) {
+                            if (curState.isHeroTurn) {
+                                latestOnHeroChipActionKinematics(kin)
+                                latestOnAction(spec.actionKind, spec.commitAmount)
+                            } else if (latestPreActionActive && latestToCall > 0L) {
+                                val isSame = curState.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+                                    curState.viewerPreActionAmount >= curState.currentBet
+                                latestOnSetPreAction(
+                                    if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
+                                    if (isSame) 0L else curState.currentBet,
+                                )
+                            }
                         }
+                    } finally {
                         wheelDragX.snapTo(0f)
                         wheelDragY.snapTo(0f)
+                        wheelTossRot.snapTo(0f)
+                        wheelTossScale.snapTo(1f)
                         wheelTossAlpha.snapTo(1f)
                     }
-                } else if (wasQuickTap && isAllInCommit) {
-                    // Misclick safeguard: All-In requires physically dragging the wheel onto the table
-                    if (displayPrefs.hapticsEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            } else if (wasQuickTap && isAllInCommit) {
+                if (displayPrefs.hapticsEnabled) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onWheelDragBannerChange("Drag wheel onto table to go All-In")
+                scope.launch {
+                    wheelDragX.snapTo(0f)
+                    wheelDragY.snapTo(0f)
+                    wheelTossRot.snapTo(0f)
+                    wheelTossScale.snapTo(1f)
+                    kotlinx.coroutines.delay(1500L)
+                    if (latestWheelDragBanner == "Drag wheel onto table to go All-In") {
+                        onWheelDragBannerChange(null)
                     }
-                    wheelDragBanner = "Drag wheel onto table to go All-In"
-                    scope.launch {
-                        wheelDragX.snapTo(0f)
-                        wheelDragY.snapTo(0f)
-                        kotlinx.coroutines.delay(1500L)
-                        if (wheelDragBanner == "Drag wheel onto table to go All-In") {
-                            wheelDragBanner = null
-                        }
-                    }
-                } else if (wasQuickTap) {
-                    feedback.play(spec.commitCue, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
-                    scope.launch {
-                        wheelDragX.snapTo(0f)
-                        wheelDragY.snapTo(0f)
-                    }
-                    if (state.isHeroTurn) {
-                        onAction(spec.actionKind, spec.commitAmount)
-                    } else if (preActionActive && toCall > 0L) {
-                        val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
-                            state.viewerPreActionAmount >= state.currentBet
-                        onSetPreAction(
-                            if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
-                            if (isSame) 0L else state.currentBet,
-                        )
-                    }
-                } else {
-                    // Repositioned inside the action felt — persist new clamped normalized anchor!
-                    val targetX = (restingWheelX + dx).coerceIn(minWheelX, maxWheelX)
-                    val targetY = (restingWheelY + dy).coerceIn(minWheelY, maxWheelY)
-                    val spanX = (maxWheelX - minWheelX).coerceAtLeast(1f)
-                    val spanY = (maxWheelY - minWheelY).coerceAtLeast(1f)
-                    val (nx, ny) = clampWheelNormalizedPos(
-                        (targetX - minWheelX) / spanX,
-                        (targetY - minWheelY) / spanY,
+                }
+            } else if (wasQuickTap) {
+                val kin = ChipGestureKinematics.smoothSlide(isAllIn = isAllInCommit)
+                feedback.play(
+                    resolveChipFeedbackCue(spec.actionKind, kin),
+                    displayPrefs.soundEffectsEnabled,
+                    displayPrefs.hapticsEnabled,
+                )
+                scope.launch {
+                    wheelDragX.snapTo(0f)
+                    wheelDragY.snapTo(0f)
+                    wheelTossRot.snapTo(0f)
+                    wheelTossScale.snapTo(1f)
+                }
+                if (state.isHeroTurn) {
+                    onHeroChipActionKinematics(kin)
+                    onAction(spec.actionKind, spec.commitAmount)
+                } else if (preActionActive && toCall > 0L) {
+                    val isSame = state.viewerPreAction == PreActionKind.PRE_ACTION_CALL &&
+                        state.viewerPreActionAmount >= state.currentBet
+                    onSetPreAction(
+                        if (isSame) PreActionKind.PRE_ACTION_NONE else PreActionKind.PRE_ACTION_CALL,
+                        if (isSame) 0L else state.currentBet,
                     )
-                    onSaveWheelPosition(nx, ny)
-                    scope.launch {
-                        wheelDragX.snapTo(0f)
-                        wheelDragY.snapTo(0f)
-                    }
+                }
+            } else {
+                val targetX = (restingWheelX + dx).coerceIn(minWheelX, maxWheelX)
+                val targetY = (restingWheelY + dy).coerceIn(minWheelY, maxWheelY)
+                val spanX = (maxWheelX - minWheelX).coerceAtLeast(1f)
+                val spanY = (maxWheelY - minWheelY).coerceAtLeast(1f)
+                val (nx, ny) = clampWheelNormalizedPos(
+                    (targetX - minWheelX) / spanX,
+                    (targetY - minWheelY) / spanY,
+                )
+                onSaveWheelPosition(nx, ny)
+                scope.launch {
+                    wheelDragX.snapTo(0f)
+                    wheelDragY.snapTo(0f)
+                    wheelTossRot.snapTo(0f)
+                    wheelTossScale.snapTo(1f)
                 }
             }
+        }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .size(wheelSizeDp)
-                .then(
-                    if (chipSpec != null && state.isHeroTurn) {
-                        Modifier.testTag("action_bet_raise")
-                    } else {
-                        Modifier
-                    },
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .size(wheelSizeDp)
+            .then(
+                if (chipSpec != null && state.isHeroTurn) {
+                    Modifier.testTag("action_bet_raise")
+                } else {
+                    Modifier
+                },
+            )
+            .offset {
+                IntOffset(
+                    x = (restingWheelX + wheelDragX.value).roundToInt(),
+                    y = (restingWheelY + wheelDragY.value).roundToInt(),
                 )
-                .offset {
-                    IntOffset(
-                        x = (restingWheelX + wheelDragX.value).roundToInt(),
-                        y = (restingWheelY + wheelDragY.value).roundToInt(),
-                    )
-                }
-                .graphicsLayer {
-                    alpha = wheelTossAlpha.value * wheelFadeAlpha
-                    val s = if (wheelOverTable) 1.07f else 1f
-                    scaleX = s
-                    scaleY = s
-                }
-                .zIndex(30f),
-            contentAlignment = Alignment.Center,
+            }
+            .graphicsLayer {
+                alpha = wheelTossAlpha.value * wheelFadeAlpha
+                val s = (if (wheelOverTable) 1.07f else 1f) * wheelTossScale.value
+                scaleX = s
+                scaleY = s
+                rotationZ = wheelTossRot.value
+            }
+            .zIndex(30f),
+        contentAlignment = Alignment.Center,
+    ) {
+        val spec = chipSpec
+        AnimatedVisibility(
+            visible = spec != null && state.isHeroTurn,
+            enter = fadeIn(tween(170)) + scaleIn(
+                initialScale = 0.56f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+            ),
+            exit = fadeOut(tween(130)) + scaleOut(
+                targetScale = 0.58f,
+                animationSpec = tween(130),
+            ),
         ) {
-            val spec = chipSpec
-            AnimatedVisibility(
-                visible = spec != null && state.isHeroTurn,
-                enter = fadeIn(tween(170)) + scaleIn(
-                    initialScale = 0.56f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                ),
-                exit = fadeOut(tween(130)) + scaleOut(
-                    targetScale = 0.58f,
-                    animationSpec = tween(130),
-                ),
-            ) {
-                if (spec != null) {
-                    val sliderFraction = if (canRaise && maxTotal > minRaise && raiseMode) {
-                        computeArcFractionFromAmount(
-                            amount = selectedRaise,
-                            minRaise = minRaise,
-                            maxTotal = maxTotal,
-                            potRaiseAmount = potRaiseAmount,
-                            currentBet = state.currentBet,
-                            bigBlind = bbStep,
-                            isPlo4 = isPlo4,
-                        )
-                    } else {
-                        0f
-                    }
-                    RadialBettingWheel(
-                        wheelSize = wheelSizeDp,
-                        spec = spec,
-                        wedges = wedges,
-                        raiseMode = raiseMode,
-                        selectedWedgeIndex = selectedWedgeIndex,
-                        canRaise = canRaise && state.isHeroTurn,
-                        sliderFraction = sliderFraction,
-                        landmarks = arcLandmarks,
-                        enabled = enabled && wheelFadeAlpha > 0.5f,
-                        hapticsEnabled = displayPrefs.hapticsEnabled,
-                        feedback = feedback,
-                        onArcDragStateChange = { dragging -> isScrubbingArc = dragging },
-                        onSliderFractionChange = { frac ->
-                            if (canRaise && maxTotal > minRaise) {
-                                raiseMode = true
-                                selectedWedgeIndex = null
-                                val amount = computeArcAmountFromFraction(
-                                    fraction = frac,
-                                    minRaise = minRaise,
-                                    maxTotal = maxTotal,
-                                    potRaiseAmount = potRaiseAmount,
-                                    currentBet = state.currentBet,
-                                    bigBlind = bbStep,
-                                    isPlo4 = isPlo4,
-                                    street = state.street,
-                                )
-                                sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
-                            }
-                        },
-                        onStepDown = {
-                            selectedWedgeIndex = null
-                            if (toCall > 0L && (!raiseMode || selectedRaise <= minRaise)) {
-                                raiseMode = false
-                            } else if (canRaise) {
-                                raiseMode = true
-                                sliderValue = computeAdaptiveStepAmount(
+            if (spec != null) {
+                val sliderFraction = if (canRaise && maxTotal > minRaise && raiseMode) {
+                    computeArcFractionFromAmount(
+                        amount = selectedRaise,
+                        minRaise = minRaise,
+                        maxTotal = maxTotal,
+                        potRaiseAmount = potRaiseAmount,
+                        currentBet = state.currentBet,
+                        bigBlind = bbStep,
+                        isPlo4 = isPlo4,
+                    )
+                } else {
+                    0f
+                }
+                RadialBettingWheel(
+                    wheelSize = wheelSizeDp,
+                    spec = spec,
+                    wedges = wedges,
+                    raiseMode = raiseMode,
+                    selectedWedgeIndex = selectedWedgeIndex,
+                    canRaise = canRaise && state.isHeroTurn,
+                    sliderFraction = sliderFraction,
+                    landmarks = arcLandmarks,
+                    enabled = enabled && wheelFadeAlpha > 0.5f,
+                    hapticsEnabled = displayPrefs.hapticsEnabled,
+                    feedback = feedback,
+                    onArcDragStateChange = { dragging -> onIsScrubbingArcChange(dragging) },
+                    onSliderFractionChange = { frac ->
+                        if (canRaise && maxTotal > minRaise) {
+                            onRaiseModeChange(true)
+                            onSelectedWedgeIndexChange(null)
+                            val amount = computeArcAmountFromFraction(
+                                fraction = frac,
+                                minRaise = minRaise,
+                                maxTotal = maxTotal,
+                                potRaiseAmount = potRaiseAmount,
+                                currentBet = state.currentBet,
+                                bigBlind = bbStep,
+                                isPlo4 = isPlo4,
+                                street = state.street,
+                            )
+                            onSliderValueChange(amount.coerceIn(minRaise, maxTotal).toFloat())
+                        }
+                    },
+                    onStepDown = {
+                        onSelectedWedgeIndexChange(null)
+                        if (toCall > 0L && (!raiseMode || selectedRaise <= minRaise)) {
+                            onRaiseModeChange(false)
+                        } else if (canRaise) {
+                            onRaiseModeChange(true)
+                            onSliderValueChange(
+                                computeAdaptiveStepAmount(
                                     currentAmount = selectedRaise,
                                     direction = -1,
                                     minRaise = minRaise,
@@ -1981,20 +2349,22 @@ fun RealWorldSplitTableLayout(
                                     currentBet = state.currentBet,
                                     bigBlind = bbStep,
                                     isPlo4 = isPlo4,
-                                ).toFloat()
-                            }
-                            if (displayPrefs.hapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        },
-                        onStepUp = {
-                            if (canRaise) {
-                                selectedWedgeIndex = null
-                                if (!raiseMode) {
-                                    raiseMode = true
-                                    sliderValue = minRaise.toFloat()
-                                } else {
-                                    sliderValue = computeAdaptiveStepAmount(
+                                ).toFloat(),
+                            )
+                        }
+                        if (displayPrefs.hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    onStepUp = {
+                        if (canRaise) {
+                            onSelectedWedgeIndexChange(null)
+                            if (!raiseMode) {
+                                onRaiseModeChange(true)
+                                onSliderValueChange(minRaise.toFloat())
+                            } else {
+                                onSliderValueChange(
+                                    computeAdaptiveStepAmount(
                                         currentAmount = selectedRaise,
                                         direction = 1,
                                         minRaise = minRaise,
@@ -2003,132 +2373,120 @@ fun RealWorldSplitTableLayout(
                                         currentBet = state.currentBet,
                                         bigBlind = bbStep,
                                         isPlo4 = isPlo4,
-                                    ).toFloat()
-                                }
-                                if (displayPrefs.hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-                        },
-                        onSelectWedge = { idx, wedge ->
-                            if (wedge.isCall) {
-                                raiseMode = false
-                                selectedWedgeIndex = null
-                            } else if (canRaise) {
-                                raiseMode = true
-                                selectedWedgeIndex = idx
-                                sliderValue = wedge.amount.coerceIn(minRaise, maxTotal).toFloat()
+                                    ).toFloat(),
+                                )
                             }
                             if (displayPrefs.hapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                        },
-                        onCenterDragMove = { dx, dy, isMoving -> handleCenterDragMove(spec, dx, dy, isMoving) },
-                        onCenterDragEnd = { dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
-                            handleCenterDragEnd(spec, dx, dy, upwardVelocityPxPerSec, wasQuickTap)
-                        },
-                    )
-                }
-            }
-            AnimatedVisibility(
-                visible = spec != null && isCompactPreAction,
-                enter = fadeIn(tween(150)) + scaleIn(
-                    initialScale = 0.82f,
-                    animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
-                ),
-                exit = fadeOut(tween(110)) + scaleOut(
-                    targetScale = 1.24f,
-                    animationSpec = tween(120),
-                ),
-            ) {
-                if (spec != null) {
-                    PreActionCasinoChip(
-                        chipSize = compactChipSizeDp,
-                        spec = spec,
-                        isArmed = isAutoCallArmed,
-                        enabled = enabled && wheelFadeAlpha > 0.5f,
-                        onCenterDragMove = { dx, dy, isMoving -> handleCenterDragMove(spec, dx, dy, isMoving) },
-                        onCenterDragEnd = { dx, dy, upwardVelocityPxPerSec, wasQuickTap ->
-                            handleCenterDragEnd(spec, dx, dy, upwardVelocityPxPerSec, wasQuickTap)
-                        },
-                    )
-                }
-            }
-        }
-
-        // Live % Pot / xBB scrub readout pill (only visible while dragging arc)
-        if (isScrubbingArc && canRaise && wheelFadeAlpha > 0.5f) {
-            val amountStr = formatChipAmount(selectedRaise, bbStep, displayPrefs.displayInBigBlinds)
-            val pillX = (restingWheelX + wheelSizePx / 2f + wheelDragX.value - with(density) { 64.dp.toPx() })
-                .coerceIn(with(density) { 8.dp.toPx() }, (totalWidthPx - with(density) { 140.dp.toPx() }).coerceAtLeast(with(density) { 8.dp.toPx() }))
-            val pillY = (restingWheelY + wheelDragY.value - with(density) { 26.dp.toPx() }).coerceAtLeast(with(density) { 8.dp.toPx() })
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(pillX.roundToInt(), pillY.roundToInt()) }
-                    .zIndex(42f)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xF20B1813))
-                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = "$amountStr • $liveSizingBadge",
-                    color = PokerColors.Gold,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
+                        }
+                    },
+                    onSelectWedge = { idx, wedge ->
+                        if (wedge.isCall) {
+                            onRaiseModeChange(false)
+                            onSelectedWedgeIndexChange(null)
+                        } else if (canRaise) {
+                            onRaiseModeChange(true)
+                            onSelectedWedgeIndexChange(idx)
+                            onSliderValueChange(wedge.amount.coerceIn(minRaise, maxTotal).toFloat())
+                        }
+                        if (displayPrefs.hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    onCenterDragMove = { dx, dy, isMoving -> handleCenterDragMove(spec, dx, dy, isMoving) },
+                    onCenterDragEnd = { dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap ->
+                        handleCenterDragEnd(spec, dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap)
+                    },
                 )
             }
         }
+        AnimatedVisibility(
+            visible = spec != null && isCompactPreAction,
+            enter = fadeIn(tween(150)) + scaleIn(
+                initialScale = 0.82f,
+                animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+            ),
+            exit = fadeOut(tween(110)) + scaleOut(
+                targetScale = 1.24f,
+                animationSpec = tween(120),
+            ),
+        ) {
+            if (spec != null) {
+                PreActionCasinoChip(
+                    chipSize = compactChipSizeDp,
+                    spec = spec,
+                    isArmed = isAutoCallArmed,
+                    enabled = enabled && wheelFadeAlpha > 0.5f,
+                    onCenterDragMove = { dx, dy, isMoving -> handleCenterDragMove(spec, dx, dy, isMoving) },
+                    onCenterDragEnd = { dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap ->
+                        handleCenterDragEnd(spec, dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap)
+                    },
+                )
+            }
+        }
+    }
 
-        // Compact Overbet Bank toggle (1x+/Std) & Exact Custom Keypad button tucked under wheel
-        if (state.isHeroTurn && canRaise && wheelFadeAlpha > 0.5f && wheelDragBanner == null) {
-            val controlsY = (restingWheelY + wheelSizePx + with(density) { 2.dp.toPx() })
-                .coerceAtMost((totalHeightPx - with(density) { 28.dp.toPx() }).coerceAtLeast(0f))
-            val controlsCenterX = (restingWheelX + wheelSizePx / 2f)
-                .coerceIn(with(density) { 68.dp.toPx() }, (totalWidthPx - with(density) { 68.dp.toPx() }).coerceAtLeast(with(density) { 68.dp.toPx() }))
-            Row(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (controlsCenterX - with(density) { (if (hasOverbetBank) 54.dp else 28.dp).toPx() }).roundToInt(),
-                            controlsY.roundToInt(),
-                        )
-                    }
-                    .zIndex(32f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasOverbetBank) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xEB0B1A14))
-                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                            .clickable {
-                                showOverbetBank = !showOverbetBank
-                                if (displayPrefs.hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = if (showOverbetBank) "Std" else "1x+",
-                            color = PokerColors.Gold,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                        )
-                    }
+    // Live % Pot / xBB scrub readout pill — reads drag Animatables strictly inside offset {}
+    if (isScrubbingArc && canRaise && wheelFadeAlpha > 0.5f) {
+        val amountStr = formatChipAmount(selectedRaise, bbStep, displayPrefs.displayInBigBlinds)
+        val halfPillPx = with(density) { 64.dp.toPx() }
+        val minPillXPx = with(density) { 8.dp.toPx() }
+        val maxPillXPx = (totalWidthPx - with(density) { 140.dp.toPx() }).coerceAtLeast(minPillXPx)
+        val pillLiftPx = with(density) { 26.dp.toPx() }
+        val minPillYPx = with(density) { 8.dp.toPx() }
+        Box(
+            modifier = Modifier
+                .offset {
+                    val pillX = (restingWheelX + wheelSizePx / 2f + wheelDragX.value - halfPillPx)
+                        .coerceIn(minPillXPx, maxPillXPx)
+                    val pillY = (restingWheelY + wheelDragY.value - pillLiftPx)
+                        .coerceAtLeast(minPillYPx)
+                    IntOffset(pillX.roundToInt(), pillY.roundToInt())
                 }
+                .zIndex(42f)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xF20B1813))
+                .border(1.dp, PokerColors.Gold.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = "$amountStr • $liveSizingBadge",
+                color = PokerColors.Gold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+        }
+    }
+
+    // Compact Overbet Bank toggle (1x+/Std) & Exact Custom Keypad button tucked under wheel
+    if (state.isHeroTurn && canRaise && wheelFadeAlpha > 0.5f && wheelDragBanner == null) {
+        val controlsY = (restingWheelY + wheelSizePx + with(density) { 2.dp.toPx() })
+            .coerceAtMost((totalHeightPx - with(density) { 28.dp.toPx() }).coerceAtLeast(0f))
+        val controlsCenterX = (restingWheelX + wheelSizePx / 2f)
+            .coerceIn(with(density) { 68.dp.toPx() }, (totalWidthPx - with(density) { 68.dp.toPx() }).coerceAtLeast(with(density) { 68.dp.toPx() }))
+        val controlsHalfW = with(density) { (if (hasOverbetBank) 54.dp else 28.dp).toPx() }
+        Row(
+            modifier = Modifier
+                .offset {
+                    IntOffset(
+                        (controlsCenterX - controlsHalfW).roundToInt(),
+                        controlsY.roundToInt(),
+                    )
+                }
+                .zIndex(32f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasOverbetBank) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color(0xEB0B1A14))
-                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                         .clickable {
-                            customKeypadOpen = true
+                            onShowOverbetBankChange(!showOverbetBank)
                             if (displayPrefs.hapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
@@ -2136,93 +2494,113 @@ fun RealWorldSplitTableLayout(
                         .padding(horizontal = 9.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "# Exact",
-                        color = PokerColors.TextPrimary,
+                        text = if (showOverbetBank) "Std" else "1x+",
+                        color = PokerColors.Gold,
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                     )
                 }
             }
-        }
-
-        if (customKeypadOpen) {
-            CustomBetKeypadModal(
-                initialAmount = selectedRaise,
-                minRaise = minRaise,
-                maxTotal = maxTotal,
-                potRaiseAmount = potRaiseAmount,
-                currentBet = state.currentBet,
-                potTotal = state.potTotal,
-                playerStreetBet = hero?.streetBet ?: 0L,
-                bigBlind = bbStep,
-                street = state.street,
-                isPlo4 = isPlo4,
-                displayInBigBlinds = displayPrefs.displayInBigBlinds,
-                onDismiss = { customKeypadOpen = false },
-                onApply = { amount ->
-                    raiseMode = true
-                    selectedWedgeIndex = null
-                    sliderValue = amount.coerceIn(minRaise, maxTotal).toFloat()
-                    customKeypadOpen = false
-                    if (displayPrefs.hapticsEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                },
-            )
-        }
-
-        // Floating Betting-Line Drop Indicator
-        val wheelCenterX = restingWheelX + wheelSizePx / 2f + wheelDragX.value
-        val wheelCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
-        val minBannerX = with(density) { 110.dp.toPx() }
-        val bannerCenterX = if (wheelOverTable) {
-            wheelCenterX.coerceIn(minBannerX, (totalWidthPx - minBannerX).coerceAtLeast(minBannerX))
-        } else {
-            totalWidthPx / 2f
-        }
-        val bannerY = if (wheelOverTable) {
-            (wheelCenterY + wheelSizePx * 0.34f).coerceIn(
-                with(density) { 24.dp.toPx() },
-                (totalHeightPx - with(density) { 40.dp.toPx() }).coerceAtLeast(with(density) { 24.dp.toPx() }),
-            )
-        } else {
-            (dividerYPx - with(density) { 42.dp.toPx() }).coerceAtLeast(with(density) { 20.dp.toPx() })
-        }
-
-        AnimatedVisibility(
-            visible = wheelDragBanner != null,
-            enter = fadeIn(tween(90)),
-            exit = fadeOut(tween(110)),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .onSizeChanged { bannerWidthPx = it.width }
-                .offset {
-                    val xPx = (bannerCenterX - bannerWidthPx / 2f)
-                        .roundToInt()
-                        .coerceIn(0, (totalWidthPx - bannerWidthPx).roundToInt().coerceAtLeast(0))
-                    IntOffset(xPx, bannerY.roundToInt())
-                }
-                .zIndex(40f),
-        ) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (wheelOverTable) PokerColors.EmeraldAction else Color(0xCC0B1C16))
-                    .border(
-                        width = 1.5.dp,
-                        color = if (wheelOverTable) PokerColors.Gold else PokerColors.GoldSoft,
-                        shape = RoundedCornerShape(999.dp),
-                    )
-                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                    .background(Color(0xEB0B1A14))
+                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .clickable {
+                        onCustomKeypadOpenChange(true)
+                        if (displayPrefs.hapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = wheelDragBanner.orEmpty(),
-                    color = if (wheelOverTable) Color.White else PokerColors.Gold,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = "# Exact",
+                    color = PokerColors.TextPrimary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
             }
+        }
+    }
+
+    if (customKeypadOpen) {
+        CustomBetKeypadModal(
+            initialAmount = selectedRaise,
+            minRaise = minRaise,
+            maxTotal = maxTotal,
+            potRaiseAmount = potRaiseAmount,
+            currentBet = state.currentBet,
+            potTotal = state.potTotal,
+            playerStreetBet = hero?.streetBet ?: 0L,
+            bigBlind = bbStep,
+            street = state.street,
+            isPlo4 = isPlo4,
+            displayInBigBlinds = displayPrefs.displayInBigBlinds,
+            onDismiss = { onCustomKeypadOpenChange(false) },
+            onApply = { amount ->
+                onRaiseModeChange(true)
+                onSelectedWedgeIndexChange(null)
+                onSliderValueChange(amount.coerceIn(minRaise, maxTotal).toFloat())
+                onCustomKeypadOpenChange(false)
+                if (displayPrefs.hapticsEnabled) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            },
+        )
+    }
+
+    // Floating Betting-Line Drop Indicator — reads drag Animatables strictly inside offset {}
+    val minBannerX = with(density) { 110.dp.toPx() }
+    val minBannerY = with(density) { 24.dp.toPx() }
+    val maxBannerY = (totalHeightPx - with(density) { 40.dp.toPx() }).coerceAtLeast(minBannerY)
+    val restingBannerY = (dividerYPx - with(density) { 42.dp.toPx() }).coerceAtLeast(with(density) { 20.dp.toPx() })
+    AnimatedVisibility(
+        visible = wheelDragBanner != null,
+        enter = fadeIn(tween(90)),
+        exit = fadeOut(tween(110)),
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .onSizeChanged { onBannerWidthPxChange(it.width) }
+            .offset {
+                val wheelCenterX = restingWheelX + wheelSizePx / 2f + wheelDragX.value
+                val wheelCenterY = restingWheelY + wheelSizePx / 2f + wheelDragY.value
+                val bannerCenterX = if (wheelOverTable) {
+                    wheelCenterX.coerceIn(minBannerX, (totalWidthPx - minBannerX).coerceAtLeast(minBannerX))
+                } else {
+                    totalWidthPx / 2f
+                }
+                val bannerY = if (wheelOverTable) {
+                    (wheelCenterY + wheelSizePx * 0.34f).coerceIn(minBannerY, maxBannerY)
+                } else {
+                    restingBannerY
+                }
+                val xPx = (bannerCenterX - bannerWidthPx / 2f)
+                    .roundToInt()
+                    .coerceIn(0, (totalWidthPx - bannerWidthPx).roundToInt().coerceAtLeast(0))
+                IntOffset(xPx, bannerY.roundToInt())
+            }
+            .zIndex(40f),
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (wheelOverTable) PokerColors.EmeraldAction else Color(0xCC0B1C16))
+                .border(
+                    width = 1.5.dp,
+                    color = if (wheelOverTable) PokerColors.Gold else PokerColors.GoldSoft,
+                    shape = RoundedCornerShape(999.dp),
+                )
+                .padding(horizontal = 14.dp, vertical = 5.dp),
+        ) {
+            Text(
+                text = wheelDragBanner.orEmpty(),
+                color = if (wheelOverTable) Color.White else PokerColors.Gold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
         }
     }
 }
@@ -2302,7 +2680,7 @@ internal fun RadialBettingWheel(
     onStepUp: () -> Unit,
     onSelectWedge: (Int, RadialPresetWedge) -> Unit,
     onCenterDragMove: (dx: Float, dy: Float, isMoving: Boolean) -> Unit,
-    onCenterDragEnd: (dx: Float, dy: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
+    onCenterDragEnd: (dx: Float, dy: Float, velocityXPxPerSec: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -2394,8 +2772,8 @@ internal fun RadialBettingWheel(
                             }
                             val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
                             val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
-                            val upwardVel = -velocityTracker.calculateVelocity().y
-                            currentOnCenterDragEnd(curDx, curDy, upwardVel, wasQuickTap)
+                            val vel = velocityTracker.calculateVelocity()
+                            currentOnCenterDragEnd(curDx, curDy, vel.x, -vel.y, wasQuickTap)
                         }
                     } else if (hitKnob || (canRaise && computeArcFractionFromAngle(angle0) != null)) {
                         // Top curved arc slider drag (continuous across endpoints + 28dp knob grab priority)
@@ -2690,7 +3068,12 @@ internal fun RadialBettingWheel(
         }
         Box(
             modifier = Modifier
-                .size(centerChipDp * centerScale.value)
+                .size(centerChipDp)
+                .graphicsLayer {
+                    val s = centerScale.value
+                    scaleX = s
+                    scaleY = s
+                }
                 .clip(CircleShape)
                 .background(centerBrush)
                 .border(3.dp, centerBorderColor, CircleShape),
@@ -2729,7 +3112,7 @@ internal fun PreActionCasinoChip(
     isArmed: Boolean,
     enabled: Boolean,
     onCenterDragMove: (dx: Float, dy: Float, isMoving: Boolean) -> Unit,
-    onCenterDragEnd: (dx: Float, dy: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
+    onCenterDragEnd: (dx: Float, dy: Float, velocityXPxPerSec: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -2801,8 +3184,8 @@ internal fun PreActionCasinoChip(
                         }
                         val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
                         val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
-                        val upwardVel = -velocityTracker.calculateVelocity().y
-                        currentOnCenterDragEnd(curDx, curDy, upwardVel, wasQuickTap)
+                        val vel = velocityTracker.calculateVelocity()
+                        currentOnCenterDragEnd(curDx, curDy, vel.x, -vel.y, wasQuickTap)
                     }
                 }
             },

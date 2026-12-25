@@ -2,6 +2,7 @@ package com.example.clubpoker.ui.common
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,19 +21,14 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -141,23 +137,29 @@ fun PokerStateCard(
     val borderColor = when (kind) {
         ScreenStateKind.ERROR -> PokerColors.CrimsonFold.copy(alpha = 0.65f)
         ScreenStateKind.OFFLINE -> PokerColors.SignalFair.copy(alpha = 0.45f)
-        ScreenStateKind.DISABLED -> PokerColors.SurfaceElevated
-        else -> PokerColors.SurfaceElevated
+        ScreenStateKind.DISABLED -> PokerColors.BorderSubtle
+        else -> PokerColors.BorderSubtle
     }
+    val shape = RoundedCornerShape(16.dp)
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, borderColor),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .clip(shape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(PokerColors.CardGradientTop, PokerColors.CardGradientBottom),
+                ),
+                shape = shape,
+            )
+            .border(BorderStroke(1.dp, borderColor), shape)
             .testTag(kind.testTag),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -165,9 +167,10 @@ fun PokerStateCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.14f)),
+                        .background(accentColor.copy(alpha = 0.14f))
+                        .border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -211,50 +214,27 @@ fun PokerStateCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (showRetry) {
-                        OutlinedButton(
+                        PokerSecondaryButton(
+                            text = retryLabel,
                             onClick = onRetry,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(retryTestTag),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = retryLabel,
-                                color = accentColor,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                            accentColor = accentColor,
+                            icon = Icons.Default.Refresh,
+                            modifier = Modifier.testTag(retryTestTag),
+                        )
                     }
                     if (showCta) {
-                        Button(
+                        PokerPrimaryButton(
+                            text = ctaLabel,
                             onClick = onCta,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PokerColors.EmeraldAction,
-                                contentColor = Color.White,
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(ctaTestTag),
-                        ) {
-                            Text(
-                                text = ctaLabel,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                            containerColor = PokerColors.EmeraldAction,
+                            contentColor = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.testTag(ctaTestTag),
+                        )
                     }
                 }
             }

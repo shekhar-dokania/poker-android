@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -30,16 +31,10 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -58,6 +53,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.theme.PokerColors
 
 data class FairDealLiveHandContext(
@@ -171,12 +173,14 @@ fun FairDealSecuritySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -191,7 +195,7 @@ fun FairDealSecuritySheet(
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(PokerColors.SignalGood.copy(alpha = 0.16f))
-                        .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.45f), CircleShape),
+                        .border(1.dp, PokerColors.BorderEmerald, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -222,32 +226,15 @@ fun FairDealSecuritySheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 pills.forEach { label ->
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(PokerColors.SignalGood.copy(alpha = 0.13f))
-                            .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = PokerColors.SignalGood,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = label,
-                            color = PokerColors.SignalGood,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                    PokerStatusPill(
+                        text = label,
+                        tone = PokerPillTone.LIVE,
+                        icon = Icons.Default.CheckCircle,
+                    )
                 }
             }
 
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            PokerHairlineDivider()
 
             // 3-step visual explainer
             Text(
@@ -278,18 +265,16 @@ fun FairDealSecuritySheet(
             )
 
             // Collapsible Technical Details drawer
-            Surface(
-                color = PokerColors.DeepBg,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
-                modifier = Modifier.fillMaxWidth(),
+            PokerSurfaceCard(
+                cornerRadius = 14.dp,
+                contentPadding = PaddingValues(0.dp),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { techExpanded = !techExpanded }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -314,10 +299,10 @@ fun FairDealSecuritySheet(
                     }
 
                     if (techExpanded) {
-                        HorizontalDivider(color = PokerColors.SurfaceElevated)
+                        PokerHairlineDivider()
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (liveContext != null && liveContext.fairnessHash.isNotBlank()) {
                                 TechnicalProofRow(
@@ -380,38 +365,22 @@ fun FairDealSecuritySheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (onOpenHandHistory != null) {
-                    OutlinedButton(
+                    PokerSecondaryButton(
+                        text = "View Hand History",
                         onClick = {
                             onDismiss()
                             onOpenHandHistory()
                         },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.5f)),
-                    ) {
-                        Text(
-                            text = "View Hand History",
-                            color = PokerColors.Gold,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                        )
-                    }
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Button(
+                PokerPrimaryButton(
+                    text = "Got It",
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.EmeraldAction,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Text("Got It", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
+                    containerColor = PokerColors.EmeraldAction,
+                    contentColor = Color.White,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -424,14 +393,11 @@ private fun FairDealStepCard(
     title: String,
     body: String,
 ) {
-    Surface(
-        color = PokerColors.DeepBg,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
-        modifier = Modifier.fillMaxWidth(),
+    PokerSurfaceCard(
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
@@ -440,7 +406,7 @@ private fun FairDealStepCard(
                     .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(PokerColors.SignalGood.copy(alpha = 0.14f))
-                    .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+                    .border(1.dp, PokerColors.BorderEmerald, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -463,6 +429,7 @@ private fun FairDealStepCard(
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 18.sp,
                     color = PokerColors.TextMuted,
                 )
             }
@@ -477,7 +444,7 @@ private fun TechnicalProofRow(
     copied: Boolean,
     onCopy: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -489,25 +456,48 @@ private fun TechnicalProofRow(
                 color = PokerColors.TextMuted,
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                text = if (copied) "Copied!" else "Copy",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (copied) PokerColors.SignalGood else PokerColors.Gold,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable(onClick = onCopy),
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        if (copied) PokerColors.SignalGood.copy(alpha = 0.16f) else PokerColors.Gold.copy(alpha = 0.12f),
+                    )
+                    .border(
+                        1.dp,
+                        if (copied) PokerColors.BorderEmerald else PokerColors.BorderGold.copy(alpha = 0.6f),
+                        RoundedCornerShape(999.dp),
+                    )
+                    .clickable(onClick = onCopy)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
+                    contentDescription = if (copied) "Copied" else "Copy $label",
+                    tint = if (copied) PokerColors.SignalGood else PokerColors.GoldBright,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = if (copied) "Copied" else "Copy",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (copied) PokerColors.SignalGood else PokerColors.GoldBright,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
         Text(
             text = value,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
-            color = PokerColors.Gold,
+            lineHeight = 16.sp,
+            color = PokerColors.GoldBright,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(PokerColors.SurfaceDark)
-                .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                .padding(8.dp),
+                .clip(RoundedCornerShape(10.dp))
+                .background(PokerColors.DeepBg)
+                .border(1.dp, PokerColors.BorderEmerald, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 9.dp),
         )
     }
 }
@@ -521,7 +511,7 @@ fun FairDealTrustPill(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(PokerColors.SignalGood.copy(alpha = 0.12f))
-            .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            .border(1.dp, PokerColors.BorderEmerald, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -543,7 +533,7 @@ fun FairDealTrustPill(
             text = "Learn how ›",
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
-            color = PokerColors.Gold,
+            color = PokerColors.GoldBright,
         )
     }
 }

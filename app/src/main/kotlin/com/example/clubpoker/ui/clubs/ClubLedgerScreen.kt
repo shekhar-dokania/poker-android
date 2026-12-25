@@ -79,6 +79,11 @@ import com.example.clubpoker.data.formatReadableVariantName
 import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -239,6 +244,7 @@ fun ClubLedgerScreen(
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            PokerHairlineDivider()
             com.example.clubpoker.ui.common.TopMessageBanner(
                 message = errorMessage,
                 tone = com.example.clubpoker.ui.common.TopBannerTone.ERROR,
@@ -272,8 +278,8 @@ fun ClubLedgerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(PokerColors.SurfaceDark)
-                            .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(12.dp))
+                            .background(PokerColors.SheetBg)
+                            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(12.dp))
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -282,17 +288,17 @@ fun ClubLedgerScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(if (selected) PokerColors.Gold else Color.Transparent)
                                     .clickable { mode = item }
-                                    .padding(vertical = 9.dp),
+                                    .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = item.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color(0xFF1A1304) else PokerColors.TextMuted,
+                                    color = if (selected) PokerColors.OnGold else PokerColors.TextMuted,
                                 )
                             }
                         }
@@ -318,22 +324,11 @@ fun ClubLedgerScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(
-                                                    if (data.hasLiveTables) PokerColors.SignalGood.copy(alpha = 0.16f)
-                                                    else PokerColors.SurfaceElevated,
-                                                )
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = if (data.hasLiveTables) "INCLUDES LIVE STACKS" else "FINAL • COMBINED",
-                                                color = if (data.hasLiveTables) PokerColors.SignalGood else PokerColors.TextMuted,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
+                                        PokerStatusPill(
+                                            text = if (data.hasLiveTables) "INCLUDES LIVE STACKS" else "FINAL • COMBINED",
+                                            tone = if (data.hasLiveTables) PokerPillTone.LIVE else PokerPillTone.NEUTRAL,
+                                            leadingDot = data.hasLiveTables,
+                                        )
                                         OutlinedButton(
                                             onClick = {
                                                 scope.launch {
@@ -363,36 +358,56 @@ fun ClubLedgerScreen(
                                                 }
                                             },
                                             shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            border = BorderStroke(1.dp, PokerColors.BorderGold),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         ) {
-                                            Text("Export CSV", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text("Export CSV", color = PokerColors.GoldBright, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
 
                                     // KPI Summary Card
                                     if (data.showSummaryTotals) {
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
+                                        PokerSurfaceCard(accentBorder = data.hasLiveTables) {
                                             Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(14.dp),
+                                                modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
                                                 ClubLedgerStat("Players", data.rows.size.toString())
                                                 ClubLedgerStat("Tables", data.tableCount.toString())
-                                                ClubLedgerStat("Buy-In", nf.format(data.totalBuyIn))
+                                                ClubLedgerStat("Chips In", nf.format(data.totalBuyIn))
                                                 ClubLedgerStat(
-                                                    if (data.hasLiveTables) "Out / Stack" else "Out",
+                                                    if (data.hasLiveTables) "Out / Stack" else "Chips Out",
                                                     nf.format(data.totalChipsOut),
                                                 )
-                                                val poolChips = data.totalClubPoolChips ?: 0L
-                                                if (poolChips > 0L) {
-                                                    ClubLedgerStat("Club Pool", nf.format(poolChips))
+                                            }
+                                            val poolChips = data.totalClubPoolChips ?: 0L
+                                            if (poolChips > 0L) {
+                                                PokerHairlineDivider(modifier = Modifier.padding(vertical = 10.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Column {
+                                                        Text(
+                                                            text = "Club Pool",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = PokerColors.Gold,
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                        Text(
+                                                            text = "Owner/Manager private • Play Chips",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = PokerColors.TextMuted,
+                                                            fontSize = 10.sp,
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = nf.format(poolChips),
+                                                        style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = PokerColors.GoldBright,
+                                                    )
                                                 }
                                             }
                                         }
@@ -401,56 +416,46 @@ fun ClubLedgerScreen(
                                     if (data.showSummaryTotals && data.netCheck != 0L) {
                                         val diff = if (data.netCheck > 0L) "+${nf.format(data.netCheck)}" else nf.format(data.netCheck)
                                         Card(
-                                            colors = CardDefaults.cardColors(containerColor = Color(0x33FBBF24)),
-                                            shape = RoundedCornerShape(10.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0x28FBBF24)),
+                                            border = BorderStroke(1.dp, PokerColors.SignalFair.copy(alpha = 0.45f)),
+                                            shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Text(
                                                 text = "Unbalanced total: $diff (some chips may be in an active hand).",
                                                 color = PokerColors.SignalFair,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.padding(10.dp),
+                                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                                modifier = Modifier.padding(12.dp),
                                             )
                                         }
                                     }
 
                                     if (data.rows.isEmpty()) {
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
+                                        PokerSurfaceCard {
                                             Text(
-                                                text = "No player buy-ins recorded across the selected tables yet.",
+                                                text = "No player chips recorded across the selected tables yet.",
                                                 color = PokerColors.TextMuted,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                modifier = Modifier.padding(16.dp),
                                             )
                                         }
                                     } else {
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .background(PokerColors.SurfaceElevated)
-                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                ) {
-                                                    ClubHeaderCell("Player", weight = 1.6f, alignEnd = false)
-                                                    ClubHeaderCell("Buy-In", weight = 1.0f, alignEnd = true)
-                                                    ClubHeaderCell(if (data.hasLiveTables) "Out/Stack" else "Out", weight = 1.0f, alignEnd = true)
-                                                    ClubHeaderCell("Net", weight = 1.05f, alignEnd = true)
-                                                }
-                                                HorizontalDivider(color = Color(0x22FFFFFF))
-                                                data.rows.forEachIndexed { idx, row ->
-                                                    CombinedLedgerRowItem(row = row)
-                                                    if (idx < data.rows.lastIndex) {
-                                                        HorizontalDivider(color = Color(0x14FFFFFF))
-                                                    }
+                                        PokerSurfaceCard(contentPadding = PaddingValues(0.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(PokerColors.SheetBg)
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            ) {
+                                                ClubHeaderCell("Player", weight = 1.5f, alignEnd = false)
+                                                ClubHeaderCell("Chips In", weight = 1.0f, alignEnd = true)
+                                                ClubHeaderCell(if (data.hasLiveTables) "Out/Stack" else "Chips Out", weight = 1.05f, alignEnd = true)
+                                                ClubHeaderCell("Net Delta", weight = 1.1f, alignEnd = true)
+                                            }
+                                            PokerHairlineDivider()
+                                            data.rows.forEachIndexed { idx, row ->
+                                                CombinedLedgerRowItem(row = row, nf = nf)
+                                                if (idx < data.rows.lastIndex) {
+                                                    PokerHairlineDivider()
                                                 }
                                             }
                                         }
@@ -460,30 +465,24 @@ fun ClubLedgerScreen(
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = "Tables Included (${data.tables.size})",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.tabularNumbers(),
                                         fontWeight = FontWeight.Bold,
                                         color = PokerColors.TextPrimary,
                                     )
                                     data.tables.forEach { tbl ->
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    onOpenTableLedger(tbl.tableId.toString(), tbl.tableName)
-                                                },
+                                        PokerSurfaceCard(
+                                            accentBorder = tbl.isLive,
+                                            cornerRadius = 14.dp,
+                                            onClick = { onOpenTableLedger(tbl.tableId.toString(), tbl.tableName) },
                                         ) {
                                             Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(12.dp),
+                                                modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -492,28 +491,17 @@ fun ClubLedgerScreen(
                                                         Text(
                                                             text = tbl.tableName,
                                                             style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontWeight = FontWeight.Bold,
                                                             color = PokerColors.TextPrimary,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.weight(1f, fill = false),
                                                         )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .background(
-                                                                    if (tbl.isLive) Color(0x2E1D8A5E)
-                                                                    else PokerColors.SurfaceElevated,
-                                                                )
-                                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                        ) {
-                                                            Text(
-                                                                text = if (tbl.isLive) "Live" else "Ended",
-                                                                color = if (tbl.isLive) PokerColors.SignalGood else PokerColors.TextMuted,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                            )
-                                                        }
+                                                        PokerStatusPill(
+                                                            text = if (tbl.isLive) "Live" else "Ended",
+                                                            tone = if (tbl.isLive) PokerPillTone.LIVE else PokerPillTone.NEUTRAL,
+                                                            leadingDot = tbl.isLive,
+                                                        )
                                                     }
                                                     Text(
                                                         text = buildString {
@@ -525,16 +513,18 @@ fun ClubLedgerScreen(
                                                                 append(" • ${tbl.handsPlayed} ${if (tbl.handsPlayed == 1L) "hand" else "hands"}")
                                                             }
                                                         },
-                                                        style = MaterialTheme.typography.labelSmall,
+                                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                                         color = PokerColors.TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     OutlinedButton(
                                                         onClick = { onOpenHandHistory(tbl.tableId.toString(), tbl.tableName) },
                                                         shape = RoundedCornerShape(10.dp),
-                                                        border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                                        border = BorderStroke(1.dp, PokerColors.BorderSubtle),
+                                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
                                                     ) {
                                                         Icon(Icons.Default.History, contentDescription = null, tint = PokerColors.TextPrimary, modifier = Modifier.size(13.dp))
                                                         Spacer(modifier = Modifier.width(3.dp))
@@ -543,10 +533,10 @@ fun ClubLedgerScreen(
                                                     OutlinedButton(
                                                         onClick = { onOpenTableLedger(tbl.tableId.toString(), tbl.tableName) },
                                                         shape = RoundedCornerShape(10.dp),
-                                                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.65f)),
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                                        border = BorderStroke(1.dp, PokerColors.BorderGold),
+                                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
                                                     ) {
-                                                        Text("Ledger", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                        Text("Ledger", color = PokerColors.GoldBright, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                                     }
                                                 }
                                             }
@@ -557,15 +547,8 @@ fun ClubLedgerScreen(
                                 LedgerViewMode.CARD -> {
                                     if (data.rows.isNotEmpty()) {
                                         val cardSubtitle = "${data.tableCount} Table${if (data.tableCount == 1) "" else "s"} Combined • $dateSpanLabel"
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(14.dp),
-                                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                            ) {
+                                        PokerSurfaceCard {
+                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -636,16 +619,11 @@ fun ClubLedgerScreen(
                                             }
                                         }
                                     } else {
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
+                                        PokerSurfaceCard {
                                             Text(
-                                                text = "No player buy-ins recorded yet across the selected tables.",
+                                                text = "No player chips recorded yet across the selected tables.",
                                                 color = PokerColors.TextMuted,
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.padding(16.dp),
                                             )
                                         }
                                     }
@@ -664,12 +642,12 @@ fun ClubLedgerScreen(
 
 @Composable
 private fun ClubLedgerStat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.Start) {
+    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = PokerColors.TextMuted)
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+            fontWeight = FontWeight.ExtraBold,
             color = PokerColors.TextPrimary,
         )
     }
@@ -684,26 +662,27 @@ private fun RowScope.ClubHeaderCell(text: String, weight: Float, alignEnd: Boole
         color = PokerColors.Gold,
         fontWeight = FontWeight.Bold,
         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+        maxLines = 1,
     )
 }
 
 @Composable
-private fun CombinedLedgerRowItem(row: CombinedLedgerPlayerRow) {
+private fun CombinedLedgerRowItem(row: CombinedLedgerPlayerRow, nf: NumberFormat) {
     val netColor = when {
         row.netDelta > 0L -> PokerColors.SignalGood
         row.netDelta < 0L -> PokerColors.SignalPoor
         else -> PokerColors.TextMuted
     }
-    val netText = if (row.netDelta > 0L) "+${row.netDelta}" else row.netDelta.toString()
+    val netText = if (row.netDelta > 0L) "+${nf.format(row.netDelta)}" else nf.format(row.netDelta)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.weight(1.6f),
+            modifier = Modifier.weight(1.5f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -728,30 +707,38 @@ private fun CombinedLedgerRowItem(row: CombinedLedgerPlayerRow) {
                     append("${row.tablesPlayed} table${if (row.tablesPlayed == 1) "" else "s"}")
                     if (row.handsPlayed > 0L) append(" • ${row.handsPlayed} hands")
                 }
-                Text(text = sub, fontSize = 10.sp, color = PokerColors.TextMuted)
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                    fontSize = 10.sp,
+                    color = PokerColors.TextMuted,
+                )
             }
         }
         Text(
-            text = row.chipsIn.toString(),
+            text = nf.format(row.chipsIn),
             modifier = Modifier.weight(1.0f),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
             color = PokerColors.TextMuted,
             textAlign = TextAlign.End,
+            maxLines = 1,
         )
         Text(
-            text = row.chipsOut.toString(),
-            modifier = Modifier.weight(1.0f),
-            style = MaterialTheme.typography.bodySmall,
+            text = nf.format(row.chipsOut),
+            modifier = Modifier.weight(1.05f),
+            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
             color = PokerColors.TextPrimary,
             textAlign = TextAlign.End,
+            maxLines = 1,
         )
         Text(
             text = netText,
-            modifier = Modifier.weight(1.05f),
-            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1.1f),
+            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
             fontWeight = FontWeight.Bold,
             color = netColor,
             textAlign = TextAlign.End,
+            maxLines = 1,
         )
     }
 }
@@ -809,6 +796,7 @@ private fun ClubScorecardCard(
         }
 
         if (showSummaryTotals) {
+            val nfCard = remember { NumberFormat.getIntegerInstance(Locale.US) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -819,35 +807,36 @@ private fun ClubScorecardCard(
             ) {
                 if (clubPoolChips > 0L) {
                     ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
-                    ScorecardKpi("Buy-In", totalIn.toString(), PokerColors.TextPrimary)
-                    ScorecardKpi("Out", totalOut.toString(), PokerColors.TextPrimary)
-                    ScorecardKpi("Club Pool", clubPoolChips.toString(), PokerColors.Gold)
+                    ScorecardKpi("Chips In", nfCard.format(totalIn), PokerColors.TextPrimary)
+                    ScorecardKpi("Chips Out", nfCard.format(totalOut), PokerColors.TextPrimary)
+                    ScorecardKpi("Club Pool", nfCard.format(clubPoolChips), PokerColors.GoldBright)
                 } else {
                     ScorecardKpi("Players", rows.size.toString(), PokerColors.TextPrimary)
-                    ScorecardKpi("Total Buy-In", totalIn.toString(), PokerColors.TextPrimary)
-                    ScorecardKpi("Total Out", totalOut.toString(), PokerColors.TextPrimary)
+                    ScorecardKpi("Total Chips In", nfCard.format(totalIn), PokerColors.TextPrimary)
+                    ScorecardKpi("Total Chips Out", nfCard.format(totalOut), PokerColors.TextPrimary)
                 }
             }
         }
 
         Column {
+            val nfCard = remember { NumberFormat.getIntegerInstance(Locale.US) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Player", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.9f))
+                Text("Player", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.8f))
                 Text("In", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
                 Text("Out", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
-                Text("Net", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+                Text("Net Delta", color = PokerColors.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.1f))
             }
-            HorizontalDivider(color = PokerColors.SurfaceElevated)
+            PokerHairlineDivider()
             rows.forEachIndexed { idx, row ->
-                val netText = if (row.netDelta > 0L) "+${row.netDelta}" else row.netDelta.toString()
+                val netText = if (row.netDelta > 0L) "+${nfCard.format(row.netDelta)}" else nfCard.format(row.netDelta)
                 val netColor = when {
                     row.netDelta > 0L -> PokerColors.SignalGood
-                    row.netDelta < 0L -> PokerColors.CrimsonFold
+                    row.netDelta < 0L -> PokerColors.SignalPoor
                     else -> PokerColors.TextPrimary
                 }
                 Row(
@@ -856,7 +845,7 @@ private fun ClubScorecardCard(
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1.9f)) {
+                    Column(modifier = Modifier.weight(1.8f)) {
                         Text(
                             text = row.displayName,
                             color = PokerColors.TextPrimary,
@@ -872,12 +861,12 @@ private fun ClubScorecardCard(
                             fontSize = 10.sp,
                         )
                     }
-                    Text(row.chipsIn.toString(), color = PokerColors.TextMuted, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
-                    Text(row.chipsOut.toString(), color = PokerColors.TextPrimary, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
-                    Text(netText, color = netColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+                    Text(nfCard.format(row.chipsIn), style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = PokerColors.TextMuted, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                    Text(nfCard.format(row.chipsOut), style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = PokerColors.TextPrimary, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                    Text(netText, style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = netColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.1f))
                 }
                 if (idx < rows.lastIndex) {
-                    HorizontalDivider(color = PokerColors.SurfaceElevated.copy(alpha = 0.5f))
+                    PokerHairlineDivider()
                 }
             }
         }
@@ -896,7 +885,13 @@ private fun ClubScorecardCard(
 private fun ScorecardKpi(label: String, value: String, valueColor: Color) {
     Column {
         Text(label, color = PokerColors.TextMuted, fontSize = 10.sp)
-        Text(value, color = valueColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.tabularNumbers(),
+            color = valueColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 

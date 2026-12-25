@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,12 +36,8 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,10 +83,17 @@ import com.example.clubpoker.data.formatStatsTierLabel
 import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
 import com.example.clubpoker.ui.common.PokerStateCard
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.ScreenStateKind
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -253,25 +259,11 @@ fun PlayerStatsScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = PokerColors.TextPrimary,
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (isPro) PokerColors.Gold.copy(alpha = 0.2f) else PokerColors.SurfaceElevated)
-                                        .border(
-                                            1.dp,
-                                            if (isPro) PokerColors.Gold else PokerColors.TextMuted.copy(alpha = 0.4f),
-                                            RoundedCornerShape(999.dp),
-                                        )
-                                        .clickable { showPaywall = true }
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = if (isPro) "PRO" else "FREE",
-                                        color = if (isPro) PokerColors.Gold else PokerColors.TextMuted,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                }
+                                PokerStatusPill(
+                                    text = if (isPro) "PRO" else "FREE",
+                                    tone = if (isPro) PokerPillTone.GOLD else PokerPillTone.NEUTRAL,
+                                    modifier = Modifier.clickable { showPaywall = true },
+                                )
                             }
                             Text(
                                 text = "Play Chips • Virtual Chip Win Rate (BB/100)",
@@ -285,9 +277,10 @@ fun PlayerStatsScreen(
                     actions = {
                         Row(
                             modifier = Modifier
+                                .heightIn(min = 32.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(PokerColors.Gold.copy(alpha = 0.14f))
-                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(999.dp))
                                 .clickable { showStatGuide = true }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -296,14 +289,14 @@ fun PlayerStatsScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Info,
                                 contentDescription = "Open stat guide",
-                                tint = PokerColors.Gold,
+                                tint = PokerColors.GoldBright,
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
                                 text = "Guide",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = PokerColors.Gold,
+                                color = PokerColors.GoldBright,
                             )
                         }
                         IconButton(onClick = { scope.launch { loadData(userPull = false, reloadClubs = true) } }) {
@@ -315,7 +308,7 @@ fun PlayerStatsScreen(
                         }
                     },
                 )
-                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                PokerHairlineDivider()
             }
         },
     ) { padding ->
@@ -357,7 +350,8 @@ fun PlayerStatsScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 760.dp),
+                            .widthIn(max = 760.dp)
+                            .navigationBarsPadding(),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -371,15 +365,13 @@ fun PlayerStatsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     FORMAT_OPTIONS.forEach { (key, label) ->
+                                        val isSelected = selectedFormat == key
                                         FilterChip(
-                                            selected = selectedFormat == key,
+                                            selected = isSelected,
                                             onClick = { selectedFormat = key },
-                                            label = { Text(label, fontSize = 12.sp) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.22f),
-                                                selectedLabelColor = PokerColors.Gold,
-                                                labelColor = PokerColors.TextMuted,
-                                            ),
+                                            label = { Text(label, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
+                                            colors = pokerFilterChipColors(),
+                                            border = pokerFilterChipBorder(isSelected),
                                         )
                                     }
                                 }
@@ -390,15 +382,13 @@ fun PlayerStatsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     STATS_VARIANT_OPTIONS.forEach { (key, label) ->
+                                        val isSelected = selectedVariant == key
                                         FilterChip(
-                                            selected = selectedVariant == key,
+                                            selected = isSelected,
                                             onClick = { selectedVariant = key },
-                                            label = { Text(label, fontSize = 12.sp) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = PokerColors.EmeraldAction.copy(alpha = 0.35f),
-                                                selectedLabelColor = PokerColors.SignalGood,
-                                                labelColor = PokerColors.TextMuted,
-                                            ),
+                                            label = { Text(label, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
+                                            colors = pokerFilterChipColors(),
+                                            border = pokerFilterChipBorder(isSelected),
                                         )
                                     }
                                 }
@@ -409,8 +399,9 @@ fun PlayerStatsScreen(
                                             .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
+                                        val allClubsSelected = selectedClubId == null
                                         FilterChip(
-                                            selected = selectedClubId == null,
+                                            selected = allClubsSelected,
                                             onClick = { selectedClubId = null },
                                             leadingIcon = {
                                                 Icon(
@@ -419,35 +410,29 @@ fun PlayerStatsScreen(
                                                     modifier = Modifier.size(15.dp),
                                                 )
                                             },
-                                            label = { Text("All Clubs", fontSize = 12.sp, maxLines = 1) },
+                                            label = { Text("All Clubs", fontSize = 12.sp, maxLines = 1, fontWeight = if (allClubsSelected) FontWeight.Bold else FontWeight.Medium) },
                                             modifier = Modifier.testTag("stats_club_chip_all"),
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.22f),
-                                                selectedLabelColor = PokerColors.Gold,
-                                                selectedLeadingIconColor = PokerColors.Gold,
-                                                labelColor = PokerColors.TextMuted,
-                                                iconColor = PokerColors.TextMuted,
-                                            ),
+                                            colors = pokerFilterChipColors(),
+                                            border = pokerFilterChipBorder(allClubsSelected),
                                         )
                                         availableClubs.forEach { club ->
+                                            val clubSelected = selectedClubId == club.clubId
                                             FilterChip(
-                                                selected = selectedClubId == club.clubId,
+                                                selected = clubSelected,
                                                 onClick = { selectedClubId = club.clubId },
                                                 label = {
                                                     Text(
                                                         text = club.name,
                                                         fontSize = 12.sp,
+                                                        fontWeight = if (clubSelected) FontWeight.Bold else FontWeight.Medium,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.widthIn(max = 180.dp),
                                                     )
                                                 },
                                                 modifier = Modifier.testTag("stats_club_chip_${club.clubId}"),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = PokerColors.Gold.copy(alpha = 0.22f),
-                                                    selectedLabelColor = PokerColors.Gold,
-                                                    labelColor = PokerColors.TextMuted,
-                                                ),
+                                                colors = pokerFilterChipColors(),
+                                                border = pokerFilterChipBorder(clubSelected),
                                             )
                                         }
                                     }
@@ -558,10 +543,10 @@ fun PlayerStatsScreen(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(PokerColors.DeepBg)
-                                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                                .padding(10.dp),
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(PokerColors.DeepBg.copy(alpha = 0.9f))
+                                                .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(12.dp))
+                                                .padding(11.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Row(
@@ -571,9 +556,9 @@ fun PlayerStatsScreen(
                                             ) {
                                                 Text(
                                                     text = "$clampedHands / $minHands hands to unlock Archetype & Leaks",
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = PokerColors.Gold,
+                                                    color = PokerColors.GoldBright,
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 Spacer(Modifier.width(8.dp))
@@ -583,12 +568,12 @@ fun PlayerStatsScreen(
                                                     },
                                                     colors = ButtonDefaults.buttonColors(
                                                         containerColor = PokerColors.Gold,
-                                                        contentColor = Color(0xFF1A1405),
+                                                        contentColor = PokerColors.OnGold,
                                                     ),
                                                     shape = RoundedCornerShape(8.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                     modifier = Modifier
-                                                        .height(30.dp)
+                                                        .height(32.dp)
                                                         .testTag("stats_play_hand_btn"),
                                                 ) {
                                                     Text(
@@ -891,9 +876,10 @@ fun PlayerStatsScreen(
                                                         if (leak.estimatedImpact.isNotBlank()) {
                                                             Text(
                                                                 text = leak.estimatedImpact,
+                                                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                                                 fontSize = 10.sp,
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = PokerColors.Gold,
+                                                                color = PokerColors.GoldBright,
                                                             )
                                                         }
                                                     }
@@ -1018,20 +1004,14 @@ private fun ProStatusBannerCard(
     onOpenPaywall: () -> Unit,
 ) {
     val expiry = formatStatsExpiryTimestamp(entitlement?.expiresAtSecs)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onOpenPaywall() },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isPro) PokerColors.EmeraldAction.copy(alpha = 0.16f) else PokerColors.SurfaceDark,
-        ),
-        border = BorderStroke(1.dp, if (isPro) PokerColors.Gold else PokerColors.GoldSoft),
+    PokerSurfaceCard(
+        accentBorder = true,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        onClick = onOpenPaywall,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1040,12 +1020,21 @@ private fun ProStatusBannerCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = null,
-                    tint = PokerColors.Gold,
-                    modifier = Modifier.size(22.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(PokerColors.Gold.copy(alpha = 0.14f))
+                        .border(1.dp, PokerColors.BorderGold, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = PokerColors.GoldBright,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (isPro) {
@@ -1055,7 +1044,7 @@ private fun ProStatusBannerCard(
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isPro) PokerColors.Gold else PokerColors.TextPrimary,
+                        color = if (isPro) PokerColors.GoldBright else PokerColors.TextPrimary,
                     )
                     Text(
                         text = when {
@@ -1064,22 +1053,23 @@ private fun ProStatusBannerCard(
                             entitlement?.trialAvailable == true -> "Start your $proTrialDays-day free trial or use Hosting Credits."
                             else -> "Unlock leaks, splits, Vs You & written notes."
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         color = PokerColors.TextMuted,
                     )
                 }
             }
             if (!isPro) {
+                Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = onOpenPaywall,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1405),
+                        contentColor = PokerColors.OnGold,
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(36.dp)
                         .testTag("stats_unlock_pass_btn"),
                 ) {
                     Text(
@@ -1088,6 +1078,13 @@ private fun ProStatusBannerCard(
                         fontWeight = FontWeight.ExtraBold,
                     )
                 }
+            } else {
+                Spacer(Modifier.width(8.dp))
+                PokerStatusPill(
+                    text = "ACTIVE",
+                    tone = PokerPillTone.LIVE,
+                    leadingDot = true,
+                )
             }
         }
     }

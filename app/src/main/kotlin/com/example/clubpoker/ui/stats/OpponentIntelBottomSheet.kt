@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,19 +26,12 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NoteAlt
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -73,8 +67,15 @@ import com.example.clubpoker.data.formatStatsPct
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.proto.SeatView
 import com.example.clubpoker.ui.common.PokerAvatarBadge
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSecondaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -184,7 +185,8 @@ fun OpponentIntelBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -228,7 +230,7 @@ fun OpponentIntelBottomSheet(
                                 text = "HOST",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF1A1304),
+                                color = PokerColors.OnGold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(PokerColors.Gold)
@@ -243,7 +245,7 @@ fun OpponentIntelBottomSheet(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(PokerColors.SignalGood.copy(alpha = 0.16f))
-                                    .border(1.dp, PokerColors.SignalGood.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                                    .border(1.dp, PokerColors.BorderEmerald, RoundedCornerShape(5.dp))
                                     .padding(horizontal = 5.dp, vertical = 2.dp),
                             )
                         }
@@ -252,13 +254,13 @@ fun OpponentIntelBottomSheet(
                                 text = "CO-HOST",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (isTableHost) PokerColors.Gold else Color(0xFF1A1304),
+                                color = if (isTableHost) PokerColors.GoldBright else PokerColors.OnGold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(if (isTableHost) PokerColors.Gold.copy(alpha = 0.16f) else PokerColors.Gold)
                                     .then(
                                         if (isTableHost) {
-                                            Modifier.border(1.dp, PokerColors.Gold.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                                            Modifier.border(1.dp, PokerColors.BorderGold, RoundedCornerShape(5.dp))
                                         } else {
                                             Modifier
                                         },
@@ -272,8 +274,8 @@ fun OpponentIntelBottomSheet(
                     }
                     Text(
                         text = "Seat ${seat.seat + 1} • ${formatCompactNumber(seat.stack)} Play Chips",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PokerColors.Gold,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                        color = PokerColors.GoldBright,
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -337,9 +339,9 @@ fun OpponentIntelBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(PokerColors.DeepBg)
-                    .border(1.dp, PokerColors.SurfaceElevated, RoundedCornerShape(10.dp)),
+                    .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(12.dp)),
             ) {
                 tabLabels.forEachIndexed { idx, label ->
                     val isSelected = selectedTab == idx
@@ -347,22 +349,22 @@ fun OpponentIntelBottomSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clickable { selectedTab = idx }
-                            .padding(top = 9.dp),
+                            .padding(top = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
                             text = label,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) PokerColors.Gold else PokerColors.TextMuted,
+                            color = if (isSelected) PokerColors.GoldBright else PokerColors.TextMuted,
                             maxLines = 1,
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(2.dp)
-                                .background(if (isSelected) PokerColors.Gold else Color.Transparent),
+                                .height(2.5.dp)
+                                .background(if (isSelected) PokerColors.GoldBright else Color.Transparent),
                         )
                     }
                 }
@@ -380,20 +382,20 @@ fun OpponentIntelBottomSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) PokerColors.Gold else PokerColors.DeepBg)
+                                    .background(if (active) Color(0xFF193C2E) else PokerColors.DeepBg)
                                     .border(
-                                        1.dp,
-                                        if (active) PokerColors.Gold else PokerColors.SurfaceElevated,
-                                        RoundedCornerShape(999.dp),
+                                        width = if (active) 1.2.dp else 1.dp,
+                                        color = if (active) PokerColors.BorderGold else PokerColors.BorderSubtle,
+                                        shape = RoundedCornerShape(999.dp),
                                     )
                                     .clickable { selectedVariant = key }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                             ) {
                                 Text(
                                     text = label,
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) Color(0xFF1A1405) else PokerColors.TextPrimary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) PokerColors.GoldBright else PokerColors.TextMuted,
                                 )
                             }
                         }
@@ -409,31 +411,26 @@ fun OpponentIntelBottomSheet(
                             CircularProgressIndicator(color = PokerColors.Gold, modifier = Modifier.size(22.dp))
                         }
                     } else if (clubId == null) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                            border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+                        PokerSurfaceCard(
+                            cornerRadius = 12.dp,
+                            contentPadding = PaddingValues(12.dp),
                         ) {
                             Text(
                                 text = "Opponent HUD stats are scoped to Club tables. Your color tag and private notes still apply at every table.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PokerColors.TextMuted,
-                                modifier = Modifier.padding(12.dp),
                             )
                         }
                     } else if (statsSuppressed) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                            border = BorderStroke(1.dp, PokerColors.GoldSoft),
+                        PokerSurfaceCard(
+                            accentBorder = true,
+                            cornerRadius = 12.dp,
+                            contentPadding = PaddingValues(12.dp),
                         ) {
                             Text(
                                 text = "Opponent stats HUD is disabled for this table or club. Your private color tag and notes are still saved below.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PokerColors.TextMuted,
-                                modifier = Modifier.padding(12.dp),
                             )
                         }
                     } else {
@@ -845,42 +842,29 @@ fun OpponentIntelBottomSheet(
                                 minLines = 3,
                                 maxLines = 5,
                                 supportingText = {
-                                    Text("${noteTextDraft.length}/280", color = PokerColors.TextMuted)
+                                    Text(
+                                        text = "${noteTextDraft.length}/280",
+                                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                        color = PokerColors.TextMuted,
+                                    )
                                 },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = PokerColors.TextPrimary,
-                                    unfocusedTextColor = PokerColors.TextPrimary,
-                                    focusedBorderColor = PokerColors.Gold,
-                                    unfocusedBorderColor = PokerColors.SurfaceElevated,
-                                    cursorColor = PokerColors.Gold,
-                                ),
+                                colors = pokerOutlinedTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Button(
+                            PokerPrimaryButton(
+                                text = if (savingNote) "Saving..." else "Save Note",
                                 onClick = { persistNote(noteColorDraft, noteTextDraft) },
                                 enabled = !savingNote,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokerColors.Gold,
-                                    contentColor = Color(0xFF1A1405),
-                                ),
-                                shape = RoundedCornerShape(10.dp),
+                                loading = savingNote,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(if (savingNote) "Saving..." else "Save Note", fontWeight = FontWeight.Bold)
-                            }
+                            )
                         } else {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                                border = BorderStroke(1.dp, PokerColors.GoldSoft),
+                            PokerSurfaceCard(
+                                accentBorder = true,
+                                cornerRadius = 12.dp,
+                                contentPadding = PaddingValues(12.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -899,7 +883,7 @@ fun OpponentIntelBottomSheet(
                                         color = PokerColors.TextMuted,
                                     )
                                     TextButton(onClick = onOpenPaywall) {
-                                        Text("Upgrade to Pro", color = PokerColors.Gold, fontWeight = FontWeight.Bold)
+                                        Text("Upgrade to Pro", color = PokerColors.GoldBright, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -910,7 +894,7 @@ fun OpponentIntelBottomSheet(
 
             // Embedded Host Manage Seat controls when caller canManage
             if (canManage) {
-                HorizontalDivider(color = PokerColors.SurfaceElevated)
+                PokerHairlineDivider()
                 Text(
                     text = "HOST & FLOOR CONTROLS",
                     style = MaterialTheme.typography.labelSmall,
@@ -919,48 +903,27 @@ fun OpponentIntelBottomSheet(
                     letterSpacing = 0.8.sp,
                 )
                 if (canManageCoHosts) {
-                    OutlinedButton(
+                    PokerSecondaryButton(
+                        text = if (isCoHost) "Remove Co-Host" else "Make Co-Host",
                         onClick = onToggleCoHost,
                         enabled = !coHostBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = if (isCoHost) "Remove Co-Host" else "Make Co-Host",
-                            color = PokerColors.Gold,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                        loading = coHostBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                Button(
+                PokerPrimaryButton(
+                    text = "Kick from Seat (Allow Rejoin)",
                     onClick = onRequestKick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.CrimsonFold,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Text("Kick from Seat (Allow Rejoin)", fontWeight = FontWeight.Bold)
-                }
-                Row(
+                    containerColor = PokerColors.CrimsonFold,
+                    contentColor = Color.White,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onForceSitOut,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("Force Sit Out", color = PokerColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                }
+                )
+                PokerSecondaryButton(
+                    text = "Force Sit Out",
+                    onClick = onForceSitOut,
+                    accentColor = PokerColors.TextPrimary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Text(

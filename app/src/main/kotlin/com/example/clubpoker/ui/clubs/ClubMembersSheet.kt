@@ -1,6 +1,7 @@
 package com.example.clubpoker.ui.clubs
 
 import com.example.clubpoker.data.userFriendlyMessage
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,14 +9,18 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -27,11 +32,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -56,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.clubpoker.data.ApiHttpException
@@ -64,6 +68,12 @@ import com.example.clubpoker.data.ClubSummary
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.PokerAvatarBadge
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -84,6 +94,7 @@ fun ClubMembersSheet(
     var loading by remember { mutableStateOf(true) }
     var members by remember { mutableStateOf<List<ClubMemberItem>>(emptyList()) }
     var pendingRequests by remember { mutableStateOf<List<ClubMemberItem>>(emptyList()) }
+    var searchQuery by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var busyUserId by remember { mutableStateOf<Long?>(null) }
     var removeTarget by remember { mutableStateOf<ClubMemberItem?>(null) }
@@ -114,10 +125,24 @@ fun ClubMembersSheet(
         onPendingCountChanged(pendingRequests.size)
     }
 
+    val filteredQuery = searchQuery.trim()
+    val filteredPending = remember(pendingRequests, filteredQuery) {
+        if (filteredQuery.isEmpty()) pendingRequests
+        else pendingRequests.filter { it.nickname.contains(filteredQuery, ignoreCase = true) }
+    }
+    val filteredMembers = remember(members, filteredQuery) {
+        if (filteredQuery.isEmpty()) members
+        else members.filter { it.nickname.contains(filteredQuery, ignoreCase = true) }
+    }
+
     val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (embedded) Modifier
+                    else Modifier.imePadding().navigationBarsPadding(),
+                )
                 .padding(horizontal = if (embedded) 16.dp else 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -132,23 +157,62 @@ fun ClubMembersSheet(
                             text = "${club.name} — Members",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            color = PokerColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = "${members.size} active • ${pendingRequests.size} pending",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.tabularNumbers(),
                             color = PokerColors.TextMuted,
                         )
                     }
-                    IconButton(onClick = { loadRoster() }, enabled = !loading) {
+                    IconButton(
+                        onClick = { loadRoster() },
+                        enabled = !loading,
+                        modifier = Modifier.size(44.dp),
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PokerColors.Gold)
                     }
                 }
             }
 
+            if (members.size + pendingRequests.size > 5) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search members…") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = PokerColors.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    tint = PokerColors.TextMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = pokerOutlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             if (errorMessage != null) {
                 Text(
                     text = errorMessage.orEmpty(),
-                    color = Color(0xFFFFB4AB),
+                    color = PokerColors.ErrorTint,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -167,48 +231,62 @@ fun ClubMembersSheet(
                     modifier = if (embedded) {
                         Modifier.fillMaxWidth().weight(1f)
                     } else {
-                        Modifier.fillMaxWidth().heightIn(max = 440.dp)
+                        Modifier.fillMaxWidth().heightIn(max = 460.dp)
                     },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (pendingRequests.isNotEmpty()) {
+                    if (filteredPending.isNotEmpty()) {
                         item {
-                            Text(
-                                text = "Pending Join Requests (${pendingRequests.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = PokerColors.Gold,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Pending Join Requests",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PokerColors.GoldBright,
+                                )
+                                PokerStatusPill(text = filteredPending.size.toString(), tone = PokerPillTone.GOLD)
+                            }
                         }
-                        items(pendingRequests, key = { "pending_${it.userId}" }) { req ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceElevated),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, PokerColors.GoldSoft, RoundedCornerShape(12.dp)),
+                        items(filteredPending, key = { "pending_${it.userId}" }) { req ->
+                            PokerSurfaceCard(
+                                accentBorder = true,
+                                cornerRadius = 14.dp,
+                                contentPadding = PaddingValues(12.dp),
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = req.nickname,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = PokerColors.TextPrimary,
+                                    Row(
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        PokerAvatarBadge(
+                                            avatarId = req.avatarId,
+                                            displayName = req.nickname,
+                                            size = 38.dp,
                                         )
-                                        Text(
-                                            text = "Pending approval",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = PokerColors.TextMuted,
-                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = req.nickname,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = PokerColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            PokerStatusPill(text = "Pending", tone = PokerPillTone.INFO)
+                                        }
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Button(
                                             onClick = {
                                                 scope.launch {
@@ -222,10 +300,12 @@ fun ClubMembersSheet(
                                             enabled = busyUserId == null,
                                             colors = ButtonDefaults.buttonColors(containerColor = PokerColors.EmeraldAction),
                                             shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.heightIn(min = 44.dp),
                                         ) {
                                             Icon(Icons.Default.Check, contentDescription = "Approve", modifier = Modifier.size(16.dp), tint = Color.White)
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Approve", color = Color.White)
+                                            Text("Approve", color = Color.White, fontWeight = FontWeight.Bold)
                                         }
                                         OutlinedButton(
                                             onClick = {
@@ -239,8 +319,13 @@ fun ClubMembersSheet(
                                             },
                                             enabled = busyUserId == null,
                                             shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.65f)),
+                                            contentPadding = PaddingValues(0.dp),
+                                            modifier = Modifier
+                                                .widthIn(min = 44.dp)
+                                                .heightIn(min = 44.dp),
                                         ) {
-                                            Icon(Icons.Default.Close, contentDescription = "Reject", modifier = Modifier.size(16.dp), tint = PokerColors.CrimsonFold)
+                                            Icon(Icons.Default.Close, contentDescription = "Reject", modifier = Modifier.size(18.dp), tint = PokerColors.SignalPoor)
                                         }
                                     }
                                 }
@@ -259,24 +344,20 @@ fun ClubMembersSheet(
                         )
                     val selfNickLocked = selfMember.nicknameLocked && !club.isOwner && !club.isManager
                     item(key = "self_nickname_card") {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceElevated),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        PokerSurfaceCard(
+                            accentBorder = true,
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 PokerAvatarBadge(
                                     avatarId = selfMember.avatarId ?: session.avatarId,
                                     displayName = selfMember.nickname,
-                                    size = 38.dp,
+                                    size = 40.dp,
                                     borderColor = PokerColors.Gold,
                                     borderWidth = 1.5.dp,
                                 )
@@ -291,6 +372,8 @@ fun ClubMembersSheet(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = PokerColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = if (selfNickLocked) {
@@ -301,46 +384,34 @@ fun ClubMembersSheet(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (selfNickLocked) PokerColors.TextMuted else PokerColors.Gold.copy(alpha = 0.85f),
                                         fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 if (selfNickLocked) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(PokerColors.SurfaceDark)
-                                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked",
-                                            tint = PokerColors.TextMuted,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                        Text(
-                                            text = "Locked",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = PokerColors.TextMuted,
-                                        )
-                                    }
+                                    PokerStatusPill(
+                                        text = "Locked",
+                                        tone = PokerPillTone.NEUTRAL,
+                                        icon = Icons.Default.Lock,
+                                    )
                                 } else {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .heightIn(min = 38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(PokerColors.GoldSoft)
-                                            .border(1.dp, PokerColors.Gold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                            .border(1.dp, PokerColors.BorderGold, RoundedCornerShape(10.dp))
                                             .clickable(enabled = busyUserId == null) {
                                                 nicknameEditTarget = selfMember
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             text = "Edit",
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = PokerColors.Gold,
+                                            color = PokerColors.GoldBright,
                                         )
                                     }
                                 }
@@ -349,15 +420,21 @@ fun ClubMembersSheet(
                     }
 
                     item {
-                        Text(
-                            text = "Active Members (${members.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = PokerColors.TextPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Active Members",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PokerColors.TextPrimary,
+                            )
+                            PokerStatusPill(text = filteredMembers.size.toString(), tone = PokerPillTone.NEUTRAL)
+                        }
                     }
 
-                    items(members, key = { "member_${it.userId}" }) { member ->
+                    items(filteredMembers, key = { "member_${it.userId}" }) { member ->
                         val isSelf = member.userId == session.userId
                         val isTargetOwner = member.role.equals("Owner", ignoreCase = true)
                         val isTargetManager = member.role.equals("Manager", ignoreCase = true)
@@ -370,72 +447,47 @@ fun ClubMembersSheet(
                             !isTargetOwner &&
                             (club.isOwner || (club.isManager && !isTargetManager))
 
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceElevated),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                        PokerSurfaceCard(
+                            accentBorder = isTargetOwner,
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 PokerAvatarBadge(
                                     avatarId = member.avatarId,
                                     displayName = member.nickname,
-                                    size = 34.dp,
+                                    size = 38.dp,
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = member.nickname,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PokerColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(
-                                            text = member.nickname,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = PokerColors.TextPrimary,
+                                        PokerStatusPill(
+                                            text = member.role,
+                                            tone = when {
+                                                isTargetOwner -> PokerPillTone.GOLD
+                                                isTargetManager -> PokerPillTone.LIVE
+                                                else -> PokerPillTone.NEUTRAL
+                                            },
                                         )
                                         if (isSelf) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(PokerColors.Gold.copy(alpha = 0.16f))
-                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                                            ) {
-                                                Text(
-                                                    text = "You",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontSize = 10.sp,
-                                                    color = PokerColors.Gold,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(
-                                                    when {
-                                                        isTargetOwner -> PokerColors.GoldSoft
-                                                        isTargetManager -> Color(0x331D8A5E)
-                                                        else -> PokerColors.SurfaceDark
-                                                    },
-                                                )
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = member.role,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = when {
-                                                    isTargetOwner -> PokerColors.Gold
-                                                    isTargetManager -> PokerColors.SignalGood
-                                                    else -> PokerColors.TextMuted
-                                                },
-                                                fontWeight = FontWeight.Bold,
-                                            )
+                                            PokerStatusPill(text = "You", tone = PokerPillTone.INFO)
                                         }
                                     }
                                 }
@@ -444,7 +496,7 @@ fun ClubMembersSheet(
                                     IconButton(
                                         onClick = { nicknameEditTarget = member },
                                         enabled = busyUserId == null,
-                                        modifier = Modifier.size(34.dp),
+                                        modifier = Modifier.size(44.dp),
                                     ) {
                                         Icon(
                                             Icons.Default.Edit,
@@ -458,23 +510,26 @@ fun ClubMembersSheet(
                                 if (canChangeRole) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isTargetManager) Color(0xFF1E2D26) else PokerColors.GoldSoft)
+                                            .heightIn(min = 38.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(if (isTargetManager) PokerColors.DeepBg else PokerColors.GoldSoft)
                                             .border(
                                                 width = 1.dp,
-                                                color = if (isTargetManager) PokerColors.TextMuted.copy(alpha = 0.35f) else PokerColors.Gold.copy(alpha = 0.65f),
-                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isTargetManager) PokerColors.BorderSubtle else PokerColors.BorderGold,
+                                                shape = RoundedCornerShape(9.dp),
                                             )
                                             .clickable(enabled = busyUserId == null) {
                                                 roleChangeTarget = member
                                             }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             text = if (isTargetManager) "Revoke Mgr" else "Make Mgr",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isTargetManager) PokerColors.TextMuted else PokerColors.Gold,
+                                            color = if (isTargetManager) PokerColors.TextMuted else PokerColors.GoldBright,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
@@ -483,11 +538,13 @@ fun ClubMembersSheet(
                                     IconButton(
                                         onClick = { removeTarget = member },
                                         enabled = busyUserId == null,
+                                        modifier = Modifier.size(44.dp),
                                     ) {
                                         Icon(
                                             Icons.Default.PersonRemove,
                                             contentDescription = "Remove member",
-                                            tint = PokerColors.CrimsonFold,
+                                            tint = PokerColors.SignalPoor,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
@@ -507,7 +564,8 @@ fun ClubMembersSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            containerColor = PokerColors.SurfaceDark,
+            containerColor = PokerColors.SheetBg,
+            dragHandle = { PokerSheetDragHandle() },
         ) {
             content()
         }
@@ -642,11 +700,12 @@ private fun EditClubNicknameDialog(
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
         title = {
             Text(
                 text = if (isSelf) "Edit Club Nickname" else "Rename ${target.nickname}",
                 fontWeight = FontWeight.Bold,
+                color = PokerColors.TextPrimary,
             )
         },
         text = {
@@ -667,6 +726,7 @@ private fun EditClubNicknameDialog(
                     },
                     enabled = !saving,
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     label = { Text("Club Nickname") },
                     supportingText = {
                         Text(
@@ -675,18 +735,11 @@ private fun EditClubNicknameDialog(
                             } else {
                                 "${trimmed.length}/24 • Unique in ${club.name}"
                             },
-                            color = if (trimmed.length < 2) Color(0xFFFF8A80) else PokerColors.TextMuted,
+                            color = if (trimmed.length < 2) PokerColors.ErrorTint else PokerColors.TextMuted,
                         )
                     },
                     isError = trimmed.length < 2,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PokerColors.Gold,
-                        unfocusedBorderColor = PokerColors.TextMuted.copy(alpha = 0.4f),
-                        focusedLabelColor = PokerColors.Gold,
-                        unfocusedLabelColor = PokerColors.TextMuted,
-                        focusedTextColor = PokerColors.TextPrimary,
-                        unfocusedTextColor = PokerColors.TextPrimary,
-                    ),
+                    colors = pokerOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (isSelf && session.displayName.isNotBlank() && !session.displayName.equals(trimmed, ignoreCase = true)) {

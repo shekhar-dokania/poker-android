@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,8 +22,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -50,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerStatusPill
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -146,8 +151,8 @@ fun QuickSeatLookupOverlay(
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF12362B),
-                        Color(0xFF091B15),
+                        PokerColors.FeltCenter.copy(alpha = 0.82f),
+                        PokerColors.SheetBg,
                         Color(0xFF040B09),
                     ),
                 ),
@@ -160,7 +165,8 @@ fun QuickSeatLookupOverlay(
             fontSize = 110.sp,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 18.dp, top = 72.dp),
+                .statusBarsPadding()
+                .padding(start = 18.dp, top = 48.dp),
         )
         Text(
             text = "♦",
@@ -168,34 +174,27 @@ fun QuickSeatLookupOverlay(
             fontSize = 96.sp,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = 110.dp),
+                .navigationBarsPadding()
+                .padding(end = 24.dp, bottom = 84.dp),
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 48.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Spacer(modifier = Modifier.weight(1f))
 
             // Game & stakes badge
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(PokerColors.Gold.copy(alpha = 0.14f))
-                    .border(1.dp, PokerColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = gameSummary,
-                    color = PokerColors.Gold,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
-                )
-            }
+            PokerStatusPill(
+                text = gameSummary,
+                tone = PokerPillTone.GOLD,
+                leadingDot = true,
+            )
 
             Spacer(modifier = Modifier.height(34.dp))
 
@@ -387,10 +386,11 @@ fun QuickSeatLookupOverlay(
             OutlinedButton(
                 onClick = onCancel,
                 shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, PokerColors.BorderSubtle),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = PokerColors.TextMuted),
                 modifier = Modifier
-                    .width(148.dp)
-                    .height(42.dp),
+                    .width(156.dp)
+                    .heightIn(min = 48.dp),
             ) {
                 Text(
                     text = "Cancel",

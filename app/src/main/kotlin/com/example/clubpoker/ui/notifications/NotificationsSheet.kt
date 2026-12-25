@@ -102,8 +102,16 @@ import com.example.clubpoker.notifications.ClubPokerPushManager
 import com.example.clubpoker.data.ScreenDataCache
 import com.example.clubpoker.data.ScreenDataCacheStore
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -366,14 +374,15 @@ fun NotificationsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics { testTagsAsResourceId = true }
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(horizontal = 18.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -386,6 +395,8 @@ fun NotificationsSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = PokerColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (!showingPrefs && notifications.any { !it.isRead && !it.isUnresolvedAction }) {
@@ -402,12 +413,17 @@ fun NotificationsSheet(
                                     }
                             }
                         },
-                        modifier = Modifier.testTag("notif_mark_all_read_btn"),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("notif_mark_all_read_btn"),
                     ) {
-                        Text("Mark all read", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold)
+                        Text("Mark all read", color = PokerColors.Gold, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
-                IconButton(onClick = { showingPrefs = !showingPrefs }) {
+                IconButton(
+                    onClick = { showingPrefs = !showingPrefs },
+                    modifier = Modifier.size(48.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = if (showingPrefs) "Back to feed" else "Notification settings",
@@ -435,28 +451,27 @@ fun NotificationsSheet(
                             NotificationTrayFilter.ACTION_NEEDED -> "notif_chip_action"
                             NotificationTrayFilter.UNREAD -> "notif_chip_unread"
                         }
+                        val isSelected = selectedFilter == filter
                         FilterChip(
-                            selected = selectedFilter == filter,
+                            selected = isSelected,
                             onClick = { selectedFilter = filter },
-                            label = { Text(label, fontSize = 12.sp) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            },
                             modifier = Modifier.testTag(chipTag),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = if (filter == NotificationTrayFilter.ACTION_NEEDED) {
-                                    PokerColors.Gold.copy(alpha = 0.24f)
-                                } else {
-                                    PokerColors.EmeraldAction.copy(alpha = 0.35f)
-                                },
-                                selectedLabelColor = if (filter == NotificationTrayFilter.ACTION_NEEDED) {
-                                    PokerColors.Gold
-                                } else {
-                                    PokerColors.SignalGood
-                                },
-                                labelColor = PokerColors.TextMuted,
-                            ),
+                            colors = pokerFilterChipColors(),
+                            border = pokerFilterChipBorder(isSelected),
                         )
                     }
                 }
             }
+
+            PokerHairlineDivider(color = PokerColors.BorderSubtle)
 
             TopMessageBanner(
                 message = statusMessage,
@@ -513,12 +528,12 @@ fun NotificationsSheet(
                     )
 
                     if (clubs.isNotEmpty()) {
-                        HorizontalDivider(color = PokerColors.SurfaceElevated)
+                        PokerHairlineDivider(color = PokerColors.BorderSubtle)
                         Text(
                             text = "Mute Specific Clubs",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = PokerColors.Gold,
+                            color = PokerColors.GoldBright,
                         )
                         clubs.forEach { c ->
                             val isMuted = c.clubId in prefs.mutedClubIds
@@ -548,21 +563,55 @@ fun NotificationsSheet(
                     DelayedLoadingSpinner(visible = true)
                 }
             } else if (filteredNotifications.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 36.dp),
-                    contentAlignment = Alignment.Center,
+                PokerSurfaceCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 28.dp),
+                    modifier = Modifier.padding(vertical = 8.dp),
                 ) {
-                    Text(
-                        text = when (selectedFilter) {
-                            NotificationTrayFilter.ALL -> "No notifications yet."
-                            NotificationTrayFilter.ACTION_NEEDED -> "No pending actions right now."
-                            NotificationTrayFilter.UNREAD -> "You're all caught up!"
-                        },
-                        color = PokerColors.TextMuted,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(PokerColors.Gold.copy(alpha = 0.14f))
+                                .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (selectedFilter == NotificationTrayFilter.ALL) {
+                                    Icons.Default.Notifications
+                                } else {
+                                    Icons.Default.NotificationsActive
+                                },
+                                contentDescription = null,
+                                tint = PokerColors.Gold,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Text(
+                            text = when (selectedFilter) {
+                                NotificationTrayFilter.ALL -> "No notifications yet."
+                                NotificationTrayFilter.ACTION_NEEDED -> "No pending actions right now."
+                                NotificationTrayFilter.UNREAD -> "You're all caught up!"
+                            },
+                            color = PokerColors.TextPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = when (selectedFilter) {
+                                NotificationTrayFilter.ALL -> "Game invites, club requests, and ledger summaries will appear here."
+                                NotificationTrayFilter.ACTION_NEEDED -> "Requests awaiting your approval will be pinned at the top."
+                                NotificationTrayFilter.UNREAD -> "Check back anytime for new club and table activity."
+                            },
+                            color = PokerColors.TextMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
@@ -573,14 +622,23 @@ fun NotificationsSheet(
                 ) {
                     if (pinnedActionItems.isNotEmpty()) {
                         item(key = "section_action_needed") {
-                            Text(
-                                text = "ACTION NEEDED (${pinnedActionItems.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PokerColors.Gold,
-                                letterSpacing = 0.8.sp,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
-                            )
+                            ) {
+                                Text(
+                                    text = "ACTION NEEDED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PokerColors.GoldBright,
+                                    letterSpacing = 0.8.sp,
+                                )
+                                PokerStatusPill(
+                                    text = pinnedActionItems.size.toString(),
+                                    tone = PokerPillTone.GOLD,
+                                )
+                            }
                         }
                         items(pinnedActionItems, key = { "action_${it.notificationId}" }) { item ->
                             NotificationRowCard(
@@ -674,46 +732,61 @@ private fun NotificationRowCard(
             )
     val bgColor = when {
         isActionPinned -> Color(0xFF211C0D)
-        !item.isRead -> Color(0xFF153429)
-        else -> PokerColors.SurfaceElevated.copy(alpha = 0.72f)
+        !item.isRead -> Color(0xFF132D24)
+        else -> PokerColors.CardGradientBottom
     }
     val borderColor = when {
-        isActionPinned -> PokerColors.Gold.copy(alpha = 0.85f)
-        !item.isRead -> PokerColors.Gold.copy(alpha = 0.45f)
-        else -> Color.Transparent
+        isActionPinned -> PokerColors.BorderGold
+        !item.isRead -> PokerColors.BorderEmerald
+        else -> PokerColors.BorderSubtle
     }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = bgColor),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .border(
                 width = if (isActionPinned) 1.5.dp else 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
             )
             .clickable(onClick = onOpen),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Icon(
-                    imageVector = iconForNotificationKind(item.kind),
-                    contentDescription = null,
-                    tint = if (isActionPinned) Color(0xFFFBBF24) else PokerColors.Gold,
+                Box(
                     modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(20.dp),
-                )
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isActionPinned) PokerColors.Gold.copy(alpha = 0.16f)
+                            else PokerColors.SurfaceElevated,
+                        )
+                        .border(
+                            1.dp,
+                            if (isActionPinned) PokerColors.BorderGold else PokerColors.BorderSubtle,
+                            CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = iconForNotificationKind(item.kind),
+                        contentDescription = null,
+                        tint = if (isActionPinned) PokerColors.SignalFair else PokerColors.Gold,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -723,7 +796,7 @@ private fun NotificationRowCard(
                         Text(
                             text = item.title,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = if (!item.isRead) FontWeight.Bold else FontWeight.SemiBold,
                             color = PokerColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -731,16 +804,25 @@ private fun NotificationRowCard(
                         )
                         Text(
                             text = formatRelativeSecs(item.createdAtSecs),
-                            fontSize = 11.sp,
-                            color = PokerColors.TextMuted,
+                            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                            color = if (!item.isRead) PokerColors.TextPrimary.copy(alpha = 0.78f) else PokerColors.TextMuted,
                         )
                         if (!item.isRead) {
+                            val dotColor = if (isActionPinned) PokerColors.SignalFair else PokerColors.GoldBright
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(if (isActionPinned) Color(0xFFFBBF24) else PokerColors.Gold),
-                            )
+                                    .background(dotColor.copy(alpha = 0.28f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                            }
                         }
                     }
                     Text(
@@ -751,21 +833,15 @@ private fun NotificationRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (!item.resolutionLabel.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(PokerColors.DeepBg.copy(alpha = 0.8f))
-                                .border(1.dp, PokerColors.TextMuted.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = item.resolutionLabel,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PokerColors.TextMuted,
-                            )
-                        }
+                        PokerStatusPill(
+                            text = item.resolutionLabel,
+                            tone = if (item.resolutionLabel.equals("Approved", ignoreCase = true)) {
+                                PokerPillTone.LIVE
+                            } else {
+                                PokerPillTone.NEUTRAL
+                            },
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                     }
                 }
             }
@@ -774,7 +850,7 @@ private fun NotificationRowCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 30.dp),
+                        .padding(start = 44.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -785,11 +861,11 @@ private fun NotificationRowCard(
                             containerColor = PokerColors.EmeraldAction,
                             contentColor = Color.White,
                         ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp),
+                            .heightIn(min = 42.dp),
                     ) {
                         if (isBusy) {
                             CircularProgressIndicator(
@@ -798,24 +874,24 @@ private fun NotificationRowCard(
                                 modifier = Modifier.size(14.dp),
                             )
                         } else {
-                            Text("Approve", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Approve", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     OutlinedButton(
                         onClick = onReject,
                         enabled = !isBusy,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, PokerColors.CrimsonFold.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp),
+                            .heightIn(min = 42.dp),
                     ) {
                         Text(
                             "Reject",
-                            fontSize = 12.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFFB4AB),
+                            color = PokerColors.ErrorTint,
                         )
                     }
                 }
@@ -833,8 +909,8 @@ private fun PushPermissionStatusCard(
     val container = if (enabled) PokerColors.EmeraldAction.copy(alpha = 0.16f) else Color(0xFF211C0D)
     Card(
         colors = CardDefaults.cardColors(containerColor = container),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (enabled) PokerColors.BorderEmerald else PokerColors.BorderGold),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("notif_push_status_card"),
@@ -842,8 +918,8 @@ private fun PushPermissionStatusCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -856,7 +932,7 @@ private fun PushPermissionStatusCard(
                     tint = accent,
                     modifier = Modifier.size(20.dp),
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -867,20 +943,10 @@ private fun PushPermissionStatusCard(
                             fontWeight = FontWeight.SemiBold,
                             color = PokerColors.TextPrimary,
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(accent.copy(alpha = 0.18f))
-                                .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 7.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                text = if (enabled) "On" else "Off",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = accent,
-                            )
-                        }
+                        PokerStatusPill(
+                            text = if (enabled) "On" else "Off",
+                            tone = if (enabled) PokerPillTone.LIVE else PokerPillTone.GOLD,
+                        )
                     }
                     Text(
                         text = if (enabled) {
@@ -896,15 +962,15 @@ private fun PushPermissionStatusCard(
             OutlinedButton(
                 onClick = onManageSettings,
                 border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .height(34.dp)
+                    .heightIn(min = 42.dp)
                     .testTag("notif_manage_settings_btn"),
             ) {
                 Text(
                     text = "Manage in Settings",
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = accent,
                 )
@@ -955,8 +1021,11 @@ private fun PrefToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(PokerColors.SurfaceElevated)
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(PokerColors.CardGradientBottom)
+            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(14.dp))
+            .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,11 +34,8 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,8 +71,13 @@ import com.example.clubpoker.data.TableLedgerPlayerRow
 import com.example.clubpoker.data.TableLedgerResponse
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.ui.common.DelayedLoadingSpinner
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 
@@ -148,7 +152,7 @@ fun TableLedgerScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PokerColors.SurfaceDark,
+                    containerColor = PokerColors.SheetBg,
                     titleContentColor = PokerColors.TextPrimary,
                 ),
                 navigationIcon = {
@@ -172,9 +176,11 @@ fun TableLedgerScreen(
                         val info = ledger
                         if (info != null) {
                             Text(
-                                text = "${info.variant.uppercase()} • ${info.smallBlind}/${info.bigBlind}",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${info.variant.uppercase()} • ${info.smallBlind}/${info.bigBlind} • Play Chips",
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                 color = PokerColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -218,9 +224,11 @@ fun TableLedgerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            PokerHairlineDivider()
             if (statusMessage != null) {
                 TopMessageBanner(
                     message = statusMessage,
@@ -257,15 +265,11 @@ fun TableLedgerScreen(
                     DelayedLoadingSpinner(visible = true)
                 }
             } else if (errorMessage != null && ledger == null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                PokerSurfaceCard(
+                    cornerRadius = 14.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(errorMessage.orEmpty(), color = PokerColors.SignalPoor)
                         TextButton(onClick = { loadLedger() }) {
                             Text("Retry", color = PokerColors.Gold)
@@ -275,10 +279,10 @@ fun TableLedgerScreen(
             } else {
                 val data = ledger
                 if (data != null) {
-                    val statusColor = when (data.status.lowercase()) {
-                        "running" -> PokerColors.SignalGood
-                        "terminating" -> PokerColors.Gold
-                        else -> PokerColors.SignalPoor
+                    val statusTone = when (data.status.lowercase()) {
+                        "running" -> PokerPillTone.LIVE
+                        "terminating" -> PokerPillTone.GOLD
+                        else -> PokerPillTone.DANGER
                     }
                     val statusLabel = when (data.status.lowercase()) {
                         "running" -> "RUNNING • LIVE"
@@ -295,19 +299,11 @@ fun TableLedgerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(statusColor.copy(alpha = 0.18f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = statusLabel,
-                                    color = statusColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                            PokerStatusPill(
+                                text = statusLabel,
+                                tone = statusTone,
+                                leadingDot = data.status.equals("running", ignoreCase = true),
+                            )
                             if (data.createdAtMs > 0L) {
                                 val endMs = data.terminatedAtMs ?: System.currentTimeMillis()
                                 val diffSec = ((endMs - data.createdAtMs) / 1000L).coerceAtLeast(0L)
@@ -316,6 +312,7 @@ fun TableLedgerScreen(
                                 val durLabel = if (hours > 0L) "${hours}h ${mins}m" else "${mins.coerceAtLeast(1L)}m"
                                 Text(
                                     text = durLabel,
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                     color = PokerColors.TextMuted,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -393,10 +390,9 @@ fun TableLedgerScreen(
                                 }
                             }
                             if (data.clubId != null) {
-                                Text(
+                                PokerStatusPill(
                                     text = data.clubName?.takeIf { it.isNotBlank() } ?: "Club",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = PokerColors.Gold,
+                                    tone = PokerPillTone.GOLD,
                                 )
                             }
                         }
@@ -429,21 +425,19 @@ fun TableLedgerScreen(
 
                     // Summary KPI card
                     if (data.showSummaryTotals) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                        PokerSurfaceCard(
+                            accentBorder = true,
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(14.dp),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 LedgerStat("Players", data.rows.size.toString())
-                                LedgerStat("Total Buy-In", data.totalBuyIn.toString())
+                                LedgerStat("Chips In", data.totalBuyIn.toString())
                                 LedgerStat(
-                                    if (data.status.equals("Terminated", ignoreCase = true)) "Total Out" else "Total Stack",
+                                    if (data.status.equals("Terminated", ignoreCase = true)) "Chips Out" else "Total Stack",
                                     data.totalChipsOut.toString(),
                                 )
                                 val poolChips = data.totalClubPoolChips ?: 0L
@@ -455,23 +449,21 @@ fun TableLedgerScreen(
                     }
 
                     if (data.rows.isEmpty()) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                        PokerSurfaceCard(
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(16.dp),
                         ) {
                             Text(
-                                text = "No players have bought into this table yet.",
+                                text = "No players have joined this table with Play Chips yet.",
                                 color = PokerColors.TextMuted,
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(16.dp),
                             )
                         }
                     } else {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        PokerSurfaceCard(
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.weight(1f),
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Row(
@@ -481,21 +473,34 @@ fun TableLedgerScreen(
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     HeaderCell("Player", weight = 1.6f, alignEnd = false)
-                                    HeaderCell("Buy-In", weight = 1.0f, alignEnd = true)
+                                    HeaderCell("Chips In", weight = 1.0f, alignEnd = true)
                                     HeaderCell(
-                                        if (data.status.equals("Terminated", ignoreCase = true)) "Out" else "Stack",
+                                        if (data.status.equals("Terminated", ignoreCase = true)) "Chips Out" else "Stack",
                                         weight = 1.0f,
                                         alignEnd = true,
                                     )
-                                    HeaderCell("Net", weight = 1.05f, alignEnd = true)
+                                    HeaderCell("Net Delta", weight = 1.05f, alignEnd = true)
                                 }
-                                HorizontalDivider(color = Color(0x22FFFFFF))
+                                PokerHairlineDivider()
                                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                                     items(data.rows, key = { it.userId }) { row ->
-                                        TableLedgerRowItem(row)
-                                        HorizontalDivider(color = Color(0x14FFFFFF))
+                                        TableLedgerRowItem(
+                                            row = row,
+                                            isHost = data.ownerId != null && row.userId == data.ownerId,
+                                        )
+                                        PokerHairlineDivider(color = PokerColors.BorderSubtle.copy(alpha = 0.55f))
                                     }
-                                    item { Spacer(modifier = Modifier.height(12.dp)) }
+                                    item {
+                                        Text(
+                                            text = "Play Chips • No Cash Value",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PokerColors.TextMuted.copy(alpha = 0.72f),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -514,18 +519,14 @@ private fun AwardsNightSection(
     sharing: Boolean,
     onShareAwards: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.2.dp, PokerColors.Gold.copy(alpha = 0.72f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ledger_awards_section"),
+    PokerSurfaceCard(
+        accentBorder = true,
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier.testTag("ledger_awards_section"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -543,11 +544,12 @@ private fun AwardsNightSection(
                             text = "Awards Night",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = PokerColors.Gold,
+                            color = PokerColors.GoldBright,
                         )
                         if (awardsResponse.totalHands > 0) {
                             Text(
                                 text = "${awardsResponse.totalHands} hands • Play Chips",
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                 fontSize = 10.sp,
                                 color = PokerColors.TextMuted,
                             )
@@ -558,7 +560,7 @@ private fun AwardsNightSection(
                     onClick = onShareAwards,
                     enabled = !sharing,
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.75f)),
+                    border = BorderStroke(1.dp, PokerColors.BorderGold),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
                         .height(30.dp)
@@ -581,7 +583,7 @@ private fun AwardsNightSection(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Share Awards",
-                        color = PokerColors.Gold,
+                        color = PokerColors.GoldBright,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -610,6 +612,7 @@ private fun AwardBadgeCard(award: TableAwardItem, index: Int) {
             .width(156.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(PokerColors.SurfaceElevated)
+            .border(1.dp, PokerColors.BorderSubtle, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -663,7 +666,7 @@ private fun LedgerStat(label: String, value: String) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = PokerColors.TextMuted)
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.tabularNumbers(),
             fontWeight = FontWeight.Bold,
             color = PokerColors.TextPrimary,
         )
@@ -676,14 +679,18 @@ private fun RowScope.HeaderCell(text: String, weight: Float, alignEnd: Boolean) 
         text = text,
         modifier = Modifier.weight(weight),
         style = MaterialTheme.typography.labelSmall,
-        color = PokerColors.Gold,
+        color = PokerColors.GoldBright,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
     )
 }
 
 @Composable
-private fun TableLedgerRowItem(row: TableLedgerPlayerRow) {
+private fun TableLedgerRowItem(
+    row: TableLedgerPlayerRow,
+    isHost: Boolean = false,
+) {
     val netColor = when {
         row.netDelta > 0 -> PokerColors.SignalGood
         row.netDelta < 0 -> PokerColors.SignalPoor
@@ -710,18 +717,31 @@ private fun TableLedgerRowItem(row: TableLedgerPlayerRow) {
                         .background(PokerColors.SignalGood),
                 )
             }
-            Column {
-                Text(
-                    text = row.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PokerColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = row.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PokerColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isHost) {
+                        PokerStatusPill(
+                            text = "HOST",
+                            tone = PokerPillTone.GOLD,
+                        )
+                    }
+                }
                 if (row.handsPlayed > 0) {
                     Text(
                         text = "${row.handsPlayed} hands",
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         fontSize = 10.sp,
                         color = PokerColors.TextMuted,
                     )
@@ -731,21 +751,21 @@ private fun TableLedgerRowItem(row: TableLedgerPlayerRow) {
         Text(
             text = row.chipsIn.toString(),
             modifier = Modifier.weight(1.0f),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
             color = PokerColors.TextMuted,
             textAlign = TextAlign.End,
         )
         Text(
             text = row.chipsOut.toString(),
             modifier = Modifier.weight(1.0f),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
             color = PokerColors.TextPrimary,
             textAlign = TextAlign.End,
         )
         Text(
             text = netText,
             modifier = Modifier.weight(1.05f),
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
             fontWeight = FontWeight.Bold,
             color = netColor,
             textAlign = TextAlign.End,

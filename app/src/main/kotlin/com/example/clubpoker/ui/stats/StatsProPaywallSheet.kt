@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,15 +26,11 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -64,8 +61,15 @@ import com.example.clubpoker.data.formatPassDurationLabel
 import com.example.clubpoker.data.formatStatsTierLabel
 import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.ui.billing.formatCredits
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TopBannerTone
 import com.example.clubpoker.ui.common.TopMessageBanner
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -216,7 +220,8 @@ fun StatsProPaywallSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -235,18 +240,28 @@ fun StatsProPaywallSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = null,
-                        tint = PokerColors.Gold,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(PokerColors.Gold.copy(alpha = 0.16f))
+                            .border(1.dp, PokerColors.BorderGold, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = PokerColors.GoldBright,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = "Table Intel Pro",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = PokerColors.TextPrimary,
                         )
@@ -271,25 +286,14 @@ fun StatsProPaywallSheet(
                 },
             )
             if (showTopUpCta && onOpenBilling != null) {
-                Button(
+                PokerPrimaryButton(
+                    text = "Top Up Credits",
                     onClick = {
                         onDismiss()
                         onOpenBilling()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1405),
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                ) {
-                    Text(
-                        text = "Top Up Credits",
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             TopMessageBanner(
                 message = successMsg,
@@ -300,25 +304,24 @@ fun StatsProPaywallSheet(
             val ent = entitlement
             if (ent != null && ent.isPro) {
                 val expiry = formatStatsExpiryTimestamp(ent.expiresAtSecs)
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = PokerColors.EmeraldAction.copy(alpha = 0.2f)),
-                    border = BorderStroke(1.dp, PokerColors.SignalGood.copy(alpha = 0.55f)),
+                PokerSurfaceCard(
+                    accentBorder = true,
+                    cornerRadius = 14.dp,
+                    contentPadding = PaddingValues(13.dp),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Active: ${formatStatsTierLabel(ent.tier)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PokerColors.SignalGood,
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            PokerStatusPill(
+                                text = "Active • ${formatStatsTierLabel(ent.tier)}",
+                                tone = PokerPillTone.LIVE,
+                                leadingDot = true,
                             )
                             Text(
                                 text = "Extend anytime with a Hosting Credit Pass below.",
@@ -327,11 +330,12 @@ fun StatsProPaywallSheet(
                             )
                         }
                         if (!expiry.isNullOrBlank()) {
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = expiry,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
                                 fontWeight = FontWeight.Bold,
-                                color = PokerColors.Gold,
+                                color = PokerColors.GoldBright,
                             )
                         }
                     }
@@ -339,16 +343,12 @@ fun StatsProPaywallSheet(
             }
 
             // Free vs Pro Comparison Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = PokerColors.DeepBg),
-                border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
+            PokerSurfaceCard(
+                cornerRadius = 14.dp,
+                contentPadding = PaddingValues(13.dp),
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -368,13 +368,13 @@ fun StatsProPaywallSheet(
                         Text(
                             text = "Pro",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PokerColors.Gold,
+                            color = PokerColors.GoldBright,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.weight(0.6f),
                         )
                     }
-                    HorizontalDivider(color = PokerColors.SurfaceElevated)
+                    PokerHairlineDivider()
                     ComparisonRow("Basic HUD (VPIP / PFR / Archetype)", freeIncluded = true, proIncluded = true)
                     ComparisonRow("Career Basics & Tournament Summary", freeIncluded = true, proIncluded = true)
                     ComparisonRow("Color Tags (Red / Green / Blue)", freeIncluded = true, proIncluded = true)
@@ -399,9 +399,10 @@ fun StatsProPaywallSheet(
             }
 
             if (ent?.trialAvailable == true) {
-                Button(
+                PokerPrimaryButton(
+                    text = "Start ${remoteStatsConfig.proTrialDays}-Day Free Trial",
                     onClick = {
-                        if (busyAction != null) return@Button
+                        if (busyAction != null) return@PokerPrimaryButton
                         busyAction = "trial"
                         errorMsg = null
                         successMsg = null
@@ -424,25 +425,11 @@ fun StatsProPaywallSheet(
                         }
                     },
                     enabled = busyAction == null,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1405),
-                    ),
-                    shape = RoundedCornerShape(12.dp),
+                    loading = busyAction == "trial",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
                         .testTag("stats_trial_btn"),
-                ) {
-                    if (busyAction == "trial") {
-                        CircularProgressIndicator(color = Color(0xFF1A1405), modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = "Start ${remoteStatsConfig.proTrialDays}-Day Free Trial",
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
+                )
             }
 
             val subOptions = remember(remoteStatsConfig.proMonthlySku, remoteStatsConfig.proAnnualSku) {
@@ -475,10 +462,7 @@ fun StatsProPaywallSheet(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    HorizontalDivider(
-                        color = PokerColors.SurfaceElevated,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                    PokerHairlineDivider(modifier = Modifier.padding(top = 4.dp))
                 }
             }
 
@@ -494,20 +478,10 @@ fun StatsProPaywallSheet(
                     color = PokerColors.TextPrimary,
                 )
                 val balText = walletCentiCredits?.let { "${formatCredits(it)} Credits" } ?: "—"
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(PokerColors.Gold.copy(alpha = 0.14f))
-                        .border(1.dp, PokerColors.Gold.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "Balance: $balText",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = PokerColors.Gold,
-                    )
-                }
+                PokerStatusPill(
+                    text = "Balance: $balText",
+                    tone = PokerPillTone.GOLD,
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -515,20 +489,11 @@ fun StatsProPaywallSheet(
                     val isBusy = busyAction == pass.passKind
                     val costLabel = "${formatCredits(pass.costCenti)} Credits"
                     val isRecommended = pass.passKind.equals("7d", ignoreCase = true)
-                    OutlinedButton(
-                        onClick = {
-                            if (busyAction != null) return@OutlinedButton
-                            pendingConfirmPass = pass
-                        },
-                        enabled = busyAction == null,
-                        border = BorderStroke(
-                            width = if (isRecommended) 1.5.dp else 1.dp,
-                            color = if (isRecommended) PokerColors.Gold else PokerColors.SurfaceElevated,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
+                    PokerSurfaceCard(
+                        accentBorder = isRecommended,
+                        cornerRadius = 13.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp),
+                        onClick = if (busyAction == null) ({ pendingConfirmPass = pass }) else null,
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -538,26 +503,19 @@ fun StatsProPaywallSheet(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
                                 Text(
                                     text = formatPassDurationLabel(pass.passKind),
-                                    color = PokerColors.TextPrimary,
+                                    color = if (busyAction == null || isBusy) PokerColors.TextPrimary else PokerColors.TextMuted,
                                     fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                                 if (isRecommended) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(PokerColors.Gold.copy(alpha = 0.2f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = "POPULAR",
-                                            color = PokerColors.Gold,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                        )
-                                    }
+                                    PokerStatusPill(
+                                        text = "POPULAR",
+                                        tone = PokerPillTone.GOLD,
+                                    )
                                 }
                             }
                             if (isBusy) {
@@ -565,7 +523,8 @@ fun StatsProPaywallSheet(
                             } else {
                                 Text(
                                     text = costLabel,
-                                    color = PokerColors.Gold,
+                                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                                    color = if (busyAction == null) PokerColors.GoldBright else PokerColors.TextMuted,
                                     fontWeight = FontWeight.ExtraBold,
                                 )
                             }
@@ -591,7 +550,7 @@ fun StatsProPaywallSheet(
         val currentBal = walletCentiCredits
         AlertDialog(
             onDismissRequest = { pendingConfirmPass = null },
-            containerColor = PokerColors.SurfaceDark,
+            containerColor = PokerColors.SheetBg,
             title = {
                 Text(
                     text = "Confirm Pro Pass",
@@ -604,7 +563,7 @@ fun StatsProPaywallSheet(
                     Text(
                         text = "Unlock ${formatPassDurationLabel(confirmPass.passKind)} for ${formatCredits(confirmPass.costCenti)} Credits?",
                         color = PokerColors.TextPrimary,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
                     )
                     if (currentBal != null) {
                         val isShort = currentBal < confirmPass.costCenti
@@ -615,7 +574,7 @@ fun StatsProPaywallSheet(
                                 "Current balance: ${formatCredits(currentBal)} Credits"
                             },
                             color = if (isShort) PokerColors.SignalFair else PokerColors.TextMuted,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         )
                     }
                 }
@@ -628,7 +587,7 @@ fun StatsProPaywallSheet(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PokerColors.Gold,
-                        contentColor = Color(0xFF1A1405),
+                        contentColor = PokerColors.OnGold,
                     ),
                 ) {
                     Text("Confirm", fontWeight = FontWeight.Bold)
@@ -649,21 +608,13 @@ private fun ProSubscriptionCard(
     enabled: Boolean,
     onSubscribe: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (option.isHighlighted) PokerColors.Gold.copy(alpha = 0.10f) else PokerColors.DeepBg,
-        ),
-        border = BorderStroke(
-            width = if (option.isHighlighted) 1.5.dp else 1.dp,
-            color = if (option.isHighlighted) PokerColors.Gold else PokerColors.SurfaceElevated,
-        ),
+    PokerSurfaceCard(
+        accentBorder = option.isHighlighted,
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -671,7 +622,7 @@ private fun ProSubscriptionCard(
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -684,19 +635,10 @@ private fun ProSubscriptionCard(
                         color = PokerColors.TextPrimary,
                     )
                     if (!option.badge.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(PokerColors.Gold.copy(alpha = 0.2f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = option.badge,
-                                color = PokerColors.Gold,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
+                        PokerStatusPill(
+                            text = option.badge,
+                            tone = PokerPillTone.GOLD,
+                        )
                     }
                 }
                 Text(
@@ -710,11 +652,11 @@ private fun ProSubscriptionCard(
                 enabled = enabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (option.isHighlighted) PokerColors.Gold else PokerColors.SurfaceElevated,
-                    contentColor = if (option.isHighlighted) Color(0xFF1A1405) else PokerColors.TextPrimary,
+                    contentColor = if (option.isHighlighted) PokerColors.OnGold else PokerColors.TextPrimary,
                 ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(38.dp)
                     .testTag(option.testTag),
             ) {
                 Text(

@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -37,20 +38,17 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -68,7 +66,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -96,8 +93,19 @@ import com.example.clubpoker.data.formatUtcOffset
 import com.example.clubpoker.data.friendlyTimeZoneCityLabel
 import com.example.clubpoker.data.resolveSafeTimeZone
 import com.example.clubpoker.data.validateClubScheduleInput
+import com.example.clubpoker.data.filterVisibleClubSchedules
 import com.example.clubpoker.ui.common.NumericOutlinedTextField
+import com.example.clubpoker.ui.common.PokerHairlineDivider
+import com.example.clubpoker.ui.common.PokerPillTone
+import com.example.clubpoker.ui.common.PokerPrimaryButton
+import com.example.clubpoker.ui.common.PokerSheetDragHandle
+import com.example.clubpoker.ui.common.PokerStatusPill
+import com.example.clubpoker.ui.common.PokerSurfaceCard
 import com.example.clubpoker.ui.common.TimezonePickerSheet
+import com.example.clubpoker.ui.common.pokerFilterChipBorder
+import com.example.clubpoker.ui.common.pokerFilterChipColors
+import com.example.clubpoker.ui.common.pokerOutlinedTextFieldColors
+import com.example.clubpoker.ui.common.tabularNumbers
 import com.example.clubpoker.ui.theme.PokerColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -116,8 +124,10 @@ internal fun UpcomingGamesSection(
     onRsvp: (scheduleId: Long, status: String) -> Unit,
     onCancel: (scheduleId: Long) -> Unit,
     onLaunchTable: (ClubGameSchedule) -> Unit = {},
+    onJoinLaunchedTable: (tableId: Long, tableName: String) -> Unit = { _, _ -> },
 ) {
-    if (schedules.isEmpty() && !canManage) return
+    val visibleSchedules = remember(schedules) { filterVisibleClubSchedules(schedules) }
+    if (visibleSchedules.isEmpty() && !canManage) return
 
     Column(
         modifier = Modifier
@@ -132,35 +142,47 @@ internal fun UpcomingGamesSection(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Default.CalendarMonth,
-                    contentDescription = null,
-                    tint = PokerColors.Gold,
-                    modifier = Modifier.size(16.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(PokerColors.Gold.copy(alpha = 0.14f))
+                        .border(1.dp, PokerColors.BorderGold.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        tint = PokerColors.Gold,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
                 Text(
                     text = "UPCOMING GAMES",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = PokerColors.Gold,
+                    color = PokerColors.GoldBright,
                     letterSpacing = 0.8.sp,
                 )
+                if (visibleSchedules.isNotEmpty()) {
+                    PokerStatusPill(text = visibleSchedules.size.toString(), tone = PokerPillTone.GOLD)
+                }
             }
             if (canManage) {
                 OutlinedButton(
                     onClick = onScheduleGame,
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(36.dp)
                         .testTag("club_schedule_create_btn"),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, PokerColors.BorderGold),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = PokerColors.SurfaceDark,
-                        contentColor = PokerColors.Gold,
+                        contentColor = PokerColors.GoldBright,
                     ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -174,22 +196,16 @@ internal fun UpcomingGamesSection(
             }
         }
 
-        if (schedules.isEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, PokerColors.SurfaceElevated),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+        if (visibleSchedules.isEmpty()) {
+            PokerSurfaceCard(contentPadding = PaddingValues(14.dp)) {
                 Text(
                     text = "No upcoming games scheduled yet. Tap 'Schedule Game' to collect Play Chips RSVPs.",
                     style = MaterialTheme.typography.bodySmall,
                     color = PokerColors.TextMuted,
-                    modifier = Modifier.padding(12.dp),
                 )
             }
         } else {
-            schedules.forEach { schedule ->
+            visibleSchedules.forEach { schedule ->
                 ClubScheduleCard(
                     schedule = schedule,
                     isBusy = schedule.id in busyScheduleIds,
@@ -197,6 +213,7 @@ internal fun UpcomingGamesSection(
                     onRsvp = { status -> onRsvp(schedule.id, status) },
                     onCancel = { onCancel(schedule.id) },
                     onLaunchTable = { onLaunchTable(schedule) },
+                    onJoinLaunchedTable = { tid -> onJoinLaunchedTable(tid, schedule.title) },
                 )
             }
         }
@@ -211,6 +228,7 @@ private fun ClubScheduleCard(
     onRsvp: (String) -> Unit,
     onCancel: () -> Unit,
     onLaunchTable: () -> Unit,
+    onJoinLaunchedTable: (Long) -> Unit = {},
 ) {
     var confirmCancel by remember { mutableStateOf(false) }
     val cardContext = LocalContext.current
@@ -225,7 +243,7 @@ private fun ClubScheduleCard(
     if (confirmCancel) {
         AlertDialog(
             onDismissRequest = { confirmCancel = false },
-            containerColor = PokerColors.SurfaceDark,
+            containerColor = PokerColors.SheetBg,
             title = {
                 Text(
                     text = "Cancel Scheduled Game?",
@@ -248,7 +266,7 @@ private fun ClubScheduleCard(
                 ) {
                     Text(
                         text = "Cancel Game",
-                        color = PokerColors.CrimsonFold,
+                        color = PokerColors.SignalPoor,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -261,20 +279,13 @@ private fun ClubScheduleCard(
         )
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PokerColors.SurfaceDark),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.28f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("club_schedule_card_${schedule.id}"),
+    PokerSurfaceCard(
+        accentBorder = true,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
+        modifier = Modifier.testTag("club_schedule_card_${schedule.id}"),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -282,7 +293,7 @@ private fun ClubScheduleCard(
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Text(
                         text = schedule.title,
@@ -300,35 +311,20 @@ private fun ClubScheduleCard(
                             imageVector = Icons.Default.Schedule,
                             contentDescription = null,
                             tint = PokerColors.Gold,
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = smartTime.primaryLocalLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PokerColors.Gold,
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                            fontWeight = FontWeight.Bold,
+                            color = PokerColors.GoldBright,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (schedule.isWeekly) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(PokerColors.EmeraldAction.copy(alpha = 0.25f))
-                                    .border(
-                                        1.dp,
-                                        PokerColors.SignalGood.copy(alpha = 0.55f),
-                                        RoundedCornerShape(999.dp),
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 1.dp),
-                            ) {
-                                Text(
-                                    text = "Weekly",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PokerColors.SignalGood,
-                                )
-                            }
+                        if (schedule.isLive) {
+                            PokerStatusPill(text = "LIVE NOW", tone = PokerPillTone.LIVE, leadingDot = true)
+                        } else if (schedule.isWeekly) {
+                            PokerStatusPill(text = "Weekly", tone = PokerPillTone.LIVE)
                         }
                     }
                     if (smartTime.countdownLabel != null || smartTime.hostZoneNote != null) {
@@ -337,40 +333,29 @@ private fun ClubScheduleCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             smartTime.countdownLabel?.let { cd ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(PokerColors.Gold.copy(alpha = 0.16f))
-                                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                                ) {
-                                    Text(
-                                        text = cd,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PokerColors.Gold,
-                                    )
-                                }
+                                PokerStatusPill(text = cd, tone = PokerPillTone.GOLD)
                             }
                             smartTime.hostZoneNote?.let { hostNote ->
-                                Text(
+                                PokerStatusPill(
                                     text = hostNote,
-                                    fontSize = 10.5.sp,
-                                    color = PokerColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    tone = PokerPillTone.NEUTRAL,
+                                    icon = Icons.Default.Public,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
                         }
                     }
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                         color = PokerColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     IconButton(
                         onClick = {
@@ -391,19 +376,45 @@ private fun ClubScheduleCard(
                         },
                         enabled = !isBusy,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(36.dp)
                             .testTag("club_schedule_calendar_${schedule.id}"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Event,
                             contentDescription = "Add to calendar",
-                            tint = PokerColors.Gold,
+                            tint = PokerColors.TextMuted,
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    val shareUrl = schedule.resolvedInviteUrl
-                    if (!shareUrl.isNullOrBlank()) {
+                    if (schedule.canManage) {
                         IconButton(
+                            onClick = { confirmCancel = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("club_schedule_cancel_${schedule.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Cancel scheduled game",
+                                tint = PokerColors.SignalPoor.copy(alpha = 0.9f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Gold Share & Edit + Launch action strip
+            val shareUrl = schedule.resolvedInviteUrl
+            if (!shareUrl.isNullOrBlank() || schedule.canManage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!shareUrl.isNullOrBlank()) {
+                        OutlinedButton(
                             onClick = {
                                 val text = buildString {
                                     append("Join \"${schedule.title}\" on Ace Kicker!\n")
@@ -420,50 +431,105 @@ private fun ClubScheduleCard(
                                 )
                             },
                             enabled = !isBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PokerColors.BorderGold),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = PokerColors.Gold.copy(alpha = 0.12f),
+                                contentColor = PokerColors.GoldBright,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .size(32.dp)
+                                .height(34.dp)
                                 .testTag("club_schedule_share_${schedule.id}"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share game invite",
-                                tint = PokerColors.Gold,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Icon(Icons.Default.Share, contentDescription = "Share game invite", modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Share", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
-                    if (schedule.canManage) {
-                        IconButton(
+                    if (schedule.canManage && !schedule.isLive) {
+                        OutlinedButton(
                             onClick = onEdit,
                             enabled = !isBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PokerColors.BorderGold),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = PokerColors.DeepBg,
+                                contentColor = PokerColors.Gold,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .size(32.dp)
+                                .height(34.dp)
                                 .testTag("club_schedule_edit_${schedule.id}"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit scheduled game",
-                                tint = PokerColors.Gold,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Icon(Icons.Default.Edit, contentDescription = "Edit scheduled game", modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Edit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
-                        IconButton(
-                            onClick = { confirmCancel = true },
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    val liveTid = schedule.launchedTableId
+                    if (liveTid != null && liveTid > 0L) {
+                        OutlinedButton(
+                            onClick = { onJoinLaunchedTable(liveTid) },
                             enabled = !isBusy,
                             modifier = Modifier
-                                .size(32.dp)
-                                .testTag("club_schedule_cancel_${schedule.id}"),
+                                .height(34.dp)
+                                .testTag("club_schedule_join_${schedule.id}"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PokerColors.BorderEmerald),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = PokerColors.EmeraldAction,
+                                contentColor = Color.White,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Cancel scheduled game",
-                                tint = PokerColors.CrimsonFold.copy(alpha = 0.9f),
-                                modifier = Modifier.size(18.dp),
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Join Table",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (schedule.canManage) {
+                        OutlinedButton(
+                            onClick = onLaunchTable,
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("club_schedule_launch_${schedule.id}"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PokerColors.BorderEmerald),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color(0x28167A52),
+                                contentColor = PokerColors.SignalGood,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Launch",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                             )
                         }
                     }
                 }
             }
+
+            PokerHairlineDivider()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -472,36 +538,25 @@ private fun ClubScheduleCard(
             ) {
                 Text(
                     text = countSummary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                    fontWeight = FontWeight.Bold,
                     color = PokerColors.TextPrimary,
                 )
-                if (schedule.canManage) {
-                    OutlinedButton(
-                        onClick = onLaunchTable,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .height(30.dp)
-                            .testTag("club_schedule_launch_${schedule.id}"),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = PokerColors.Gold.copy(alpha = 0.14f),
-                            contentColor = PokerColors.Gold,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = "Launch Table",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                schedule.viewerRsvp?.let { active ->
+                    val statusLabel = when (active) {
+                        "in" -> "You're In"
+                        "maybe" -> "Maybe"
+                        "out" -> "Out"
+                        else -> ""
+                    }
+                    if (statusLabel.isNotEmpty()) {
+                        PokerStatusPill(
+                            text = statusLabel,
+                            tone = when (active) {
+                                "in" -> PokerPillTone.LIVE
+                                "maybe" -> PokerPillTone.GOLD
+                                else -> PokerPillTone.DANGER
+                            },
                         )
                     }
                 }
@@ -525,7 +580,7 @@ private fun ClubScheduleCard(
                     label = "Maybe",
                     selected = schedule.viewerRsvp == "maybe",
                     selectedColor = PokerColors.Gold,
-                    selectedTextColor = Color(0xFF1A1304),
+                    selectedTextColor = PokerColors.OnGold,
                     enabled = !isBusy,
                     modifier = Modifier
                         .weight(1f)
@@ -557,23 +612,33 @@ private fun RsvpPillButton(
     selectedTextColor: Color = Color.White,
     onClick: () -> Unit,
 ) {
-    val bgColor = if (selected) selectedColor else PokerColors.SurfaceElevated
+    val bgColor = if (selected) selectedColor else PokerColors.DeepBg
     val fgColor = if (selected) selectedTextColor else PokerColors.TextMuted
-    val borderColor = if (selected) selectedColor else PokerColors.TextMuted.copy(alpha = 0.25f)
+    val borderColor = if (selected) selectedColor else PokerColors.BorderSubtle
 
-    Box(
+    Row(
         modifier = modifier
-            .height(34.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(999.dp))
             .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selected) {
+            Icon(
+                imageVector = if (label == "Out") Icons.Default.Close else Icons.Default.Check,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         Text(
             text = label,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
             color = fgColor,
             maxLines = 1,
         )
@@ -663,22 +728,15 @@ internal fun CreateClubScheduleSheet(
         formatSmartEventTime(scheduledStartMs, selectedTz.id, viewerTimeZone = deviceTz)
     }
 
-    val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = PokerColors.Gold,
-        unfocusedBorderColor = PokerColors.SurfaceElevated,
-        focusedTextColor = PokerColors.TextPrimary,
-        unfocusedTextColor = PokerColors.TextPrimary,
-        focusedLabelColor = PokerColors.Gold,
-        unfocusedLabelColor = PokerColors.TextMuted,
-        cursorColor = PokerColors.Gold,
-    )
+    val textFieldColors = pokerOutlinedTextFieldColors()
 
     val displayError = localError ?: submitError
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PokerColors.SurfaceDark,
+        containerColor = PokerColors.SheetBg,
+        dragHandle = { PokerSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
@@ -730,6 +788,7 @@ internal fun CreateClubScheduleSheet(
                     }
                 },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 colors = textFieldColors,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -754,11 +813,8 @@ internal fun CreateClubScheduleSheet(
                             clearErrors()
                         },
                         label = { Text(v, maxLines = 1, softWrap = false) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                            selectedLabelColor = PokerColors.Gold,
-                            labelColor = PokerColors.TextMuted,
-                        ),
+                        colors = pokerFilterChipColors(),
+                        border = pokerFilterChipBorder(variant == v),
                     )
                 }
             }
@@ -781,11 +837,8 @@ internal fun CreateClubScheduleSheet(
                             clearErrors()
                         },
                         label = { Text("$seats-Max", maxLines = 1, softWrap = false) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                            selectedLabelColor = PokerColors.Gold,
-                            labelColor = PokerColors.TextMuted,
-                        ),
+                        colors = pokerFilterChipColors(),
+                        border = pokerFilterChipBorder(maxSeats == seats),
                     )
                 }
             }
@@ -801,8 +854,9 @@ internal fun CreateClubScheduleSheet(
                 ) {
                     Text("Blinds:", style = MaterialTheme.typography.labelLarge, color = PokerColors.TextMuted)
                     CLUB_SCHEDULE_BLIND_PRESETS.forEach { (sb, bb) ->
+                        val chipSelected = !customBlindsExpanded && smallBlind == sb && bigBlind == bb
                         FilterChip(
-                            selected = !customBlindsExpanded && smallBlind == sb && bigBlind == bb,
+                            selected = chipSelected,
                             onClick = {
                                 dismissInput()
                                 customBlindsExpanded = false
@@ -813,12 +867,9 @@ internal fun CreateClubScheduleSheet(
                                 hasEditedBigBlind = false
                                 clearErrors()
                             },
-                            label = { Text("$sb/$bb", maxLines = 1, softWrap = false) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                                selectedLabelColor = PokerColors.Gold,
-                                labelColor = PokerColors.TextMuted,
-                            ),
+                            label = { Text("$sb/$bb", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium.tabularNumbers()) },
+                            colors = pokerFilterChipColors(),
+                            border = pokerFilterChipBorder(chipSelected),
                         )
                     }
                     val isCustomSelected = customBlindsExpanded ||
@@ -836,11 +887,8 @@ internal fun CreateClubScheduleSheet(
                             clearErrors()
                         },
                         label = { Text("Custom", maxLines = 1, softWrap = false) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                            selectedLabelColor = PokerColors.Gold,
-                            labelColor = PokerColors.TextMuted,
-                        ),
+                        colors = pokerFilterChipColors(),
+                        border = pokerFilterChipBorder(isCustomSelected),
                     )
                 }
 
@@ -945,11 +993,8 @@ internal fun CreateClubScheduleSheet(
                                 clearErrors()
                             },
                             label = { Text(option.label, maxLines = 1, softWrap = false) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PokerColors.Gold.copy(alpha = 0.25f),
-                                selectedLabelColor = PokerColors.Gold,
-                                labelColor = PokerColors.TextMuted,
-                            ),
+                            colors = pokerFilterChipColors(),
+                            border = pokerFilterChipBorder(selected),
                         )
                     }
                 }
@@ -987,8 +1032,8 @@ internal fun CreateClubScheduleSheet(
                             }.show()
                         },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.45f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        border = BorderStroke(1.dp, PokerColors.BorderGold),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier.weight(1.2f),
                     ) {
                         Icon(
@@ -1000,6 +1045,7 @@ internal fun CreateClubScheduleSheet(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = formattedDate,
+                            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
                             color = PokerColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1035,8 +1081,8 @@ internal fun CreateClubScheduleSheet(
                             ).show()
                         },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, PokerColors.Gold.copy(alpha = 0.45f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        border = BorderStroke(1.dp, PokerColors.BorderGold),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
@@ -1048,6 +1094,7 @@ internal fun CreateClubScheduleSheet(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = formattedTime,
+                            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
                             color = PokerColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1121,7 +1168,14 @@ internal fun CreateClubScheduleSheet(
                 }
             }
 
-            Button(
+            PokerPrimaryButton(
+                text = when {
+                    isSubmitting && isEditing -> "Saving…"
+                    isSubmitting -> "Scheduling…"
+                    isEditing -> "Save Changes"
+                    else -> "Schedule Game"
+                },
+                loading = isSubmitting,
                 onClick = {
                     dismissInput()
                     val resolvedSb = if (customBlindsExpanded) smallBlindText.toLongOrNull() else smallBlind
@@ -1135,7 +1189,7 @@ internal fun CreateClubScheduleSheet(
                     )
                     if (err != null) {
                         localError = err
-                        return@Button
+                        return@PokerPrimaryButton
                     }
                     localError = null
                     onClearSubmitError()
@@ -1153,28 +1207,10 @@ internal fun CreateClubScheduleSheet(
                         ),
                     )
                 },
-                enabled = !isSubmitting,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PokerColors.Gold,
-                    contentColor = Color(0xFF1A1304),
-                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
                     .testTag("club_schedule_submit_btn"),
-            ) {
-                Text(
-                    text = when {
-                        isSubmitting && isEditing -> "Saving..."
-                        isSubmitting -> "Scheduling..."
-                        isEditing -> "Save Changes"
-                        else -> "Schedule Game"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                )
-            }
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
         }

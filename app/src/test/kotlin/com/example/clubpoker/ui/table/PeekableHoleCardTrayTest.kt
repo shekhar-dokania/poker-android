@@ -197,4 +197,105 @@ class PeekableHoleCardTrayTest {
         val dsUnpaired = orderHoleCardsForDisplay(listOf(aS, kH, eightS, fourH))
         assertEquals(listOf(aS, eightS, kH, fourH), dsUnpaired.map { it.card })
     }
+
+    @Test
+    fun classifyFoldGestureDistinguishesButtonSlideAngledAndPowerWhip() {
+        val btn = classifyFoldGesture(dxDp = 0f, dyDp = 0f, vxDpPerSec = 0f, vyDpPerSec = 0f, fromButton = true)
+        assertEquals(FoldStyle.BUTTON_TAP, btn.style)
+        assertEquals(0f, btn.angleNorm, 1e-4f)
+        assertEquals(PokerCue.FOLD_MUCK, resolveFoldFeedbackCue(btn))
+
+        val gentle = classifyFoldGesture(dxDp = 4f, dyDp = -95f, vxDpPerSec = 25f, vyDpPerSec = -280f)
+        assertEquals(FoldStyle.GENTLE_SLIDE, gentle.style)
+        assertEquals(PokerCue.FOLD_MUCK, resolveFoldFeedbackCue(gentle))
+
+        val leftFlick = classifyFoldGesture(dxDp = -60f, dyDp = -100f, vxDpPerSec = -480f, vyDpPerSec = -900f)
+        val rightFlick = classifyFoldGesture(dxDp = 60f, dyDp = -100f, vxDpPerSec = 480f, vyDpPerSec = -900f)
+        assertEquals(FoldStyle.ANGLED_FLICK, leftFlick.style)
+        assertEquals(FoldStyle.ANGLED_FLICK, rightFlick.style)
+        assertTrue(leftFlick.angleNorm < -0.4f)
+        assertTrue(rightFlick.angleNorm > 0.4f)
+
+        val whip = classifyFoldGesture(dxDp = 85f, dyDp = -130f, vxDpPerSec = 980f, vyDpPerSec = -1850f)
+        assertEquals(FoldStyle.POWER_WHIP, whip.style)
+        assertEquals(PokerCue.FOLD_WHIP, resolveFoldFeedbackCue(whip))
+        assertTrue(whip.exitDurationMs < gentle.exitDurationMs)
+        assertTrue(whip.feltDurationMs < gentle.feltDurationMs)
+    }
+
+    @Test
+    fun computeShowCashRebuyCtaCoversShowdownAndSittingOutWithoutTournamentOrAllIn() {
+        assertTrue(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = false,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.ALL_IN,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.SHOWDOWN,
+            ),
+        )
+        assertTrue(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = false,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.SITTING_OUT,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.FLOP,
+            ),
+        )
+        assertFalse(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = false,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.ALL_IN,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.TURN,
+            ),
+        )
+        assertFalse(
+            computeShowCashRebuyCta(
+                inTournamentMode = true,
+                isQuickSeat = false,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.SITTING_OUT,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.WAITING,
+            ),
+        )
+        assertFalse(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = true,
+                heroStack = 0L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.SITTING_OUT,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.SHOWDOWN,
+            ),
+        )
+        assertFalse(
+            computeShowCashRebuyCta(
+                inTournamentMode = false,
+                isQuickSeat = false,
+                heroStack = 500L,
+                heroStatus = com.example.clubpoker.proto.SeatStatus.SITTING_OUT,
+                isHeroTurn = false,
+                isPaused = false,
+                tableTerminated = false,
+                street = com.example.clubpoker.proto.Street.WAITING,
+            ),
+        )
+    }
 }

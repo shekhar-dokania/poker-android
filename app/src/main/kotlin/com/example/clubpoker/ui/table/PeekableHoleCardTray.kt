@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.Job
@@ -69,6 +70,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 private val PeekFourColorClubs = Color(0xFF1B7A43)
 private val PeekFourColorDiamonds = Color(0xFF1565C0)
@@ -146,6 +148,187 @@ internal fun isCardMuckFlick(
         upward >= minUpwardDistancePx &&
         upward >= abs(dx) * 1.1f &&
         upwardVelocityPxPerSec >= velocityThresholdPxPerSec
+}
+
+enum class FoldStyle {
+    BUTTON_TAP,
+    GENTLE_SLIDE,
+    ANGLED_FLICK,
+    POWER_WHIP,
+}
+
+data class FoldGestureKinematics(
+    val style: FoldStyle,
+    val intensity: Float,
+    val angleNorm: Float,
+    val exitDurationMs: Int,
+    val feltDurationMs: Int,
+) {
+    companion object {
+        fun buttonTap(): FoldGestureKinematics = FoldGestureKinematics(
+            style = FoldStyle.BUTTON_TAP,
+            intensity = 0.15f,
+            angleNorm = 0f,
+            exitDurationMs = 150,
+            feltDurationMs = 370,
+        )
+
+        fun defaultSubtle(): FoldGestureKinematics = FoldGestureKinematics(
+            style = FoldStyle.GENTLE_SLIDE,
+            intensity = 0.22f,
+            angleNorm = 0f,
+            exitDurationMs = 155,
+            feltDurationMs = 380,
+        )
+    }
+}
+
+internal fun classifyFoldGesture(
+    dxDp: Float,
+    dyDp: Float,
+    vxDpPerSec: Float,
+    vyDpPerSec: Float,
+    fromButton: Boolean = false,
+): FoldGestureKinematics {
+    if (fromButton) return FoldGestureKinematics.buttonTap()
+    val upwardSpeed = (-vyDpPerSec).coerceAtLeast(0f)
+    val speed = hypot(vxDpPerSec.toDouble(), upwardSpeed.toDouble()).toFloat()
+    val rawLat = if (upwardSpeed >= 220f) {
+        vxDpPerSec / max(upwardSpeed, 180f)
+    } else {
+        dxDp / max(-dyDp, 40f)
+    }
+    val angleNorm = (rawLat / 0.85f).coerceIn(-1f, 1f)
+    val intensity = ((speed - 180f) / 1820f).coerceIn(0.08f, 1f)
+    val style = when {
+        intensity >= 0.72f -> FoldStyle.POWER_WHIP
+        intensity >= 0.30f || (abs(angleNorm) >= 0.28f && speed >= 340f) -> FoldStyle.ANGLED_FLICK
+        else -> FoldStyle.GENTLE_SLIDE
+    }
+    val exitDurationMs = (165f - intensity * 55f).roundToInt().coerceIn(110, 165)
+    val feltDurationMs = (410f - intensity * 120f).roundToInt().coerceIn(290, 410)
+    return FoldGestureKinematics(
+        style = style,
+        intensity = intensity,
+        angleNorm = angleNorm,
+        exitDurationMs = exitDurationMs,
+        feltDurationMs = feltDurationMs,
+    )
+}
+
+internal fun resolveFoldFeedbackCue(kinematics: FoldGestureKinematics): PokerCue =
+    if (kinematics.style == FoldStyle.POWER_WHIP ||
+        (kinematics.style == FoldStyle.ANGLED_FLICK && kinematics.intensity >= 0.52f)
+    ) {
+        PokerCue.FOLD_WHIP
+    } else {
+        PokerCue.FOLD_MUCK
+    }
+
+enum class ChipMotionStyle {
+    SMOOTH_SLIDE,
+    PLACED_PUSH,
+    ARCED_TOSS,
+    CHIP_SPLASH,
+}
+
+data class ChipGestureKinematics(
+    val style: ChipMotionStyle,
+    val intensity: Float,
+    val angleNorm: Float,
+    val exitDurationMs: Int,
+    val feltDurationMs: Int,
+) {
+    companion object {
+        fun smoothSlide(isAllIn: Boolean = false): ChipGestureKinematics = ChipGestureKinematics(
+            style = ChipMotionStyle.SMOOTH_SLIDE,
+            intensity = 0.12f,
+            angleNorm = 0f,
+            exitDurationMs = 0,
+            feltDurationMs = if (isAllIn) 620 else 480,
+        )
+
+        fun defaultSubtle(isAllIn: Boolean = false): ChipGestureKinematics = smoothSlide(isAllIn)
+
+        fun opponentBet(): ChipGestureKinematics = ChipGestureKinematics(
+            style = ChipMotionStyle.ARCED_TOSS,
+            intensity = 0.42f,
+            angleNorm = 0f,
+            exitDurationMs = 120,
+            feltDurationMs = 540,
+        )
+
+        fun opponentAllIn(): ChipGestureKinematics = ChipGestureKinematics(
+            style = ChipMotionStyle.CHIP_SPLASH,
+            intensity = 0.78f,
+            angleNorm = 0f,
+            exitDurationMs = 110,
+            feltDurationMs = 720,
+        )
+    }
+}
+
+internal fun classifyChipGesture(
+    dxDp: Float,
+    dyDp: Float,
+    vxDpPerSec: Float,
+    vyDpPerSec: Float,
+    wasButtonOrQuickTap: Boolean,
+    draggedOverTable: Boolean,
+    isAllIn: Boolean = false,
+): ChipGestureKinematics {
+    if (wasButtonOrQuickTap) return ChipGestureKinematics.smoothSlide(isAllIn)
+    val upwardSpeed = (-vyDpPerSec).coerceAtLeast(0f)
+    val speed = hypot(vxDpPerSec.toDouble(), upwardSpeed.toDouble()).toFloat()
+    val rawLat = if (upwardSpeed >= 240f) {
+        vxDpPerSec / max(upwardSpeed, 200f)
+    } else {
+        dxDp / max(-dyDp, 60f)
+    }
+    val angleNorm = (rawLat / 0.85f).coerceIn(-1f, 1f)
+    val rawIntensity = ((speed - 220f) / 1520f).coerceIn(0.18f, 1f)
+    val style = when {
+        isAllIn -> if (rawIntensity >= 0.42f) ChipMotionStyle.CHIP_SPLASH else ChipMotionStyle.PLACED_PUSH
+        rawIntensity >= 0.48f -> ChipMotionStyle.CHIP_SPLASH
+        speed >= 420f -> ChipMotionStyle.ARCED_TOSS
+        draggedOverTable -> ChipMotionStyle.PLACED_PUSH
+        else -> ChipMotionStyle.ARCED_TOSS
+    }
+    val intensity = if (style == ChipMotionStyle.PLACED_PUSH && !isAllIn) {
+        rawIntensity.coerceIn(0.18f, 0.34f)
+    } else {
+        rawIntensity
+    }
+    val exitDurationMs = (155f - intensity * 45f).roundToInt().coerceIn(110, 155)
+    val feltDurationMs = when (style) {
+        ChipMotionStyle.SMOOTH_SLIDE -> if (isAllIn) 620 else 480
+        ChipMotionStyle.PLACED_PUSH -> if (isAllIn) 640 else 520
+        ChipMotionStyle.ARCED_TOSS -> 560
+        ChipMotionStyle.CHIP_SPLASH -> if (isAllIn) 720 else 660
+    }
+    return ChipGestureKinematics(
+        style = style,
+        intensity = intensity,
+        angleNorm = angleNorm,
+        exitDurationMs = exitDurationMs,
+        feltDurationMs = feltDurationMs,
+    )
+}
+
+internal fun resolveChipFeedbackCue(
+    actionKind: ActionKind,
+    kinematics: ChipGestureKinematics,
+): PokerCue = when {
+    actionKind == ActionKind.ALL_IN -> PokerCue.ALL_IN
+    kinematics.style == ChipMotionStyle.CHIP_SPLASH -> PokerCue.CHIP_SPLASH
+    actionKind == ActionKind.CALL -> if (
+        kinematics.style == ChipMotionStyle.ARCED_TOSS && kinematics.intensity >= 0.48f
+    ) {
+        PokerCue.CHIP_BET
+    } else {
+        PokerCue.CHIP_CALL
+    }
+    else -> PokerCue.CHIP_BET
 }
 
 /**
@@ -358,6 +541,7 @@ fun PeekableHoleCardTray(
     feedback: PokerFeedbackEngine? = null,
     canDragToFold: Boolean = false,
     onFoldByMuck: () -> Unit = {},
+    onFoldByMuckKinematics: ((FoldGestureKinematics) -> Unit)? = null,
     canDoubleTapCheck: Boolean = false,
     onDoubleTapCheck: () -> Unit = {},
     highlightedCards: Set<Int> = emptySet(),
@@ -399,6 +583,7 @@ fun PeekableHoleCardTray(
     val hapticsEnabledState by rememberUpdatedState(hapticsEnabled)
     val soundEnabledState by rememberUpdatedState(soundEnabled)
     val onFoldByMuckState by rememberUpdatedState(onFoldByMuck)
+    val onFoldByMuckKinematicsState by rememberUpdatedState(onFoldByMuckKinematics)
     val onDoubleTapCheckState by rememberUpdatedState(onDoubleTapCheck)
     val selectableForShowState by rememberUpdatedState(selectableForShow)
     val alreadyShownMaskState by rememberUpdatedState(alreadyShownMask)
@@ -406,7 +591,10 @@ fun PeekableHoleCardTray(
     val onCardInteractionChangedState by rememberUpdatedState(onCardInteractionChanged)
 
     val peekProgress = remember(handId) { Animatable(if (hideByDefault) 0f else 1f) }
+    val muckOffsetX = remember(handId) { Animatable(0f) }
     val muckOffsetY = remember(handId) { Animatable(0f) }
+    val muckRotDeg = remember(handId) { Animatable(0f) }
+    val muckSplay = remember(handId) { Animatable(0f) }
     val muckAlpha = remember(handId) { Animatable(1f) }
     val checkKnockScale = remember(handId) { Animatable(1f) }
     var peelCorner by remember(handId) { mutableStateOf(PeelCorner.BOTTOM_RIGHT) }
@@ -547,19 +735,29 @@ fun PeekableHoleCardTray(
                         } else if (!committed) {
                             muckHapticFired = false
                         }
-                        // Smooth 1:1 upward glide from the moment muck engages
+                        // Smooth 1:1 upward glide + subtle directional bank from the moment muck engages
                         val glideY = -(upward - muckEngagePx * 0.7f).coerceAtLeast(0f).coerceAtMost(muckFlyPx * 0.85f)
+                        val maxLatPx = with(density) { 64.dp.toPx() }
+                        val glideX = (dx * 0.42f).coerceIn(-maxLatPx, maxLatPx)
+                        val bankDeg = (glideX / with(density) { 6.5.dp.toPx() }).coerceIn(-11f, 11f)
                         scope.launch {
                             if (!wasMucking && peekProgress.value > 0.02f) {
                                 launch { peekProgress.animateTo(0f, tween(90)) }
                             }
+                            muckOffsetX.snapTo(glideX)
                             muckOffsetY.snapTo(glideY)
+                            muckRotDeg.snapTo(bankDeg)
                         }
                     } else {
                         if (muckDragging) {
                             muckDragging = false
                             muckCommitted = false
-                            scope.launch { muckOffsetY.snapTo(0f) }
+                            scope.launch {
+                                muckOffsetX.snapTo(0f)
+                                muckOffsetY.snapTo(0f)
+                                muckRotDeg.snapTo(0f)
+                                muckSplay.snapTo(0f)
+                            }
                         }
                         if (holdPeekActive) {
                             // Consume movements while holding to peek so the card stays smoothly open
@@ -570,7 +768,9 @@ fun PeekableHoleCardTray(
             } finally {
                 holdJob?.cancel()
                 isHoldingPeek = false
-                val upwardVel = -velocityTracker.calculateVelocity().y
+                val vel = velocityTracker.calculateVelocity()
+                val velX = vel.x
+                val upwardVel = -vel.y
                 val shouldFold = canDragToFoldState && (
                     isCardMuckCommitted(lastDy, muckCommitPx) ||
                         isCardMuckFlick(
@@ -588,16 +788,47 @@ fun PeekableHoleCardTray(
                 muckCommitted = false
                 if (shouldFold) {
                     lastQuickTapReleaseMs = 0L
-                    feedback?.play(PokerCue.FOLD_MUCK, soundEnabledState, hapticsEnabledState)
+                    val d = density.density.coerceAtLeast(1f)
+                    val kin = classifyFoldGesture(
+                        dxDp = lastDx / d,
+                        dyDp = lastDy / d,
+                        vxDpPerSec = velX / d,
+                        vyDpPerSec = vel.y / d,
+                        fromButton = false,
+                    )
+                    feedback?.play(resolveFoldFeedbackCue(kin), soundEnabledState, hapticsEnabledState)
+                    val targetX = muckOffsetX.value + kin.angleNorm * with(density) { (68f + kin.intensity * 72f).dp.toPx() }
+                    val targetY = -muckFlyPx * (1.0f + kin.intensity * 0.25f)
+                    val whipBonus = if (kin.style == FoldStyle.POWER_WHIP) {
+                        if (kin.angleNorm >= 0f) 14f else -14f
+                    } else {
+                        0f
+                    }
+                    val targetRot = kin.angleNorm * (18f + kin.intensity * 26f) + whipBonus
+                    val targetSplay = 0.25f + kin.intensity * 0.75f
+                    val exitMs = kin.exitDurationMs
                     scope.launch {
                         launch {
-                            muckOffsetY.animateTo(-muckFlyPx, tween(160, easing = FastOutLinearInEasing))
+                            muckOffsetX.animateTo(targetX, tween(exitMs, easing = FastOutLinearInEasing))
                         }
                         launch {
-                            muckAlpha.animateTo(0f, tween(160))
+                            muckOffsetY.animateTo(targetY, tween(exitMs, easing = FastOutLinearInEasing))
+                        }
+                        launch {
+                            muckRotDeg.animateTo(targetRot, tween(exitMs, easing = FastOutLinearInEasing))
+                        }
+                        launch {
+                            muckSplay.animateTo(targetSplay, tween(exitMs, easing = FastOutSlowInEasing))
+                        }
+                        launch {
+                            muckAlpha.animateTo(0f, tween(exitMs))
                         }.join()
+                        onFoldByMuckKinematicsState?.invoke(kin)
                         onFoldByMuckState()
+                        muckOffsetX.snapTo(0f)
                         muckOffsetY.snapTo(0f)
+                        muckRotDeg.snapTo(0f)
+                        muckSplay.snapTo(0f)
                         muckAlpha.snapTo(1f)
                         peekProgress.snapTo(if (hideByDefaultState) 0f else 1f)
                     }
@@ -656,10 +887,25 @@ fun PeekableHoleCardTray(
                     lastQuickTapReleaseMs = 0L
                     scope.launch {
                         launch {
+                            muckOffsetX.animateTo(
+                                0f,
+                                spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+                            )
+                        }
+                        launch {
                             muckOffsetY.animateTo(
                                 0f,
                                 spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
                             )
+                        }
+                        launch {
+                            muckRotDeg.animateTo(
+                                0f,
+                                spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+                            )
+                        }
+                        launch {
+                            muckSplay.snapTo(0f)
                         }
                         launch {
                             peekProgress.animateTo(
@@ -688,6 +934,7 @@ fun PeekableHoleCardTray(
                 Row(
                     modifier = Modifier
                         .graphicsLayer {
+                            translationX = muckOffsetX.value
                             translationY = muckOffsetY.value
                             val shrink = if (muckOffsetY.value < 0f) {
                                 (1f + (muckOffsetY.value / (muckFlyPx * 3.2f))).coerceIn(0.68f, 1f)
@@ -696,7 +943,7 @@ fun PeekableHoleCardTray(
                             }
                             scaleX = shrink * checkKnockScale.value
                             scaleY = shrink * checkKnockScale.value
-                            rotationZ = if (muckOffsetY.value < -20f) (muckOffsetY.value / 18f).coerceIn(-12f, 0f) else 0f
+                            rotationZ = muckRotDeg.value
                             alpha = muckAlpha.value
                         }
                         .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp),
@@ -740,9 +987,22 @@ fun PeekableHoleCardTray(
                             ),
                             label = "show_card_lift",
                         )
+                        val cardNorm = if (cards.size > 1) {
+                            (displayIdx - midIdx) / midIdx.coerceAtLeast(1f)
+                        } else {
+                            0f
+                        }
                         Box(
                             modifier = Modifier
                                 .offset(y = arcDropY + (if (inCombo) (-6).dp else 0.dp) + liftDp)
+                                .graphicsLayer {
+                                    val sp = muckSplay.value
+                                    if (sp > 0.001f) {
+                                        translationX = cardNorm * sp * 14.dp.toPx()
+                                        translationY = abs(displayIdx) * sp * 10.dp.toPx()
+                                        rotationZ = cardNorm * sp * 12f
+                                    }
+                                }
                                 .alpha(if (comboDimmed) 0.45f else 1f),
                         ) {
                             PeelableHoleCard(
