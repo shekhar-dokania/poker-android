@@ -87,6 +87,7 @@ fun formatUserFriendlyError(
             "display_name_taken" -> return "That player name is already taken. Try one of the suggestions below."
             "display_name_reserved" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "That player name is reserved. Please pick another name."
             "display_name_cooldown" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "You can change your player name once every 30 days."
+            "club_nicknames_removed" -> return "Club nicknames are no longer used. Update your player name from your profile."
             "club_nickname_taken" -> return "That club nickname is already taken. Try one of the suggestions below."
             "club_nickname_reserved" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "That club nickname is reserved. Please pick another name."
             "nickname_locked" -> return "Club nicknames are locked by the club admin."

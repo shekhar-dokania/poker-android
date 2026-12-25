@@ -820,7 +820,7 @@ fun TableScreen(
                         }
 
                         // Floating top notice overlay (zero layout shift; never pushes the felt down)
-                        if ((state.showLowCreditsAlertPill && alert != null) || showTransientNotice) {
+                        if ((state.showLowCreditsAlertPill && alert != null && !state.isQuickSeat) || showTransientNotice) {
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
@@ -831,7 +831,7 @@ fun TableScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 androidx.compose.animation.AnimatedVisibility(
-                                    visible = state.showLowCreditsAlertPill && alert != null,
+                                    visible = state.showLowCreditsAlertPill && alert != null && !state.isQuickSeat,
                                     enter = fadeIn(tween(120)),
                                     exit = fadeOut(tween(120)),
                                 ) {
@@ -1798,7 +1798,7 @@ private fun TableModalsAndDialogs(
         )
     }
 
-    if (state.refillSheetOpen && state.isFundingOwner) {
+    if (state.refillSheetOpen && state.isFundingOwner && !state.isQuickSeat) {
         InTableRefillBottomSheet(
             walletCenti = state.refillWalletCenti ?: state.lowCreditsAlert?.balanceCentiCredits,
             catalog = state.refillCatalog,
@@ -1912,7 +1912,7 @@ private fun TableSettingsAndFloorSheets(
                 onDisplayPrefsChange(displayPrefs.copy(hapticsEnabled = next))
             },
             onOpenRealFeltGuide = onOpenRealFeltGuide,
-            isFundingOwner = state.isFundingOwner,
+            isFundingOwner = state.isFundingOwner && !state.isQuickSeat,
             canManageFloor = canManage,
             canEndTable = state.canEndTable,
             isTournamentMode = state.inTournamentMode,

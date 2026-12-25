@@ -948,7 +948,6 @@ private fun JoinClubDialog(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var codeOrIdInput by remember(initialCode) { mutableStateOf(initialCode.orEmpty()) }
-    var nickname by remember { mutableStateOf(session.displayName.take(24)) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -986,15 +985,6 @@ private fun JoinClubDialog(
                 onValueChange = { codeOrIdInput = it.take(128) },
                 label = { Text("Invite Link or Code") },
                 placeholder = { Text("e.g. ABCD2345 or invite link") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = pokerOutlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = nickname,
-                onValueChange = { nickname = it.take(24) },
-                label = { Text("Club Nickname (optional)") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = pokerOutlinedTextFieldColors(),
@@ -1039,14 +1029,14 @@ private fun JoinClubDialog(
                                     serverUrl = session.serverUrl,
                                     token = session.accessToken,
                                     code = inviteCode,
-                                    nickname = nickname.trim().takeIf { it.isNotEmpty() },
+                                    nickname = null,
                                 )
                             } else if (numericId != null) {
                                 api.joinClub(
                                     serverUrl = session.serverUrl,
                                     token = session.accessToken,
                                     clubId = numericId,
-                                    nickname = nickname.trim().takeIf { it.isNotEmpty() },
+                                    nickname = null,
                                 )
                             } else {
                                 Result.failure(IllegalArgumentException("Invalid club code or ID"))
