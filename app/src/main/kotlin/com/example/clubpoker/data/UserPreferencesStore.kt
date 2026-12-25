@@ -54,24 +54,12 @@ data class TableCreationDefaults(
     val requireBuyinApproval: Boolean = false,
 )
 
-enum class TableControlMode(val key: String) {
-    REAL_WORLD("real_world"),
-    MOBILE_BUTTONS("mobile_buttons"),
-    ;
-
-    companion object {
-        fun fromKey(raw: String?): TableControlMode =
-            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: REAL_WORLD
-    }
-}
-
 data class GameplayDisplayPrefs(
     val fourColorDeck: Boolean = true,
     val displayInBigBlinds: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val soundEffectsEnabled: Boolean = true,
     val hideHoleCardsByDefault: Boolean = false,
-    val controlMode: TableControlMode = TableControlMode.REAL_WORLD,
     val radialWheelPosX: Float = 0.04f,
     val radialWheelPosY: Float = 0.08f,
     val chatFabOnLeft: Boolean = false,
@@ -95,7 +83,6 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
         soundEffectsEnabled = prefs.getBoolean(KEY_SOUND_ENABLED, true),
         hideHoleCardsByDefault = prefs.getBoolean(KEY_HIDE_HOLE_CARDS, false),
-        controlMode = TableControlMode.fromKey(prefs.getString(KEY_TABLE_CONTROL_MODE, TableControlMode.REAL_WORLD.key)),
         radialWheelPosX = prefs.getFloat(KEY_RADIAL_WHEEL_X, 0.04f).coerceIn(0f, 1f),
         radialWheelPosY = prefs.getFloat(KEY_RADIAL_WHEEL_Y, 0.08f).coerceIn(0f, 1f),
         chatFabOnLeft = prefs.getBoolean(KEY_CHAT_FAB_ON_LEFT, false),
@@ -125,10 +112,6 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
 
     fun setHideHoleCardsByDefault(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_HIDE_HOLE_CARDS, enabled).apply()
-    }
-
-    fun setTableControlMode(mode: TableControlMode) {
-        prefs.edit().putString(KEY_TABLE_CONTROL_MODE, mode.key).apply()
     }
 
     fun setRadialWheelPosition(normX: Float, normY: Float) {
@@ -279,7 +262,6 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         private const val KEY_SOUND_ENABLED = "sound_effects_enabled"
         private const val KEY_HIDE_HOLE_CARDS = "hide_hole_cards"
-        private const val KEY_TABLE_CONTROL_MODE = "table_control_mode"
         private const val KEY_RADIAL_WHEEL_X = "radial_wheel_pos_x"
         private const val KEY_RADIAL_WHEEL_Y = "radial_wheel_pos_y"
         private const val KEY_CHAT_FAB_ON_LEFT = "chat_fab_on_left"

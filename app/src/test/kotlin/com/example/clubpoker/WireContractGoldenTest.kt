@@ -474,6 +474,7 @@ class WireContractGoldenTest {
         assertEquals(60L, cfg.ttlSecs)
         assertFalse(cfg.maintenance.enabled)
         assertTrue(cfg.maintenance.allowActiveTables)
+        assertFalse(cfg.auth.phoneEnabled)
 
         assertEquals(1, cfg.android.minSupportedBuild)
         assertEquals(42, cfg.android.recommendedBuild)
@@ -761,6 +762,7 @@ class WireContractGoldenTest {
         assertEquals(defaults.stats.enabled, oldCfg.stats.enabled)
         assertEquals(defaults.stats.opponentHudEnabled, oldCfg.stats.opponentHudEnabled)
         assertEquals(defaults.limits.ws.heartbeatIntervalMs, oldCfg.limits.ws.heartbeatIntervalMs)
+        assertTrue(oldCfg.auth.phoneEnabled)
 
         // N+1: golden payload augmented with unknown top-level and nested extra fields
         val root = MiniJson.parseObject(readGoldenText("json/remote_config_default.json")).toMutableMap()
@@ -782,6 +784,7 @@ class WireContractGoldenTest {
         assertTrue(newCfg.stats.opponentHudEnabled)
         assertFalse(newCfg.tournaments.enabled)
         assertEquals(90, newCfg.tournaments.maxPlayers)
+        assertFalse(newCfg.auth.phoneEnabled)
     }
 
     @Test

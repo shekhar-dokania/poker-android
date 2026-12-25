@@ -17,14 +17,14 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 
 | Category | Canonical IDs | Implemented (Android) | iOS-pending / N/A (Android) |
 | --- | ---: | ---: | ---: |
-| Auth | 7 | 6 | 1 |
+| Auth | 13 | 12 | 1 |
 | Lobby / Nav | 11 | 8 | 3 |
 | Table | 27 | 27 | 0 |
 | Tournament | 6 | 5 | 1 |
 | Stats & Billing | 5 | 5 | 0 |
 | Notifications | 4 | 4 | 0 |
 | Screen States | 8 | 8 | 0 |
-| **Total** | **68** | **63** | **5** |
+| **Total** | **74** | **69** | **5** |
 
 ## Auth
 
@@ -37,6 +37,12 @@ Canonical UI test identifiers shared across **Android** (Jetpack Compose `Modifi
 | `auth_google_btn` | Implemented | `ui/auth/AuthScreen.kt` (`Button` Google Sign-In) | Shown when Google provider is enabled by server & remote config. |
 | `auth_apple_btn` | Implemented | `ui/auth/AuthScreen.kt` (`Button` Sign in with Apple) | Shown when Apple provider is enabled by server & remote config. |
 | `auth_facebook_btn` | Implemented | `ui/auth/AuthScreen.kt` (`Button` Facebook Login) | Debug-only or when remote config enables Facebook. |
+| `auth_phone_country_btn` | Implemented | `ui/auth/PhoneAuthCard.kt` (`OutlinedButton` Country calling code selector) | Shown in `ENTER_PHONE` step when `providers.phone.enabled && remoteConfig.auth.phoneEnabled`. |
+| `auth_phone_input` | Implemented | `ui/auth/PhoneAuthCard.kt` (`OutlinedTextField` Phone Number) | Shown in `ENTER_PHONE` step; accepts national digits or `+`-prefixed E.164. |
+| `auth_phone_send_btn` | Implemented | `ui/auth/PhoneAuthCard.kt` (`PokerPrimaryButton` "Send Code") | Requests SMS OTP via `POST /v1/auth/phone/request`. |
+| `auth_phone_otp_input` | Implemented | `ui/auth/PhoneAuthCard.kt` (`OutlinedTextField` Verification Code) | Shown in `ENTER_CODE` step (`ContentType.SmsOtpCode`). |
+| `auth_phone_verify_btn` | Implemented | `ui/auth/PhoneAuthCard.kt` (`PokerPrimaryButton` "Verify & Sign In") | Verifies OTP via `POST /v1/auth/phone/verify`. |
+| `auth_phone_resend_btn` | Implemented | `ui/auth/PhoneAuthCard.kt` (`TextButton` "Resend Code" / countdown) | Driven by `SystemClock.elapsedRealtime()` deadline so app-switching does not stall timer. |
 
 ## Lobby / Navigation
 

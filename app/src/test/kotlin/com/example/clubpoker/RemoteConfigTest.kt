@@ -5,11 +5,61 @@ import com.example.clubpoker.data.RemoteConfig
 import com.example.clubpoker.data.evaluateAppGate
 import com.example.clubpoker.data.parseRemoteConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteConfigTest {
+
+    @Test
+    fun phoneEnabledDefaultsTrueWhenAbsentAndObeysKillSwitch() {
+        val nMinus1 = parseRemoteConfig(
+            """
+            {
+              "schema_version": 1,
+              "auth": {
+                "dev_login_enabled": false,
+                "providers": {
+                  "google": { "enabled": true }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(nMinus1)
+        assertTrue(nMinus1!!.auth.phoneEnabled)
+
+        val killSwitched = parseRemoteConfig(
+            """
+            {
+              "schema_version": 1,
+              "auth": {
+                "providers": {
+                  "phone": { "enabled": false }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(killSwitched)
+        assertFalse(killSwitched!!.auth.phoneEnabled)
+
+        val enabledExplicit = parseRemoteConfig(
+            """
+            {
+              "schema_version": 1,
+              "auth": {
+                "providers": {
+                  "phone": { "enabled": true }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(enabledExplicit)
+        assertTrue(enabledExplicit!!.auth.phoneEnabled)
+    }
 
     @Test
     fun parseRemoteConfigIsTolerantOfMissingUnknownAndUnsafeFields() {

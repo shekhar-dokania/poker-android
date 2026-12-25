@@ -237,6 +237,42 @@ class SecurityHardeningTest {
         assertNull(cleanedEvent.user!!.username)
     }
 
+    @Test
+    fun sentryScrubberRedactsPhoneAndOtpWithoutFalsePositives() {
+        val scrubbedData = SentryScrubber.scrubDataMap(
+            mapOf(
+                "phone" to "+14155552671",
+                "phone_number" to "+919876543210",
+                "e164" to "+442079460958",
+                "otp" to "482910",
+                "otp_code" to "112233",
+                "verification_code" to "998877",
+                "chip_delta" to "+1000000",
+            ),
+        )
+        for (key in listOf("phone", "phone_number", "e164", "otp", "otp_code", "verification_code")) {
+            assertEquals("[REDACTED]", scrubbedData[key])
+        }
+        assertEquals("+1000000", scrubbedData["chip_delta"])
+
+        val raw = "OTP failed for +14155552671 and +919876543210; " +
+            "phone_number=+442079460958 otp_code=482910 verification_code=999111 " +
+            "email=alice+12345678@example.com sub=alice+919876543210@example.com " +
+            "chip_delta=+1000000 large_delta=+10000000"
+        val scrubbed = SentryScrubber.scrubText(raw)
+        assertFalse("US E.164 leaked: $scrubbed", scrubbed.contains("4155552671"))
+        assertFalse("IN E.164 leaked: $scrubbed", scrubbed.contains("9876543210"))
+        assertFalse("UK E.164 leaked: $scrubbed", scrubbed.contains("442079460958"))
+        assertFalse("otp_code leaked: $scrubbed", scrubbed.contains("482910"))
+        assertFalse("verification_code leaked: $scrubbed", scrubbed.contains("999111"))
+        assertFalse("subaddressed email leaked: $scrubbed", scrubbed.contains("alice+12345678"))
+        assertTrue("chip_delta +1000000 must stay intact: $scrubbed", scrubbed.contains("chip_delta=+1000000"))
+        assertTrue("large_delta +10000000 must stay intact: $scrubbed", scrubbed.contains("large_delta=+10000000"))
+
+        val subaddress = SentryScrubber.scrubText("contact alice+12345678@example.com for support")
+        assertEquals("contact [REDACTED] for support", subaddress)
+    }
+
     // ---- SEC-22: Play Billing obfuscatedAccountId ----
 
     @Test

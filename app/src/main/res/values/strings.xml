@@ -3,4 +3,14 @@
     <string name="continue_with_google">Continue with Google</string>
     <string name="continue_with_apple">Continue with Apple</string>
     <string name="continue_with_facebook">Continue with Facebook</string>
+    <string name="phone_number_label">Phone Number</string>
+    <string name="phone_number_placeholder">(415) 555-2671</string>
+    <string name="phone_send_code">Send Code</string>
+    <string name="phone_sending_code">Sending Code…</string>
+    <string name="phone_otp_label">Verification Code</string>
+    <string name="phone_verify_and_sign_in">Verify &amp; Sign In</string>
+    <string name="phone_verifying">Verifying…</string>
+    <string name="phone_resend_code">Resend Code</string>
+    <string name="phone_change_number">Change Number</string>
+    <string name="phone_select_country">Select Country</string>
 </resources>

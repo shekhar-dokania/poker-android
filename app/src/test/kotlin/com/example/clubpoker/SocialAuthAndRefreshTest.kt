@@ -6,12 +6,17 @@ import com.example.clubpoker.data.AuthProvidersResponse
 import com.example.clubpoker.data.AuthResponse
 import com.example.clubpoker.data.AuthSessionManager
 import com.example.clubpoker.data.MiniJson
+import com.example.clubpoker.data.PhoneProviderConfig
 import com.example.clubpoker.data.PokerApiClient
 import com.example.clubpoker.data.PokerWebSocketClient
 import com.example.clubpoker.data.SessionInvalidatedException
 import com.example.clubpoker.data.SessionStore
 import com.example.clubpoker.data.UserSession
 import com.example.clubpoker.data.WsConnectionState
+import com.example.clubpoker.data.extractPhoneCallingCode
+import com.example.clubpoker.data.maskPhoneE164
+import com.example.clubpoker.data.normalizeE164Phone
+import com.example.clubpoker.data.userFriendlyMessage
 import com.example.clubpoker.proto.ServerPayload
 import com.example.clubpoker.proto.SessionNotice
 import com.example.clubpoker.ui.auth.AuthFlowReducer
@@ -19,6 +24,9 @@ import com.example.clubpoker.ui.auth.AuthOutcome
 import com.example.clubpoker.ui.auth.DefaultSocialAuthClient
 import com.example.clubpoker.ui.auth.GoogleNoCredentialException
 import com.example.clubpoker.ui.auth.GoogleSignInCancelledException
+import com.example.clubpoker.ui.auth.PhoneAuthReducer
+import com.example.clubpoker.ui.auth.PhoneAuthState
+import com.example.clubpoker.ui.auth.PhoneAuthStep
 import com.example.clubpoker.ui.auth.PkceAuthHelper
 import com.example.clubpoker.ui.auth.SocialAuthBrowserLauncher
 import com.example.clubpoker.ui.auth.SocialAuthCallbackBus
@@ -1041,6 +1049,279 @@ class SocialAuthAndRefreshTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun phoneAuthEndpointsContractsErrorsAndNMinus1ProvidersFallback() = runBlocking {
+        val includePhoneInProviders = AtomicInteger(1)
+        val server = TestHttpStub { req ->
+            when {
+                req.method == "GET" && req.path == "/v1/auth/providers" -> {
+                    val body = if (includePhoneInProviders.get() == 1) {
+                        """
+                        {
+                          "dev_login_enabled": false,
+                          "google": { "enabled": false },
+                          "apple": { "enabled": false },
+                          "facebook": { "enabled": false },
+                          "phone": {
+                            "enabled": true,
+                            "otp_length": 6,
+                            "resend_cooldown_secs": 60,
+                            "allowed_country_codes": ["1", "44", "91"],
+                            "india_dlt_enabled": true,
+                            "default_country_code": "1"
+                          }
+                        }
+                        """.trimIndent()
+                    } else {
+                        """
+                        {
+                          "dev_login_enabled": false,
+                          "google": { "enabled": false },
+                          "apple": { "enabled": false },
+                          "facebook": { "enabled": false }
+                        }
+                        """.trimIndent()
+                    }
+                    TestHttpResponse(200, "application/json", body.toByteArray())
+                }
+                req.method == "POST" && req.path == "/v1/auth/phone/request" -> {
+                    val obj = MiniJson.parseObject(req.body)
+                    when (obj["phone"]) {
+                        "+14155552671" -> TestHttpResponse(
+                            200,
+                            "application/json",
+                            """{"sent":true,"phone_masked":"+1••••••2671","expires_in_secs":300,"resend_cooldown_secs":60}""".toByteArray(),
+                        )
+                        "+919876543210" -> TestHttpResponse(
+                            400,
+                            "application/json",
+                            """{"error":"phone_region_unsupported","message":"SMS verification is not currently available for +91 numbers."}""".toByteArray(),
+                        )
+                        "+14155550000" -> TestHttpResponse(
+                            429,
+                            "application/json",
+                            """{"error":"rate_limited","message":"Too many attempts. Please try again in 42 seconds.","retry_after_secs":42}""".toByteArray(),
+                        )
+                        else -> TestHttpResponse(
+                            400,
+                            "application/json",
+                            """{"error":"invalid_phone_number","message":"Please enter a valid phone number in international format."}""".toByteArray(),
+                        )
+                    }
+                }
+                req.method == "POST" && req.path == "/v1/auth/phone/verify" -> {
+                    val obj = MiniJson.parseObject(req.body)
+                    when (obj["code"]) {
+                        "482910" -> TestHttpResponse(
+                            200,
+                            "application/json",
+                            """
+                            {
+                              "access_token": "jwt-phone-1",
+                              "expires_at_secs": 2000000900,
+                              "refresh_token": "rt_phone_1",
+                              "refresh_expires_at_secs": 2002592000,
+                              "session_id": "sess_p_1",
+                              "user_id": 501,
+                              "display_name": "River Ace",
+                              "age_verified_18_plus": false,
+                              "is_new_user": true,
+                              "avatar_id": null,
+                              "provider": "phone_e164"
+                            }
+                            """.trimIndent().toByteArray(),
+                        )
+                        "000000" -> TestHttpResponse(
+                            400,
+                            "application/json",
+                            """{"error":"invalid_otp_code","message":"Invalid verification code. Please check and try again."}""".toByteArray(),
+                        )
+                        "111111" -> TestHttpResponse(
+                            400,
+                            "application/json",
+                            """{"error":"otp_expired","message":"Your verification code has expired. Please request a new one."}""".toByteArray(),
+                        )
+                        else -> TestHttpResponse(
+                            429,
+                            "application/json",
+                            """{"error":"otp_locked_out","message":"Too many failed verification attempts. Please try again in 900 seconds.","retry_after_secs":900}""".toByteArray(),
+                        )
+                    }
+                }
+                req.method == "POST" && req.path == "/v1/auth/phone/link" -> {
+                    assertEquals("Bearer jwt-phone-1", req.authorization)
+                    val obj = MiniJson.parseObject(req.body)
+                    if (obj["phone"] == "+14155552671") {
+                        TestHttpResponse(
+                            200,
+                            "application/json",
+                            """{"linked":true,"user_id":501,"phone_masked":"+1••••••2671"}""".toByteArray(),
+                        )
+                    } else {
+                        TestHttpResponse(
+                            409,
+                            "application/json",
+                            """{"error":"provider_already_bound","message":"This phone number or sign-in account is already linked."}""".toByteArray(),
+                        )
+                    }
+                }
+                else -> TestHttpResponse(404, "application/json", """{}""".toByteArray())
+            }
+        }
+
+        try {
+            val api = PokerApiClient()
+
+            // N server provider discovery
+            val providers = api.getAuthProviders(server.baseUrl).getOrThrow()
+            assertTrue(providers.phone.enabled)
+            assertEquals(6, providers.phone.otpLength)
+            assertEquals(60L, providers.phone.resendCooldownSecs)
+            assertEquals(listOf("1", "44", "91"), providers.phone.allowedCountryCodes)
+            assertTrue(providers.phone.indiaDltEnabled)
+            assertEquals("1", providers.phone.defaultCountryCode)
+
+            // N-1 server omits `phone` -> defaults enabled = false
+            includePhoneInProviders.set(0)
+            val legacyProviders = api.getAuthProviders(server.baseUrl).getOrThrow()
+            assertFalse(legacyProviders.phone.enabled)
+
+            // OTP request success
+            val dispatch = api.requestPhoneOtp(server.baseUrl, "+14155552671").getOrThrow()
+            assertTrue(dispatch.sent)
+            assertEquals("+1••••••2671", dispatch.phoneMasked)
+            assertEquals(300L, dispatch.expiresInSecs)
+            assertEquals(60L, dispatch.resendCooldownSecs)
+
+            // OTP request errors (region unsupported, rate_limited + retryAfterSecs, invalid)
+            val regionErr = api.requestPhoneOtp(server.baseUrl, "+919876543210").exceptionOrNull() as ApiHttpException
+            assertEquals("phone_region_unsupported", regionErr.errorCode)
+            assertTrue(regionErr.userFriendlyMessage().contains("+91"))
+
+            val rateErr = api.requestPhoneOtp(server.baseUrl, "+14155550000").exceptionOrNull() as ApiHttpException
+            assertEquals(429, rateErr.statusCode)
+            assertEquals(42L, rateErr.retryAfterSecs)
+            assertTrue(rateErr.userFriendlyMessage().contains("42 seconds"))
+
+            val invalidErr = api.requestPhoneOtp(server.baseUrl, "bad").exceptionOrNull() as ApiHttpException
+            assertEquals("invalid_phone_number", invalidErr.errorCode)
+            assertEquals("Please enter a valid phone number in international format.", invalidErr.userFriendlyMessage())
+
+            // OTP verify success -> RequireAgeGate for new user
+            val auth = api.verifyPhoneOtp(server.baseUrl, "+14155552671", "482910").getOrThrow()
+            assertEquals("jwt-phone-1", auth.accessToken)
+            assertEquals("phone_e164", auth.provider)
+            assertFalse(auth.ageVerified)
+            val outcome = AuthFlowReducer.handleAuthResponse(server.baseUrl, auth)
+            assertTrue(outcome is AuthOutcome.RequireAgeGate)
+
+            // OTP verify errors: invalid, expired, locked_out
+            val badOtp = api.verifyPhoneOtp(server.baseUrl, "+14155552671", "000000").exceptionOrNull() as ApiHttpException
+            assertEquals("invalid_otp_code", badOtp.errorCode)
+            assertEquals("Invalid verification code. Please check and try again.", badOtp.userFriendlyMessage())
+
+            val expOtp = api.verifyPhoneOtp(server.baseUrl, "+14155552671", "111111").exceptionOrNull() as ApiHttpException
+            assertEquals("otp_expired", expOtp.errorCode)
+            assertEquals("Your verification code has expired. Please request a new one.", expOtp.userFriendlyMessage())
+
+            val lockedOtp = api.verifyPhoneOtp(server.baseUrl, "+14155552671", "222222").exceptionOrNull() as ApiHttpException
+            assertEquals("otp_locked_out", lockedOtp.errorCode)
+            assertEquals(900L, lockedOtp.retryAfterSecs)
+            assertTrue(lockedOtp.userFriendlyMessage().contains("900 seconds"))
+
+            // Phone link success & 409 conflict
+            val linkRes = api.linkPhoneOtp(server.baseUrl, "jwt-phone-1", "+14155552671", "482910").getOrThrow()
+            assertTrue(linkRes.linked)
+            assertEquals(501L, linkRes.userId)
+            assertEquals("+1••••••2671", linkRes.phoneMasked)
+
+            val conflictErr = api.linkPhoneOtp(server.baseUrl, "jwt-phone-1", "+14155559999", "482910").exceptionOrNull() as ApiHttpException
+            assertEquals(409, conflictErr.statusCode)
+            assertEquals("provider_already_bound", conflictErr.errorCode)
+            assertEquals("This phone number or sign-in account is already linked.", conflictErr.userFriendlyMessage())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun phoneAuthReducerFiltersCountriesNormalizesE164TracksDeadlineAndResets() {
+        // 1. E.164 normalization, calling code extraction, and masking
+        assertEquals("+14155552671", normalizeE164Phone(" +1 (415) 555-2671 "))
+        assertEquals("+919876543210", normalizeE164Phone("+91 98765-43210"))
+        assertNull(normalizeE164Phone("4155552671"))
+        assertNull(normalizeE164Phone("+11123456789")) // NANPA exchange cannot start with 1
+        assertNull(normalizeE164Phone("+911234567890")) // India mobile must start with 6-9
+        assertEquals("971", extractPhoneCallingCode("+971501234567"))
+        assertEquals("1", extractPhoneCallingCode("+14155552671"))
+        assertEquals("+1••••••2671", maskPhoneE164("+14155552671"))
+        assertEquals("+1••••67", maskPhoneE164("+1234567"))
+
+        // 2. Country filtering + India DLT gating + defaultCountryCode
+        val noDltConfig = PhoneProviderConfig(
+            enabled = true,
+            allowedCountryCodes = listOf("1", "91", "44"),
+            indiaDltEnabled = false,
+            defaultCountryCode = "44",
+        )
+        val filtered = PhoneAuthReducer.availableCountries(noDltConfig)
+        assertEquals(listOf("1", "44"), filtered.map { it.callingCode })
+        assertTrue(filtered.none { it.callingCode == "91" })
+
+        var state = PhoneAuthReducer.syncProviderConfig(PhoneAuthState(), noDltConfig)
+        assertEquals("44", state.selectedCountry.callingCode)
+
+        // 3. Pasted `+`-prefixed E.164 does NOT double-prepend selected calling code (`+44`)
+        state = PhoneAuthReducer.onPhoneInputChanged(state, "+1 (415) 555-2671")
+        val (e164, err) = PhoneAuthReducer.validateForRequest(state, noDltConfig)
+        assertNull(err)
+        assertEquals("+14155552671", e164)
+
+        // Pasted +91 when indiaDltEnabled == false is rejected cleanly
+        val pastedInState = PhoneAuthReducer.onPhoneInputChanged(state, "+919876543210")
+        val (inE164, inErr) = PhoneAuthReducer.validateForRequest(pastedInState, noDltConfig)
+        assertNull(inE164)
+        assertNotNull(inErr)
+
+        // 4. National input prepends selected calling code
+        state = PhoneAuthReducer.onPhoneInputChanged(state, "20 7946 0958")
+        val (ukE164, ukErr) = PhoneAuthReducer.validateForRequest(state, noDltConfig)
+        assertNull(ukErr)
+        assertEquals("+442079460958", ukE164)
+
+        // 5. Elapsed-realtime deadline countdown survives app backgrounding
+        state = PhoneAuthReducer.startRequestCode(state)
+        state = PhoneAuthReducer.completeRequestCode(
+            state = state,
+            e164 = "+442079460958",
+            response = com.example.clubpoker.data.PhoneOtpDispatchResponse(
+                sent = true,
+                phoneMasked = "+44••••••0958",
+                expiresInSecs = 300L,
+                resendCooldownSecs = 60L,
+            ),
+            nowElapsedMs = 10_000L,
+        )
+        assertEquals(PhoneAuthStep.ENTER_CODE, state.step)
+        assertEquals(60, PhoneAuthReducer.remainingResendSecs(state, 10_000L))
+        assertEquals(15, PhoneAuthReducer.remainingResendSecs(state, 55_000L))
+        assertEquals(0, PhoneAuthReducer.remainingResendSecs(state, 70_000L))
+
+        // OTP input filters non-digits and caps at otpLength
+        state = PhoneAuthReducer.onOtpChanged(state, "48a29-1099")
+        assertEquals("482910", state.otpCode)
+
+        // 6. Server URL change resets PhoneAuthState cleanly
+        val reset = PhoneAuthReducer.resetForServerChange(noDltConfig)
+        assertEquals(PhoneAuthStep.ENTER_PHONE, reset.step)
+        assertEquals("", reset.phoneInput)
+        assertEquals("", reset.otpCode)
+        assertEquals("", reset.submittedE164)
+        assertNull(reset.errorMessage)
+        assertNull(reset.resendDeadlineElapsedMs)
+        assertEquals("44", reset.selectedCountry.callingCode)
     }
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {

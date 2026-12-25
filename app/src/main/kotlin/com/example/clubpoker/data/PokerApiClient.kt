@@ -38,6 +38,7 @@ class ApiHttpException(
     val errorCode: String?,
     message: String,
     val suggestions: List<String> = emptyList(),
+    val retryAfterSecs: Long? = null,
 ) : IllegalStateException(message)
 
 private val HTTP_PREFIX_REGEX = Regex("""^HTTP\s+\d+(?:\s*\([^)]*\))?:?\s*""", RegexOption.IGNORE_CASE)
@@ -81,6 +82,14 @@ fun formatUserFriendlyError(
                 }
                 return "Too many attempts. Please wait a moment and try again."
             }
+            "invalid_phone_number" -> return "Please enter a valid phone number in international format."
+            "phone_region_unsupported" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "SMS verification is not currently available for this region."
+            "invalid_otp_code" -> return "Invalid verification code. Please check and try again."
+            "otp_expired" -> return "Your verification code has expired. Please request a new one."
+            "otp_locked_out" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Too many failed verification attempts. Please wait and try again."
+            "provider_already_bound" -> return "This phone number or sign-in account is already linked."
+            "sms_delivery_failed" -> return "Unable to send verification code right now. Please try again."
+            "phone_auth_not_configured" -> return "Phone number sign-in is not currently available."
             "account_suspended" -> return if (stripped.isNotEmpty() && !looksTechnicalError(stripped)) stripped else "Your account has been suspended."
             "tournaments_disabled" -> return "Club tournaments are not currently enabled."
             "stats_disabled" -> return "Table Intel & Smart HUD is currently disabled."
@@ -344,12 +353,14 @@ class PokerApiClient(
     private fun encodeSegment(segment: String): String =
         URLEncoder.encode(segment.trim(), Charsets.UTF_8.name()).replace("+", "%20")
 
-    private fun parseHttpError(code: Int, body: String): ApiHttpException {
+    private fun parseHttpError(code: Int, body: String, retryAfterHeader: String? = null): ApiHttpException {
         val trimmed = body.trim()
         val parsed = runCatching { MiniJson.parseObject(trimmed) }.getOrNull()
         val errCode = parsed?.optStringOrNull("code")?.trim()?.takeIf { it.isNotEmpty() }
             ?: parsed?.optStringOrNull("error")?.trim()
         val suggestions = parsed?.optStringList("suggestions").orEmpty()
+        val retryAfterSecs = parsed?.optLongOrNull("retry_after_secs")
+            ?: retryAfterHeader?.trim()?.toLongOrNull()
         val msg = if (parsed != null) {
             val message = parsed.optStringOrNull("message")?.trim()
             if (!message.isNullOrBlank()) {
@@ -367,6 +378,7 @@ class PokerApiClient(
             errorCode = errCode,
             message = msg,
             suggestions = suggestions,
+            retryAfterSecs = retryAfterSecs,
         )
     }
 
@@ -389,7 +401,7 @@ class PokerApiClient(
                     null
                 } else {
                     val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                    if (!resp.isSuccessful) throw parseHttpError(resp.code, body, resp.header("Retry-After"))
                     parseResponse(resp.code, body)
                 }
             }
@@ -401,7 +413,7 @@ class PokerApiClient(
             val retryReq = buildRequest(root, refreshed.accessToken.trim())
             httpClient.newCall(retryReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw parseHttpError(resp.code, body)
+                if (!resp.isSuccessful) throw parseHttpError(resp.code, body, resp.header("Retry-After"))
                 parseResponse(resp.code, body)
             }
         }
@@ -476,6 +488,7 @@ class PokerApiClient(
         val googleObj = obj.optObjOrNull("google")
         val appleObj = obj.optObjOrNull("apple")
         val facebookObj = obj.optObjOrNull("facebook")
+        val phoneObj = obj.optObjOrNull("phone")
         return AuthProvidersResponse(
             devLoginEnabled = obj.optBool("dev_login_enabled", true),
             google = GoogleProviderConfig(
@@ -504,8 +517,112 @@ class PokerApiClient(
                 scopes = facebookObj?.optStringList("scopes")?.takeIf { it.isNotEmpty() }
                     ?: listOf("public_profile", "email"),
             ),
+            phone = PhoneProviderConfig(
+                enabled = phoneObj?.optBool("enabled", false) ?: false,
+                otpLength = (phoneObj?.optIntOrNull("otp_length") ?: 6).coerceIn(4, 10),
+                resendCooldownSecs = (phoneObj?.optLongOrNull("resend_cooldown_secs") ?: 60L).coerceAtLeast(1L),
+                allowedCountryCodes = phoneObj?.optStringList("allowed_country_codes")
+                    ?.map { it.trim().trimStart('+') }
+                    ?.filter { it.isNotEmpty() }
+                    ?: emptyList(),
+                indiaDltEnabled = phoneObj?.optBool("india_dlt_enabled", false) ?: false,
+                defaultCountryCode = phoneObj?.optStringOrNull("default_country_code")
+                    ?.trim()
+                    ?.trimStart('+')
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "1",
+            ),
         )
     }
+
+    suspend fun requestPhoneOtp(
+        baseUrl: String,
+        phone: String,
+    ): Result<PhoneOtpDispatchResponse> = withContext(Dispatchers.IO) {
+        runSuspendCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val payload = MiniJson.stringify(
+                MiniJson.objOf("phone" to phone.trim()),
+            )
+            val req = Request.Builder()
+                .url("$root/v1/auth/phone/request")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw parseHttpError(resp.code, body, resp.header("Retry-After"))
+                }
+                val obj = MiniJson.parseObject(body)
+                PhoneOtpDispatchResponse(
+                    sent = obj.optBool("sent", true),
+                    phoneMasked = obj.optStringOrNull("phone_masked").orEmpty(),
+                    expiresInSecs = obj.optLongOrNull("expires_in_secs") ?: 300L,
+                    resendCooldownSecs = obj.optLongOrNull("resend_cooldown_secs") ?: 60L,
+                )
+            }
+        }
+    }
+
+    suspend fun verifyPhoneOtp(
+        baseUrl: String,
+        phone: String,
+        code: String,
+        displayName: String? = null,
+    ): Result<AuthResponse> = withContext(Dispatchers.IO) {
+        runSuspendCatching {
+            val root = resolveBaseUrl(baseUrl)
+            val payloadMap = linkedMapOf<String, Any?>(
+                "phone" to phone.trim(),
+                "code" to code.trim(),
+            )
+            if (!displayName.isNullOrBlank()) {
+                payloadMap["display_name"] = displayName.trim()
+            }
+            val req = Request.Builder()
+                .url("$root/v1/auth/phone/verify")
+                .post(MiniJson.stringify(payloadMap).toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw parseHttpError(resp.code, body, resp.header("Retry-After"))
+                }
+                parseAuthResponse(MiniJson.parseObject(body))
+            }
+        }
+    }
+
+    suspend fun linkPhoneOtp(
+        baseUrl: String,
+        authJwt: String,
+        phone: String,
+        code: String,
+    ): Result<PhoneLinkResponse> = executeAuthenticated(
+        baseUrl = baseUrl,
+        passedJwt = authJwt,
+        buildRequest = { root, jwt ->
+            val payload = MiniJson.stringify(
+                MiniJson.objOf(
+                    "phone" to phone.trim(),
+                    "code" to code.trim(),
+                ),
+            )
+            Request.Builder()
+                .url("$root/v1/auth/phone/link")
+                .header("Authorization", "Bearer $jwt")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+        },
+        parseResponse = { _, body ->
+            val obj = MiniJson.parseObject(body)
+            PhoneLinkResponse(
+                linked = obj.optBool("linked", true),
+                userId = obj.reqLong("user_id"),
+                phoneMasked = obj.optStringOrNull("phone_masked").orEmpty(),
+            )
+        },
+    )
 
     suspend fun googleSignIn(
         baseUrl: String,

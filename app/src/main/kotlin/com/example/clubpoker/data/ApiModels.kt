@@ -36,11 +36,126 @@ data class FacebookProviderConfig(
     val scopes: List<String> = listOf("public_profile", "email"),
 )
 
+data class PhoneProviderConfig(
+    val enabled: Boolean = false,
+    val otpLength: Int = 6,
+    val resendCooldownSecs: Long = 60L,
+    val allowedCountryCodes: List<String> = emptyList(),
+    val indiaDltEnabled: Boolean = false,
+    val defaultCountryCode: String = "1",
+)
+
+data class PhoneOtpDispatchResponse(
+    val sent: Boolean = true,
+    val phoneMasked: String,
+    val expiresInSecs: Long = 300L,
+    val resendCooldownSecs: Long = 60L,
+)
+
+data class PhoneLinkResponse(
+    val linked: Boolean = true,
+    val userId: Long,
+    val phoneMasked: String,
+)
+
+private val ITU_3_DIGIT_CALLING_CODES = setOf(
+    "211", "212", "213", "216", "218", "220", "221", "222", "223", "224", "225", "226", "227",
+    "228", "229", "230", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240",
+    "241", "242", "243", "244", "245", "246", "247", "248", "249", "250", "251", "252", "253",
+    "254", "255", "256", "257", "258", "260", "261", "262", "263", "264", "265", "266", "267",
+    "268", "269", "290", "291", "297", "298", "299", "350", "351", "352", "353", "354", "355",
+    "356", "357", "358", "359", "370", "371", "372", "373", "374", "375", "376", "377", "378",
+    "379", "380", "381", "382", "383", "385", "386", "387", "389", "420", "421", "423", "500",
+    "501", "502", "503", "504", "505", "506", "507", "508", "509", "590", "591", "592", "593",
+    "594", "595", "596", "597", "598", "599", "670", "672", "673", "674", "675", "676", "677",
+    "678", "679", "680", "681", "682", "683", "685", "686", "687", "688", "689", "690", "691",
+    "692", "800", "808", "850", "852", "853", "855", "856", "870", "878", "880", "881", "882",
+    "883", "886", "888", "960", "961", "962", "963", "964", "965", "966", "967", "968", "970",
+    "971", "972", "973", "974", "975", "976", "977", "979", "991", "992", "993", "994", "995",
+    "996", "998",
+)
+
+private val ITU_2_DIGIT_CALLING_CODES = setOf(
+    "20", "27", "30", "31", "32", "33", "34", "36", "39", "40", "41", "43", "44", "45", "46",
+    "47", "48", "49", "51", "52", "53", "54", "55", "56", "57", "58", "60", "61", "62", "63",
+    "64", "65", "66", "81", "82", "84", "86", "90", "91", "92", "93", "94", "95", "98",
+)
+
+fun normalizeE164Phone(raw: String): String? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith('+')) return null
+    val sb = StringBuilder(trimmed.length)
+    sb.append('+')
+    for (i in 1 until trimmed.length) {
+        val ch = trimmed[i]
+        when {
+            ch == ' ' || ch == '-' || ch == '(' || ch == ')' -> continue
+            ch in '0'..'9' -> sb.append(ch)
+            else -> return null
+        }
+    }
+    val digits = sb.substring(1)
+    if (digits.length !in 7..15) return null
+    if (digits[0] == '0') return null
+    if (digits.startsWith("91")) {
+        val national = digits.substring(2)
+        if (national.length != 10 || national[0] !in '6'..'9') return null
+    } else if (digits.startsWith("1")) {
+        val national = digits.substring(1)
+        if (national.length != 10 || national[0] !in '2'..'9') return null
+    }
+    return sb.toString()
+}
+
+fun extractPhoneCallingCode(e164: String): String? {
+    val trimmed = e164.trim()
+    val digits = if (trimmed.startsWith('+')) trimmed.substring(1) else trimmed
+    if (digits.isEmpty() || !digits.all { it in '0'..'9' }) return null
+    if (digits.length >= 3) {
+        val p3 = digits.substring(0, 3)
+        if (p3 in ITU_3_DIGIT_CALLING_CODES) return p3
+    }
+    if (digits.length >= 2) {
+        val p2 = digits.substring(0, 2)
+        if (p2 in ITU_2_DIGIT_CALLING_CODES) return p2
+    }
+    return when (digits[0]) {
+        '1' -> "1"
+        '7' -> "7"
+        else -> null
+    }
+}
+
+fun maskPhoneE164(e164: String): String {
+    val trimmed = e164.trim()
+    if (trimmed.startsWith('+')) {
+        val digits = trimmed.substring(1)
+        if (digits.length >= 5 && digits.all { it in '0'..'9' }) {
+            val suffixLen = if (digits.length >= 10) 4 else 2
+            val cc = extractPhoneCallingCode(trimmed).orEmpty()
+            val suffix = digits.takeLast(suffixLen)
+            return if (cc.length + suffixLen < digits.length) {
+                val bullets = "•".repeat(digits.length - cc.length - suffixLen)
+                "+$cc$bullets$suffix"
+            } else {
+                val bullets = "•".repeat((digits.length - suffixLen).coerceAtLeast(0))
+                "+$bullets$suffix"
+            }
+        }
+    }
+    return if (trimmed.length <= 2) {
+        "••••"
+    } else {
+        "••••${trimmed.takeLast(2)}"
+    }
+}
+
 data class AuthProvidersResponse(
     val devLoginEnabled: Boolean = true,
     val google: GoogleProviderConfig = GoogleProviderConfig(),
     val apple: AppleProviderConfig = AppleProviderConfig(),
     val facebook: FacebookProviderConfig = FacebookProviderConfig(),
+    val phone: PhoneProviderConfig = PhoneProviderConfig(),
 ) {
     companion object {
         fun fallback(googleWebClientId: String = ""): AuthProvidersResponse {
@@ -53,6 +168,7 @@ data class AuthProvidersResponse(
                 ),
                 apple = AppleProviderConfig(enabled = false),
                 facebook = FacebookProviderConfig(enabled = false),
+                phone = PhoneProviderConfig(enabled = false),
             )
         }
     }

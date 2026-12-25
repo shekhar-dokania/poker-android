@@ -38,6 +38,7 @@ data class RemoteAuthConfig(
     val appleEnabled: Boolean = true,
     val facebookEnabled: Boolean = false,
     val facebookOauthDialogUrl: String = "https://www.facebook.com/v21.0/dialog/oauth",
+    val phoneEnabled: Boolean = true,
 )
 
 data class PlatformBoolToggle(
@@ -299,6 +300,7 @@ fun parseRemoteConfig(rawJson: String): RemoteConfig? = runCatching {
                 providersObj?.optObjOrNull("facebook")?.optStringOrNull("oauth_dialog_url"),
                 d.auth.facebookOauthDialogUrl,
             ),
+            phoneEnabled = providersObj?.optObjOrNull("phone")?.optBool("enabled", d.auth.phoneEnabled) ?: d.auth.phoneEnabled,
         )
     } else d.auth
 

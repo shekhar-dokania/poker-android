@@ -24,12 +24,12 @@ object SentryScrubber {
     )
 
     private val SENSITIVE_QUERY_PARAM_REGEX = Regex(
-        pattern = """([?&#](?:token|access_token|refresh_token|id_token|jwt|auth|authorization|code|state|client_secret|password|invite_code|api_key|key|secret|sig|signature)=)(?!\[REDACTED\])([^&#\s"']*)""",
+        pattern = """([?&#](?:token|access_token|refresh_token|id_token|jwt|auth|authorization|code|state|client_secret|password|invite_code|api_key|key|secret|sig|signature|phone|phone_number|e164|otp|otp_code|verification_code)=)(?!\[REDACTED\])([^&#\s"']*)""",
         option = RegexOption.IGNORE_CASE,
     )
 
     private val SENSITIVE_KV_REGEX = Regex(
-        pattern = """("?(?:token|access_token|refresh_token|id_token|jwt|authorization|proxy-authorization|cookie|set-cookie|password|client_secret|purchase_token|payload_token|fcm_token|push_token|api_key|x-admin-secret|x-promo-admin-secret)"?\s*[:=]\s*"?)(?!Bearer\b)(?!\[REDACTED\])([^"\s,&}\]]+)""",
+        pattern = """("?(?:token|access_token|refresh_token|id_token|jwt|authorization|proxy-authorization|cookie|set-cookie|password|client_secret|purchase_token|payload_token|fcm_token|push_token|api_key|x-admin-secret|x-promo-admin-secret|phone|phone_number|e164|otp|otp_code|verification_code)"?\s*[:=]\s*"?)(?!Bearer\b)(?!\[REDACTED\])([^"\s,&}\]]+)""",
         option = RegexOption.IGNORE_CASE,
     )
 
@@ -70,15 +70,132 @@ object SentryScrubber {
         "api_key",
         "x-admin-secret",
         "x-promo-admin-secret",
+        "phone",
+        "phone_number",
+        "e164",
+        "otp",
+        "otp_code",
+        "verification_code",
     )
 
     fun scrubText(raw: String): String {
         if (raw.isEmpty()) return raw
-        return raw
+        val step1 = raw
             .replace(SENSITIVE_QUERY_PARAM_REGEX, "$1$REDACTED")
             .replace(BEARER_TOKEN_REGEX, "$1 $REDACTED")
             .replace(JWT_REGEX, REDACTED)
             .replace(SENSITIVE_KV_REGEX, "$1$REDACTED")
+        // Ordering invariant: redact emails BEFORE E.164 phone numbers so subaddressed
+        // emails such as `alice+12345678@example.com` are scrubbed cleanly as emails first.
+        val step2 = redactEmails(step1)
+        return redactE164Phones(step2)
+    }
+
+    private fun isEmailLocalChar(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' ||
+            ch == '.' || ch == '_' || ch == '%' || ch == '+' || ch == '-'
+
+    private fun isEmailDomainChar(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' || ch == '.' || ch == '-'
+
+    private fun redactEmails(input: String): String {
+        if ('@' !in input) return input
+        val out = StringBuilder(input.length)
+        var i = 0
+        var lastCopy = 0
+        while (i < input.length) {
+            if (input[i] == '@') {
+                var localStart = i
+                while (localStart > lastCopy && isEmailLocalChar(input[localStart - 1])) {
+                    localStart--
+                }
+                var domainEnd = i + 1
+                while (domainEnd < input.length && isEmailDomainChar(input[domainEnd])) {
+                    domainEnd++
+                }
+                while (domainEnd > i + 1 && input[domainEnd - 1] == '.') {
+                    domainEnd--
+                }
+                val localLen = i - localStart
+                val domain = input.substring(i + 1, domainEnd)
+                val dotIdx = domain.lastIndexOf('.')
+                val validDomain = if (dotIdx > 0 && dotIdx < domain.length - 1) {
+                    val host = domain.substring(0, dotIdx)
+                    val tld = domain.substring(dotIdx + 1)
+                    host.isNotEmpty() &&
+                        !host.startsWith('.') &&
+                        !host.endsWith('.') &&
+                        tld.length >= 2 &&
+                        tld.all { it in 'a'..'z' || it in 'A'..'Z' }
+                } else {
+                    false
+                }
+                if (localLen > 0 && validDomain) {
+                    out.append(input, lastCopy, localStart)
+                    out.append(REDACTED)
+                    i = domainEnd
+                    lastCopy = domainEnd
+                    continue
+                }
+            }
+            i++
+        }
+        out.append(input, lastCopy, input.length)
+        return out.toString()
+    }
+
+    private fun isPhonePrefixDisallowed(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' ||
+            ch == '_' || ch == '.' || ch == '+' || ch == '-' || ch == '@'
+
+    private fun isPhoneTrailingDisallowed(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' || ch == '_' || ch == '@'
+
+    private fun redactE164Phones(input: String): String {
+        if ('+' !in input) return input
+        val out = StringBuilder(input.length)
+        var i = 0
+        var lastCopy = 0
+        while (i < input.length) {
+            if (input[i] == '+' && (i == 0 || !isPhonePrefixDisallowed(input[i - 1]))) {
+                var p = i + 1
+                var digitCount = 0
+                var firstDigit = '\u0000'
+                var secondDigit = '\u0000'
+                while (p < input.length) {
+                    val ch = input[p]
+                    if (ch in '0'..'9') {
+                        if (digitCount == 0) {
+                            firstDigit = ch
+                        } else if (digitCount == 1) {
+                            secondDigit = ch
+                        }
+                        digitCount++
+                        p++
+                    } else if (ch == '-' && p + 1 < input.length && input[p + 1] in '0'..'9') {
+                        p++
+                    } else {
+                        break
+                    }
+                }
+                val validTrailingBoundary = p == input.length || !isPhoneTrailingDisallowed(input[p])
+                val validNanpaOrIntl = if (firstDigit == '1') {
+                    digitCount == 11 && secondDigit in '2'..'9'
+                } else {
+                    digitCount in 8..15 && firstDigit in '2'..'9'
+                }
+                if (validTrailingBoundary && validNanpaOrIntl) {
+                    out.append(input, lastCopy, i)
+                    out.append(REDACTED)
+                    i = p
+                    lastCopy = p
+                    continue
+                }
+            }
+            i++
+        }
+        out.append(input, lastCopy, input.length)
+        return out.toString()
     }
 
     fun scrubUrl(raw: String): String = scrubText(raw)

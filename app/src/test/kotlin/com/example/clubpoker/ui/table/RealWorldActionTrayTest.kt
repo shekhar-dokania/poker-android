@@ -2,7 +2,6 @@ package com.example.clubpoker.ui.table
 
 import androidx.compose.ui.graphics.Color
 import com.example.clubpoker.data.GameplayDisplayPrefs
-import com.example.clubpoker.data.TableControlMode
 import com.example.clubpoker.data.canonicalShareBaseUrl
 import com.example.clubpoker.proto.ActionKind
 import com.example.clubpoker.proto.GameVariant
@@ -24,14 +23,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RealWorldActionTrayTest {
-
-    @Test
-    fun controlModeDefaultsToRealWorldAndRoundTrips() {
-        assertEquals(TableControlMode.REAL_WORLD, GameplayDisplayPrefs().controlMode)
-        assertEquals(TableControlMode.REAL_WORLD, TableControlMode.fromKey(null))
-        assertEquals(TableControlMode.REAL_WORLD, TableControlMode.fromKey("real_world"))
-        assertEquals(TableControlMode.MOBILE_BUTTONS, TableControlMode.fromKey("mobile_buttons"))
-    }
 
     @Test
     fun chipTossThresholdRequiresUpwardDragPastLine() {
