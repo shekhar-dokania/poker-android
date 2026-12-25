@@ -59,6 +59,7 @@ class WireContractGoldenTest {
             "proto/client_player_action.bin",
             "proto/client_chat_command.bin",
             "proto/server_table_snapshot_plo4_rit.bin",
+            "proto/server_table_snapshot_plo5.bin",
             "proto/server_delta_deal_event.bin",
             "proto/server_delta_action_applied.bin",
             "proto/server_delta_rit_offer.bin",
@@ -224,6 +225,63 @@ class WireContractGoldenTest {
             snap.ritChoices,
         )
         assertEquals(RitDecisionKind.NONE, snap.ritDecision)
+    }
+
+    @Test
+    fun decodeServerTableSnapshotPlo5Golden() {
+        val env = ProtoCodec.decodeServerEnvelope(readGoldenBytes("proto/server_table_snapshot_plo5.bin"))
+        assertEquals(62L, env.serverSeq)
+        assertEquals(FIXED_NOW_MS + 7_000L, env.serverTimeMs)
+
+        val snap = (env.payload as ServerPayload.Snapshot).snapshot
+        assertEquals("tbl-7005", snap.tableId)
+        assertEquals("PLO5 High Society", snap.tableName)
+        assertEquals(GameVariant.PLO5, snap.variant)
+        assertTrue(snap.variant.isOmaha)
+        assertEquals(6, snap.maxSeats)
+        assertEquals(25L, snap.smallBlind)
+        assertEquals(50L, snap.bigBlind)
+        assertEquals(0L, snap.ante)
+        assertEquals(1004L, snap.handId)
+        assertEquals(Street.FLOP, snap.street)
+        assertEquals(0, snap.dealerSeat)
+        assertEquals(2, snap.actingSeat)
+        assertEquals(25L, snap.turnToken)
+        assertEquals(15_000, snap.turnRemainingMs)
+        assertEquals(listOf(12, 24, 36), snap.boardA.map { it.raw })
+        assertTrue(snap.boardB.isEmpty())
+
+        assertEquals(1, snap.pots.size)
+        assertEquals(600L, snap.pots[0].amount)
+        assertEquals(listOf(0, 2), snap.pots[0].eligibleSeats)
+
+        assertEquals(2, snap.seats.size)
+        val alice = snap.seats[0]
+        assertEquals(0, alice.seat)
+        assertEquals(101L, alice.userId)
+        assertEquals("Alice", alice.displayName)
+        assertEquals(4_700L, alice.stack)
+        assertEquals(300L, alice.streetBet)
+        assertEquals(SeatStatus.ACTIVE, alice.status)
+        assertEquals(listOf(51, 50, 49, 48, 47), alice.holeCards.map { it.raw })
+        assertEquals(5, alice.holeCardCount)
+
+        val bob = snap.seats[1]
+        assertEquals(2, bob.seat)
+        assertEquals(102L, bob.userId)
+        assertEquals("Bob", bob.displayName)
+        assertEquals(4_700L, bob.stack)
+        assertEquals(300L, bob.streetBet)
+        assertEquals(SeatStatus.ACTIVE, bob.status)
+        assertTrue("Opponent PLO5 hole cards must stay strictly redacted", bob.holeCards.isEmpty())
+        assertEquals(5, bob.holeCardCount)
+
+        assertEquals(300L, snap.currentBet)
+        assertEquals(600L, snap.minRaiseTo)
+        assertTrue(snap.allowUtgStraddle)
+        assertFalse(snap.allowMississippiStraddle)
+        assertFalse(snap.isRoe)
+        assertEquals(FIXED_FAIRNESS_HASH, snap.fairnessHash)
     }
 
     @Test
@@ -422,6 +480,7 @@ class WireContractGoldenTest {
         assertEquals("1.0.37", cfg.android.minSupportedVersion)
         assertEquals("1.0.41", cfg.android.latestVersion)
         assertEquals("https://acekicker.app", cfg.urls.shareWebBaseUrl)
+        assertEquals(listOf("NLH", "PLO4", "PLO5", "ROE"), cfg.quickSeat.variants)
         assertEquals(3, cfg.billing.packs.size)
 
         assertFalse(cfg.stats.enabled)

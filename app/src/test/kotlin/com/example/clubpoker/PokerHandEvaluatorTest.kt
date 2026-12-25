@@ -451,4 +451,61 @@ class PokerHandEvaluatorTest {
         assertEquals("Pair of Kings • Ace kicker", aceKicker.label)
         assertEquals("Pair of Kings • Queen kicker", queenKicker.label)
     }
+
+    @Test
+    fun plo5EvaluatesPreflopAndExactTwoOfFivePlusThreeOfFivePostflop() {
+        // Preflop: Omaha only allows 2 hole cards, so trips (AAAKQ) and double-paired hands (AAKK2)
+        // are both strictly Pocket Aces preflop.
+        assertEquals(
+            "Pocket Aces",
+            PokerHandEvaluator.evaluateLabel(cards("As", "Ad", "Ah", "Kc", "Qd"), emptyList(), variant = GameVariant.PLO5),
+        )
+        assertEquals(
+            "Pocket Aces",
+            PokerHandEvaluator.evaluateLabel(cards("As", "Ad", "Kh", "Kc", "2d"), emptyList(), variant = GameVariant.PLO5),
+        )
+        assertEquals(
+            "Pocket Aces",
+            PokerHandEvaluator.evaluateLabel(cards("As", "Ad", "Kh", "Kc"), emptyList(), variant = GameVariant.PLO4),
+        )
+        assertEquals(
+            "Ace High",
+            PokerHandEvaluator.evaluateLabel(cards("As", "Kd", "Qh", "Jc", "9s"), emptyList(), variant = GameVariant.PLO5),
+        )
+
+        // Postflop trap: 1 spade in hand + 4 spades on board is NOT a flush in PLO5.
+        val notFlush = PokerHandEvaluator.evaluate(
+            holeCards = cards("As", "Kd", "Qh", "Jc", "9d"),
+            board = cards("Ks", "7s", "4s", "2s", "3c"),
+            variant = GameVariant.PLO5,
+        )!!
+        assertEquals(HandRank.ONE_PAIR, notFlush.rank)
+
+        // 5th hole card forms Royal Flush using exact 2-of-5 hole + 3-of-5 board (100 combos).
+        val royalUsingLastTwo = PokerHandEvaluator.evaluate(
+            holeCards = cards("2c", "3d", "4h", "As", "Ks"),
+            board = cards("Qs", "Js", "Ts", "8d", "7c"),
+            variant = GameVariant.PLO5,
+        )!!
+        assertEquals(HandRank.ROYAL_FLUSH, royalUsingLastTwo.rank)
+        assertEquals("Royal Flush", royalUsingLastTwo.label)
+
+        // Quads on board + unpaired 5-card hand is still Board Trips (not quads).
+        val boardTrips = PokerHandEvaluator.evaluate(
+            holeCards = cards("As", "Kd", "Qh", "Jc", "9d"),
+            board = cards("7s", "7d", "7h", "7c", "2s"),
+            variant = GameVariant.PLO5,
+        )!!
+        assertEquals(HandRank.THREE_OF_A_KIND, boardTrips.rank)
+        assertEquals("Board Trips of Sevens • Ace & King kickers", boardTrips.label)
+
+        // Double-board PLO5 evaluates both boards independently with 2-of-5 + 3-of-5.
+        val dualLabel = PokerHandEvaluator.evaluateLabel(
+            holeCards = cards("As", "Ks", "Qh", "Qd", "2c"),
+            boardA = cards("Js", "9s", "3s", "4d", "7c"),
+            boardB = cards("Qc", "8h", "8d", "8c", "5s"),
+            variant = GameVariant.PLO5,
+        )
+        assertEquals("A: Flush • B: Full House", dualLabel)
+    }
 }

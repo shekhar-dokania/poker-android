@@ -694,7 +694,7 @@ fun CreateTournamentSheet(
 
                 SheetSectionLabel("GAME")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Nlh" to "NLH", "Plo4" to "PLO4").forEach { (wire, label) ->
+                    listOf("Nlh" to "NLH", "Plo4" to "PLO4", "Plo5" to "PLO5").forEach { (wire, label) ->
                         ChoiceChipPill(
                             label = label,
                             selected = variant.equals(wire, ignoreCase = true),

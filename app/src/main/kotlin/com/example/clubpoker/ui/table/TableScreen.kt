@@ -4653,7 +4653,7 @@ private fun SeatNode(
         val hasShownHeroCards = isHero && heroShownCards.isNotEmpty()
         val hasOpponentCards = (!isHero && (seat.holeCards.isNotEmpty() || (seat.status != SeatStatus.FOLDED && seat.holeCardCount > 0))) || hasShownHeroCards
         val hasRevealedOpponentCards = (!isHero && seat.holeCards.isNotEmpty()) || hasShownHeroCards
-        val visibleCardCount = if (hasRevealedOpponentCards) cardsToShow.size else seat.holeCardCount.coerceIn(0, 4)
+        val visibleCardCount = if (hasRevealedOpponentCards) cardsToShow.size else seat.holeCardCount.coerceIn(0, 5)
         val cardLayout = computeOpponentCardOverlayLayout(
             seatCenterX = seatCenterX,
             seatTopY = seatTopY,
@@ -4703,9 +4703,17 @@ private fun SeatNode(
                         }
                     }
                 } else {
-                    val count = seat.holeCardCount.coerceIn(0, 4)
-                    val fanAngles = if (count > 2) listOf(-9f, -3f, 3f, 9f) else listOf(0f, 0f)
-                    val fanArchY = if (count > 2) listOf(1f, 0f, 0f, 1f) else listOf(0f, 0f)
+                    val count = seat.holeCardCount.coerceIn(0, 5)
+                    val fanAngles = when {
+                        count >= 5 -> listOf(-12f, -6f, 0f, 6f, 12f)
+                        count > 2 -> listOf(-9f, -3f, 3f, 9f)
+                        else -> listOf(0f, 0f)
+                    }
+                    val fanArchY = when {
+                        count >= 5 -> listOf(2f, 0.5f, 0f, 0.5f, 2f)
+                        count > 2 -> listOf(1f, 0f, 0f, 1f)
+                        else -> listOf(0f, 0f)
+                    }
                     repeat(count) { idx ->
                         Box(
                             modifier = Modifier
@@ -4763,13 +4771,18 @@ internal fun computeOpponentCardOverlayLayout(
     compact: Boolean,
     hasFloatingPill: Boolean,
 ): OpponentCardOverlayLayout {
-    val clampedCount = cardCount.coerceIn(0, 4)
+    val clampedCount = cardCount.coerceIn(0, 5)
+    val isFiveCard = clampedCount >= 5
     val isMultiCard = clampedCount > 2
     val cardSpacing: Float
     val cardWidth: Float
     val cardHeight: Float
     if (isRevealed) {
-        if (isMultiCard) {
+        if (isFiveCard) {
+            cardSpacing = if (compact) -9f else -10f
+            cardWidth = if (compact) 24f else 28f
+            cardHeight = if (compact) 34f else 40f
+        } else if (isMultiCard) {
             cardSpacing = if (compact) -7f else -8f
             cardWidth = if (compact) 26f else 30f
             cardHeight = if (compact) 37f else 42f
@@ -4778,6 +4791,10 @@ internal fun computeOpponentCardOverlayLayout(
             cardWidth = if (compact) 36f else 44f
             cardHeight = if (compact) 50f else 62f
         }
+    } else if (isFiveCard) {
+        cardSpacing = if (compact) -11f else -12f
+        cardWidth = if (compact) 17f else 19f
+        cardHeight = if (compact) 24f else 27f
     } else if (isMultiCard) {
         cardSpacing = if (compact) -10f else -11f
         cardWidth = if (compact) 18f else 20f
@@ -5370,7 +5387,7 @@ private fun HeroZone(
             val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
             ShowMuckPickerBar(
                 postSecs = postSecs,
-                cardCount = cardCount.coerceIn(2, 4),
+                cardCount = cardCount.coerceIn(2, 5),
                 selectedShowMask = selectedShowMask,
                 alreadyShownMask = alreadyShownMask,
                 onShowCards = { mask, customMask ->
@@ -5429,6 +5446,7 @@ private fun HeroZone(
                 }
             }
             val isPlo = hero.holeCards.size > 2
+            val isPlo5 = hero.holeCards.size >= 5
             PeekableHoleCardTray(
                 cards = hero.holeCards,
                 handId = state.handId,
@@ -5449,9 +5467,9 @@ private fun HeroZone(
                 onToggleShowCardIndex = { idx ->
                     selectedShowMask = selectedShowMask xor (1 shl idx)
                 },
-                cardWidth = if (isPlo) 44.dp else 60.dp,
-                cardHeight = if (isPlo) 62.dp else 86.dp,
-                cardSpacing = if (isPlo) 3.dp else (-10).dp,
+                cardWidth = if (isPlo5) 40.dp else if (isPlo) 44.dp else 60.dp,
+                cardHeight = if (isPlo5) 56.dp else if (isPlo) 62.dp else 86.dp,
+                cardSpacing = if (isPlo5) 2.dp else if (isPlo) 3.dp else (-10).dp,
                 handStrengthLabel = handStrengthLabel,
             )
         }
@@ -7461,6 +7479,7 @@ private fun TableGameSettingsBottomSheet(
         mutableStateOf(
             when {
                 state.isRoe -> "roe"
+                state.variant == com.example.clubpoker.proto.GameVariant.PLO5 -> "plo5"
                 state.variant == com.example.clubpoker.proto.GameVariant.PLO4 -> "plo4"
                 else -> "nlh"
             },
@@ -7509,16 +7528,20 @@ private fun TableGameSettingsBottomSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf("nlh" to "NLH", "plo4" to "PLO4", "roe" to "ROE").forEach { (key, label) ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                listOf("nlh" to "NLH", "plo4" to "PLO4", "plo5" to "PLO5", "roe" to "ROE").forEach { (key, label) ->
                     val chipSelected = variant == key
                     FilterChip(
                         selected = chipSelected,
                         onClick = { variant = key },
-                        label = { Text(label, fontWeight = FontWeight.Bold) },
+                        label = { Text(label, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
                         colors = pokerFilterChipColors(),
                         border = pokerFilterChipBorder(chipSelected),
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }

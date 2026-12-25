@@ -22,12 +22,14 @@ enum class TableVariantOption(
 ) {
     NLH("NLH", "NLH", "Texas Hold'em (NLH)"),
     PLO4("PLO4", "PLO4", "Omaha (PLO4)"),
+    PLO5("PLO5", "PLO5", "5-Card Omaha (PLO5)"),
     ROE("ROE", "ROE", "ROE (NLH / PLO4)"),
     ;
 
     companion object {
         fun fromWire(raw: String?): TableVariantOption = when (raw?.trim()?.uppercase()) {
-            "PLO4" -> PLO4
+            "PLO5" -> PLO5
+            "PLO4", "PLO" -> PLO4
             "ROE" -> ROE
             else -> NLH
         }

@@ -560,7 +560,7 @@ class UiLogicAndValidationTest {
     }
 
     @Test
-    fun opponentPlo4CardsAndEquityPillsStayInsideArenaBounds() {
+    fun opponentPlo4AndPlo5CardsAndEquityPillsStayInsideArenaBounds() {
         val arenaW = 393f
         val arenaH = 380f
         for (totalSeats in listOf(6, 9)) {
@@ -573,22 +573,26 @@ class UiLogicAndValidationTest {
             )
             for (pos in geom.seats) {
                 if (pos.visualSlot == 0) continue
-                val layout = com.example.clubpoker.ui.table.computeOpponentCardOverlayLayout(
-                    seatCenterX = pos.centerX,
-                    seatTopY = pos.top,
-                    arenaWidth = arenaW,
-                    cardCount = 4,
-                    isRevealed = true,
-                    hasOpponentCards = true,
-                    compact = geom.compact,
-                    hasFloatingPill = true,
-                )
-                val rowWidth = 4 * layout.cardWidth + 3 * layout.cardSpacing
-                val leftEdge = pos.centerX + layout.cardsOffsetX - rowWidth / 2f
-                val rightEdge = pos.centerX + layout.cardsOffsetX + rowWidth / 2f
-                assertTrue("seat ${pos.visualSlot} clipped left ($totalSeats-max): $leftEdge", leftEdge >= 6f - 0.01f)
-                assertTrue("seat ${pos.visualSlot} clipped right ($totalSeats-max): $rightEdge", rightEdge <= arenaW - 6f + 0.01f)
-                assertTrue("seat ${pos.visualSlot} pill clipped top ($totalSeats-max)", pos.top + layout.pillOffsetY >= 2f - 0.01f)
+                for (cardCount in listOf(4, 5)) {
+                    for (isRevealed in listOf(true, false)) {
+                        val layout = com.example.clubpoker.ui.table.computeOpponentCardOverlayLayout(
+                            seatCenterX = pos.centerX,
+                            seatTopY = pos.top,
+                            arenaWidth = arenaW,
+                            cardCount = cardCount,
+                            isRevealed = isRevealed,
+                            hasOpponentCards = true,
+                            compact = geom.compact,
+                            hasFloatingPill = true,
+                        )
+                        val rowWidth = cardCount * layout.cardWidth + (cardCount - 1) * layout.cardSpacing
+                        val leftEdge = pos.centerX + layout.cardsOffsetX - rowWidth / 2f
+                        val rightEdge = pos.centerX + layout.cardsOffsetX + rowWidth / 2f
+                        assertTrue("seat ${pos.visualSlot} ($cardCount cards, rev=$isRevealed) clipped left ($totalSeats-max): $leftEdge", leftEdge >= 6f - 0.01f)
+                        assertTrue("seat ${pos.visualSlot} ($cardCount cards, rev=$isRevealed) clipped right ($totalSeats-max): $rightEdge", rightEdge <= arenaW - 6f + 0.01f)
+                        assertTrue("seat ${pos.visualSlot} pill clipped top ($totalSeats-max)", pos.top + layout.pillOffsetY >= 2f - 0.01f)
+                    }
+                }
             }
         }
     }
@@ -740,12 +744,26 @@ class UiLogicAndValidationTest {
 
     @Test
     fun quickSeatOptionsMatchHeroAndSheetAndHudNoticeIsClear() {
-        assertEquals(listOf("NLH", "PLO4", "ROE"), com.example.clubpoker.ui.lobby.QUICK_SEAT_VARIANTS)
+        assertEquals(listOf("NLH", "PLO4", "PLO5", "ROE"), com.example.clubpoker.ui.lobby.QUICK_SEAT_VARIANTS)
         assertEquals(
             listOf(6 to "6-Max", 9 to "9-Max", 2 to "Heads-Up"),
             com.example.clubpoker.ui.lobby.QUICK_SEAT_SEAT_OPTIONS,
         )
         assertEquals("HUD: Club tables only", com.example.clubpoker.ui.lobby.QUICK_SEAT_HUD_NOTICE)
+
+        // Remote Config Quick Seat variant filtering + fallback
+        assertEquals(
+            listOf("NLH", "PLO5"),
+            com.example.clubpoker.ui.lobby.resolveQuickSeatVariants(listOf("nlh", "PLO5", "STUD8", "nlh")),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.lobby.QUICK_SEAT_VARIANTS,
+            com.example.clubpoker.ui.lobby.resolveQuickSeatVariants(emptyList()),
+        )
+        assertEquals(
+            com.example.clubpoker.ui.lobby.QUICK_SEAT_VARIANTS,
+            com.example.clubpoker.ui.lobby.resolveQuickSeatVariants(listOf("SHORTDECK", "CRAZY_PINEAPPLE")),
+        )
     }
 
     @Test
@@ -925,7 +943,7 @@ class UiLogicAndValidationTest {
     @Test
     fun statsVariantOptionsExcludeRoe() {
         assertEquals(
-            listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4"),
+            listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4", "Plo5" to "PLO5"),
             com.example.clubpoker.ui.stats.STATS_VARIANT_OPTIONS,
         )
         assertFalse(
@@ -1115,6 +1133,17 @@ class UiLogicAndValidationTest {
                 listOf(award(boardIndex = 0), award(boardIndex = 1, winnerSeats = listOf(1))),
                 plo4,
                 false,
+            ),
+        )
+
+        // Double-board Bomb Pot on a PLO5 (or NLH) table always deals PLO4 (4 hole cards)
+        assertEquals(
+            "Double-board PLO4: each board awards half the pot using exactly 2 hole + 3 board cards.",
+            com.example.clubpoker.ui.table.explainShowdownWin(
+                listOf(award(boardIndex = 0), award(boardIndex = 1, winnerSeats = listOf(1))),
+                com.example.clubpoker.proto.GameVariant.PLO5,
+                isDoubleBoard = true,
+                isBombPot = true,
             ),
         )
 
@@ -1730,6 +1759,26 @@ class UiLogicAndValidationTest {
         assertEquals("Board Q\u2666 J\u2663 10\u2660 \u2022 Pot 180 \u2022 Stack 2000", publicLocked.contentText)
         assertFalse(publicLocked.contentText.contains("A\u2660"))
         assertEquals("Pot 180", publicLocked.shortCriticalText)
+
+        // PLO5 5-card live notification keeps all 5 hole cards in private copy while redacting public copy.
+        val plo5Cards = listOf("A\u2660", "K\u2665", "Q\u2666", "J\u2663", "10\u2660")
+        val plo5Private = com.example.clubpoker.notifications.TableLiveUpdateHelper.buildLiveTableNotificationCopy(
+            tableName = "PLO5 Night",
+            blindsLabel = "25/50",
+            isHeroTurn = true,
+            isPaused = false,
+            toCall = 0L,
+            potChips = 300L,
+            heroStack = 5_000L,
+            handNumber = 22L,
+            holeCards = plo5Cards,
+            boardCards = listOf("9\u2660", "8\u2665", "7\u2666"),
+        )
+        assertEquals(
+            "Check or Bet \u2022 A\u2660 K\u2665 Q\u2666 J\u2663 10\u2660 \u2022 Board 9\u2660 8\u2665 7\u2666 \u2022 Pot 300",
+            plo5Private.contentText,
+        )
+        assertEquals("TURN", plo5Private.shortCriticalText)
     }
 
     @Test

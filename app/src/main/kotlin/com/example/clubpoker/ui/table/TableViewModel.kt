@@ -885,7 +885,7 @@ class TableViewModel(
         val currentState = _uiState.value
         val currentHandId = currentState.handId
         ws.sendShowCards(currentHandId, mask, customMask)
-        val cardCount = (currentState.heroSeat?.holeCards?.size ?: 2).coerceIn(2, 4)
+        val cardCount = (currentState.heroSeat?.holeCards?.size ?: 2).coerceIn(2, 5)
         val allMask = (1 shl cardCount) - 1
         val existingMask = if (currentState.showMuckDecidedHandId == currentHandId) currentState.showMuckCustomMask else 0
         val addedBits = when (mask) {

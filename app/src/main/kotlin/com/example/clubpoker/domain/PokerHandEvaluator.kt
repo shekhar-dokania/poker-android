@@ -12,7 +12,7 @@ import com.example.clubpoker.proto.PokerCard
  *
  * Supports:
  * - NLH (2 hole cards + 0/3/4/5 board cards)
- * - Exact PLO4 rules (MUST use exact 2 hole cards + exact 3 board cards)
+ * - Exact PLO4 & PLO5 rules (MUST use exact 2 hole cards + exact 3 board cards)
  * - Double-Board Bomb Pots / Run-It-Twice dual boards (`"A: Flush • B: Two Pair"`)
  */
 enum class HandRank(val strength: Int) {
@@ -75,7 +75,7 @@ object PokerHandEvaluator {
 
         val validBoardA = sanitizeCards(boardA)
         val validBoardB = sanitizeCards(boardB)
-        val isPlo = variant == GameVariant.PLO4 || validHole.size >= 4
+        val isPlo = variant.isOmaha || validHole.size >= 4
 
         return when {
             validBoardA.size >= 3 && validBoardB.size >= 3 -> {
@@ -100,7 +100,7 @@ object PokerHandEvaluator {
         val validHole = sanitizeCards(holeCards)
         if (validHole.size < 2) return null
         val validBoard = sanitizeCards(board)
-        val isPlo = variant == GameVariant.PLO4 || validHole.size >= 4
+        val isPlo = variant.isOmaha || validHole.size >= 4
         return if (validBoard.size >= 3) {
             evaluateBoard(validHole, validBoard, isPlo)
         } else {
@@ -150,8 +150,9 @@ object PokerHandEvaluator {
             }
         }
 
-        // Exact PLO4 preflop: hero can only ever use 2 of their 4 hole cards.
-        // Therefore AAAx / AAAA is strictly a pocket pair of Aces (not trips or quads).
+        // Exact PLO4 / PLO5 preflop: hero can only ever use 2 of their 4 or 5 hole cards.
+        // Therefore AAAx / AAAA / AAKKx is strictly a single pocket pair of the highest paired rank
+        // (matching iOS and Omaha's strict 2-hole-card rule — never trips, quads, or two pair preflop).
         val counts = IntArray(13)
         var maxRank = -1
         for (c in hole) {
@@ -160,35 +161,27 @@ object PokerHandEvaluator {
             if (r > maxRank) maxRank = r
         }
         var pairHigh = -1
-        var pairLow = -1
         for (r in 12 downTo 0) {
             if (counts[r] >= 2) {
-                if (pairHigh < 0) pairHigh = r
-                else if (pairLow < 0) pairLow = r
+                pairHigh = r
+                break
             }
         }
-        return when {
-            pairHigh >= 0 && pairLow >= 0 -> EvaluatedHand(
-                rank = HandRank.TWO_PAIR,
-                score = packScore(HandRank.TWO_PAIR, pairHigh, pairLow, 0, 0, 0),
-                label = "Two Pair • ${PLURAL_RANK_NAMES[pairHigh]} & ${PLURAL_RANK_NAMES[pairLow]}",
-                shortLabel = "Two Pair",
-            )
-            pairHigh >= 0 -> EvaluatedHand(
+        return if (pairHigh >= 0) {
+            EvaluatedHand(
                 rank = HandRank.ONE_PAIR,
                 score = packScore(HandRank.ONE_PAIR, pairHigh, 0, 0, 0, 0),
                 label = "Pocket ${PLURAL_RANK_NAMES[pairHigh]}",
                 shortLabel = "Pair",
             )
-            else -> {
-                val label = "${SINGULAR_RANK_NAMES[maxRank]} High"
-                EvaluatedHand(
-                    rank = HandRank.HIGH_CARD,
-                    score = packScore(HandRank.HIGH_CARD, maxRank, 0, 0, 0, 0),
-                    label = label,
-                    shortLabel = "${SINGULAR_RANK_NAMES[maxRank]}-High",
-                )
-            }
+        } else {
+            val label = "${SINGULAR_RANK_NAMES[maxRank]} High"
+            EvaluatedHand(
+                rank = HandRank.HIGH_CARD,
+                score = packScore(HandRank.HIGH_CARD, maxRank, 0, 0, 0, 0),
+                label = label,
+                shortLabel = "${SINGULAR_RANK_NAMES[maxRank]}-High",
+            )
         }
     }
 
@@ -200,7 +193,7 @@ object PokerHandEvaluator {
         var bestHole1 = -1
 
         if (isPlo) {
-            // Exact PLO4 rule: MUST pick exact 2 hole cards + exact 3 board cards.
+            // Exact PLO4 / PLO5 rule: MUST pick exact 2 hole cards + exact 3 board cards.
             val hLen = hole.size
             val bLen = board.size
             for (h1 in 0 until hLen - 1) {

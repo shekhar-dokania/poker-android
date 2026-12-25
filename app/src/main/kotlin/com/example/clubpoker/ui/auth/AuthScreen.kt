@@ -398,7 +398,7 @@ fun AuthScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Private home games • Low-latency NLH & PLO4",
+                            text = "Private home games • Low-latency NLH, PLO4 & PLO5",
                             style = MaterialTheme.typography.bodyMedium,
                             color = PokerColors.TextMuted,
                             textAlign = TextAlign.Center,

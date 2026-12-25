@@ -27,7 +27,7 @@ fun formatChipAmount(
 }
 
 /**
- * Exact Pot-Limit Omaha (PLO4) maximum legal street bet total, mirroring `poker_eval::plo_max_street_bet`.
+ * Exact Pot-Limit Omaha (PLO4 / PLO5) maximum legal street bet total, mirroring `poker_eval::plo_max_street_bet`.
  */
 fun computePloMaxStreetBet(
     currentBet: Long,
@@ -42,7 +42,7 @@ fun computePloMaxStreetBet(
 /**
  * Maximum legal street bet total for the given [variant]:
  * - NLH: entire stack (`heroStack + playerStreetBet`).
- * - PLO4: Pot-Limit max capped by Hero's stack.
+ * - PLO4 / PLO5: Pot-Limit max capped by Hero's stack.
  */
 fun computeMaxLegalStreetBet(
     variant: GameVariant,
@@ -52,10 +52,11 @@ fun computeMaxLegalStreetBet(
     potTotal: Long,
 ): Long {
     val maxStackTotal = heroStack + playerStreetBet
-    return when (variant) {
-        GameVariant.NLH -> maxStackTotal
-        GameVariant.PLO4 -> computePloMaxStreetBet(currentBet, playerStreetBet, potTotal)
+    return if (variant.isOmaha) {
+        computePloMaxStreetBet(currentBet, playerStreetBet, potTotal)
             .coerceAtMost(maxStackTotal)
+    } else {
+        maxStackTotal
     }
 }
 
@@ -63,7 +64,7 @@ fun computeMaxLegalStreetBet(
  * Context-aware bet sizing presets:
  * - NLH Preflop unopened/limped: `2.2x`, `2.5x`, `3x`, `All-In`
  * - NLH Preflop facing a raise: `2.5x`, `3x`, `Pot`, `All-In`
- * - PLO4 (all streets including Preflop): pot-relative fractions (`1/3`, `1/2`, `3/4`, `Pot`, plus `All-In` only if legal)
+ * - PLO4 / PLO5 (all streets including Preflop): pot-relative fractions (`1/3`, `1/2`, `3/4`, `Pot`, plus `All-In` only if legal)
  * - NLH Postflop: `1/3`, `1/2`, `3/4`, `Pot`, `All-In`
  */
 fun computeBetSizingPresets(
@@ -79,7 +80,7 @@ fun computeBetSizingPresets(
 ): List<BetSizingPreset> {
     val safeBb = bigBlind.coerceAtLeast(1L)
     val safePot = potTotal.coerceAtLeast(safeBb)
-    val raw: List<Pair<String, Long>> = if (variant == GameVariant.PLO4) {
+    val raw: List<Pair<String, Long>> = if (variant.isOmaha) {
         // In Pot-Limit Omaha, both preflop and postflop sizings are relative to the pot-after-call.
         val callAmt = (currentBet - playerStreetBet).coerceAtLeast(0L)
         val potAfterCall = (safePot + callAmt).coerceAtLeast(safeBb)
@@ -146,7 +147,7 @@ fun computeBetSizingPresets(
         val clamped = target.coerceIn(minRaise, maxTotal)
         BetSizingPreset(label = label, amount = clamped)
     }
-    return if (allowAllIn && variant != GameVariant.PLO4) {
+    return if (allowAllIn && !variant.isOmaha) {
         mapped
     } else {
         // In PLO, deduplicate clamped amounts while preferring 1/2 over 1/3, and Pot/All-In at top

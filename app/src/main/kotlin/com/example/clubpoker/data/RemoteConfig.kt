@@ -75,7 +75,7 @@ data class RemoteBillingConfig(
 
 data class RemoteQuickSeatConfig(
     val enabled: Boolean = true,
-    val variants: List<String> = listOf("NLH", "PLO4", "ROE"),
+    val variants: List<String> = listOf("NLH", "PLO4", "PLO5", "ROE"),
     val defaultVariant: String = "NLH",
     val allowedSeatCounts: List<Int> = listOf(9),
     val defaultMaxSeats: Int = 9,

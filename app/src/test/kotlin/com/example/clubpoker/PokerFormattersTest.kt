@@ -115,4 +115,32 @@ class PokerFormattersTest {
         assertEquals(listOf("Min", "3x", "Pot", "All-In"), nlhFacing.map { it.label })
         assertEquals(listOf(200L, 300L, 500L, 2000L), nlhFacing.map { it.amount })
     }
+
+    @Test
+    fun plo5UsesPotLimitCapAndPotRelativePresets() {
+        assertEquals(
+            70L,
+            computeMaxLegalStreetBet(
+                variant = GameVariant.PLO5,
+                currentBet = 20L,
+                playerStreetBet = 0L,
+                heroStack = 2000L,
+                potTotal = 30L,
+            ),
+        )
+        val plo5Pre = computeBetSizingPresets(
+            street = Street.PREFLOP,
+            currentBet = 20L,
+            potTotal = 30L,
+            bigBlind = 20L,
+            minRaise = 40L,
+            maxTotal = 70L,
+            allowAllIn = false,
+            variant = GameVariant.PLO5,
+            playerStreetBet = 0L,
+        )
+        assertFalse(plo5Pre.any { it.label == "All-In" })
+        assertEquals(listOf("Min", "1/2", "3/4", "Pot"), plo5Pre.map { it.label })
+        assertEquals(listOf(40L, 45L, 57L, 70L), plo5Pre.map { it.amount })
+    }
 }

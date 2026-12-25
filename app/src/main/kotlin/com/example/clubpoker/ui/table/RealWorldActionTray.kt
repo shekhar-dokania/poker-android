@@ -70,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -145,7 +146,7 @@ internal fun formatSeatTimebankChipBadge(timebankChips: Int): String? =
     if (timebankChips > 0) "TB ×$timebankChips" else null
 
 /**
- * Formats the table top-bar variant label (`"ROE • NLH"` / `"ROE • PLO4"` when [isRoe] is true).
+ * Formats the table top-bar variant label (`"ROE • NLH"` / `"ROE • PLO4"` / `"PLO5"`).
  */
 internal fun formatTableHeaderVariant(
     isRoe: Boolean,
@@ -237,18 +238,19 @@ internal fun computeNonOverlappingCardsLayout(
 ): NonOverlappingCardsLayout {
     val safeW = matWidthDp.coerceAtLeast(240f)
     val safeH = playHeightDp.coerceAtLeast(64f)
-    val count = cardCount.coerceIn(1, 4)
+    val count = cardCount.coerceIn(1, 5)
     val isTwoCard = count <= 2
-    val aspect = if (isTwoCard) 0.72f else 0.66f
+    val isFiveCard = count >= 5
+    val aspect = if (isTwoCard) 0.72f else if (isFiveCard) 0.62f else 0.66f
     val maxCardH = (safeH - if (safeH < 120f) 18f else 22f).coerceAtLeast(46f)
 
     if (!wheelVisible || !avoidWheelOverlap) {
-        val spacing = if (isTwoCard) -4f else 4f
+        val spacing = if (isTwoCard) -4f else if (isFiveCard) 2f else 4f
         val fanSlack = 12f
         val availableW = (safeW - 16f - fanSlack).coerceAtLeast(80f)
         val maxWByZone = (availableW - (count - 1) * spacing) / count.toFloat()
         val maxWByH = maxCardH * aspect
-        val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 46f else 36f)
+        val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 46f else if (isFiveCard) 32f else 36f)
         val cardH = min(maxCardH, cardW / aspect)
         val totalW = count * cardW + (count - 1) * spacing + fanSlack
         return NonOverlappingCardsLayout(
@@ -277,19 +279,20 @@ internal fun computeNonOverlappingCardsLayout(
 
     val fanSlack = if (isTwoCard) 8f else 4f
     val usableW = (zoneW - fanSlack).coerceAtLeast(56f)
-    val idealSpacing = if (isTwoCard) -6f else 2f
-    val maxOverlapFrac = if (isTwoCard) 0.14f else 0.36f
-    val minCardW = if (isTwoCard) 44f else 34f
+    val idealSpacing = if (isTwoCard) -6f else if (isFiveCard) 0f else 2f
+    val maxOverlapFrac = if (isTwoCard) 0.14f else if (isFiveCard) 0.42f else 0.36f
+    val minCardW = if (isTwoCard) 44f else if (isFiveCard) 30f else 34f
     val effectiveFactor = 1f + (count - 1) * (1f - maxOverlapFrac)
 
     val cardW = min(maxCardH * aspect, usableW / effectiveFactor).coerceAtLeast(minCardW)
     val cardH = min(maxCardH, cardW / aspect)
 
+    val maxNegSpacing = if (isFiveCard) -cardW * 0.68f else -cardW * 0.65f
     val spacing = when {
         count == 1 -> 0f
         count * cardW + (count - 1) * idealSpacing <= usableW -> idealSpacing
         else -> ((usableW - count * cardW) / (count - 1).toFloat())
-            .coerceIn(-cardW * 0.65f, idealSpacing)
+            .coerceIn(maxNegSpacing, idealSpacing)
     }
 
     val totalW = count * cardW + (count - 1) * spacing + fanSlack
@@ -400,6 +403,17 @@ internal fun computeFeltMatCardSize(
         val maxWByMat = (safeW - 22f) / 1.84f
         val targetW = min(targetH * 0.72f, maxWByMat).coerceAtLeast(78f)
         val finalH = (targetW / 0.72f).coerceAtMost(targetH)
+        targetW to finalH
+    } else if (cardCount >= 5) {
+        // PLO5 (5 cards): keep cards compact enough across 360dp+ width while preserving top-left rank/suit readability.
+        val targetH = if (hasContextualPrompt) {
+            (safeH - 90f).coerceIn(106f, 146f)
+        } else {
+            (safeH - 36f).coerceIn(148f, 214f)
+        }
+        val maxWByMat = (safeW - 16f) / 4.45f
+        val targetW = min(targetH * 0.60f, maxWByMat).coerceAtLeast(52f)
+        val finalH = targetH.coerceAtMost(targetW / 0.50f)
         targetW to finalH
     } else {
         // PLO4 (4 cards): keep cards tall so all 4 top-left rank/suit indices sit high in the
@@ -1024,7 +1038,7 @@ fun RealWorldSplitTableLayout(
         mutableStateOf(false)
     }
     val selectedRaise = sliderValue.roundToInt().toLong().coerceIn(minRaise, maxTotal)
-    val isPlo4 = state.variant == com.example.clubpoker.proto.GameVariant.PLO4
+    val isPlo4 = state.variant.isOmaha
     val potRaiseAmount = computePotRaiseAmount(
         currentBet = state.currentBet,
         potTotal = state.potTotal,
@@ -1761,7 +1775,7 @@ private fun RealWorldTier1PromptStrip(
                 val cardCount = if (hero.holeCards.isNotEmpty()) hero.holeCards.size else hero.holeCardCount
                 ShowMuckPickerBar(
                     postSecs = postSecs,
-                    cardCount = cardCount.coerceIn(2, 4),
+                    cardCount = cardCount.coerceIn(2, 5),
                     selectedShowMask = selectedShowMask,
                     alreadyShownMask = alreadyShownMask,
                     onShowCards = { mask, customMask ->
@@ -1859,7 +1873,11 @@ private fun RealWorldTier2CardZone(
             Box(
                 modifier = Modifier
                     .offset(x = cardsHorizontalBiasOffsetDp)
-                    .graphicsLayer { alpha = if (showRebuyCta) 0.42f else 1f }
+                    .graphicsLayer {
+                        alpha = if (showRebuyCta) 0.42f else 1f
+                        clip = false
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    }
                     .zIndex(5f),
                 contentAlignment = Alignment.Center,
             ) {
@@ -3372,7 +3390,7 @@ internal fun ShowMuckPickerBar(
     onShowCards: (ShowMask, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val allMask = (1 shl cardCount.coerceIn(2, 4)) - 1
+    val allMask = (1 shl cardCount.coerceIn(2, 5)) - 1
     val unshownMask = allMask and alreadyShownMask.inv()
     val effectiveSelection = selectedShowMask and unshownMask
     val selectedCount = Integer.bitCount(effectiveSelection)

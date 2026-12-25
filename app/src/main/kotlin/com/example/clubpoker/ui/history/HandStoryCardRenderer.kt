@@ -107,14 +107,16 @@ internal fun buildHandStoryCardData(
     val runnerUpName = runnerUp?.displayName?.trim()?.take(18)?.takeIf { it.isNotEmpty() }
     val extraShowdownOpponents = (otherRevealed.size - 1).coerceAtLeast(0)
 
-    val evalVariant = if (
+    val evalVariant = when {
+        replay.variant.trim().equals("PLO5", ignoreCase = true) ||
+            featuredHoleCards.size >= 5 ||
+            runnerUpHoleCards.size >= 5 ->
+            GameVariant.PLO5
         replay.variant.trim().equals("PLO4", ignoreCase = true) ||
-        featuredHoleCards.size >= 4 ||
-        runnerUpHoleCards.size >= 4
-    ) {
-        GameVariant.PLO4
-    } else {
-        GameVariant.NLH
+            featuredHoleCards.size == 4 ||
+            runnerUpHoleCards.size == 4 ->
+            GameVariant.PLO4
+        else -> GameVariant.NLH
     }
     val runnerUpHandLabel = if (runnerUp != null && runnerUpHoleCards.size >= 2) {
         PokerHandEvaluator.evaluateLabel(
@@ -621,18 +623,19 @@ internal fun renderHandStoryCardBitmap(
     val winSetAll = data.winningCardsA + data.winningCardsB
     var cursorY = rankPillTop + rankPillH + (if (isRit) 18f else 28f)
     if (data.featuredHoleCards.isNotEmpty()) {
+        val isPlo5 = data.featuredHoleCards.size >= 5
         val isPlo = data.featuredHoleCards.size >= 4
         val cardW = if (isRit) {
-            if (isPlo) 68f else 78f
+            if (isPlo5) 60f else if (isPlo) 68f else 78f
         } else {
-            if (isPlo) 80f else 96f
+            if (isPlo5) 70f else if (isPlo) 80f else 96f
         }
         val cardH = if (isRit) {
-            if (isPlo) 96f else 110f
+            if (isPlo5) 85f else if (isPlo) 96f else 110f
         } else {
-            if (isPlo) 114f else 136f
+            if (isPlo5) 100f else if (isPlo) 114f else 136f
         }
-        val gap = if (isPlo) 10f else 14f
+        val gap = if (isPlo5) 8f else if (isPlo) 10f else 14f
         drawCardRow(
             canvas = canvas,
             cards = data.featuredHoleCards,
@@ -689,10 +692,11 @@ internal fun renderHandStoryCardBitmap(
         drawCenteredBaselineText(canvas, "VS", vsRect.centerX(), vsRect.centerY(), vsTextPaint)
 
         // Actual mini playing cards for runner-up
+        val isRunnerPlo5 = data.runnerUpHoleCards.size >= 5
         val isRunnerPlo = data.runnerUpHoleCards.size >= 4
-        val miniW = if (isRunnerPlo) 24f else 28f
-        val miniH = if (isRunnerPlo) 34f else 40f
-        val miniGap = 4f
+        val miniW = if (isRunnerPlo5) 21f else if (isRunnerPlo) 24f else 28f
+        val miniH = if (isRunnerPlo5) 30f else if (isRunnerPlo) 34f else 40f
+        val miniGap = if (isRunnerPlo5) 3f else 4f
         val miniStartX = vsRect.right + 12f
         val miniTopY = dockRect.centerY() - miniH / 2f
         data.runnerUpHoleCards.forEachIndexed { idx, raw ->

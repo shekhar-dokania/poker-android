@@ -2408,4 +2408,117 @@ class ProtoCodecAndReducerTest {
             TableUiState(connectionState = WsConnectionState.CONNECTED, rttMs = 350, networkQualityOverride = null).signalQuality,
         )
     }
+
+    @Test
+    fun plo5VariantWireMappingDealFiveCardsBombPotFourCardsAndShowdownExplainer() {
+        assertEquals(2, GameVariant.PLO5.wire)
+        assertEquals("PLO5", GameVariant.PLO5.label)
+        assertTrue(GameVariant.PLO5.isOmaha)
+        assertTrue(GameVariant.PLO4.isOmaha)
+        assertFalse(GameVariant.NLH.isOmaha)
+        assertEquals(GameVariant.PLO5, GameVariant.fromWire(2))
+        assertEquals(GameVariant.NLH, GameVariant.fromWire(99))
+        assertEquals(TableVariantOption.PLO5, TableVariantOption.fromWire("plo5"))
+
+        val base = TableUiState(
+            tableIdOrCode = "PLO501",
+            heroUserId = 1L,
+            variant = GameVariant.PLO5,
+            bigBlind = 20L,
+            seats = listOf(
+                SeatView(seat = 0, userId = 1L, displayName = "Alice", stack = 2000L, status = SeatStatus.ACTIVE),
+                SeatView(seat = 1, userId = 2L, displayName = "Bob", stack = 2000L, status = SeatStatus.ACTIVE),
+            ),
+        )
+        val plo5Deal = DealEvent(
+            street = Street.PREFLOP,
+            viewerHoleCards = listOf(PokerCard(51), PokerCard(50), PokerCard(49), PokerCard(48), PokerCard(47)),
+            dealerSeat = 0,
+            nextActorSeat = 1,
+            turnRemainingMs = 20_000,
+            turnToken = 1L,
+            isBombPot = false,
+            potTotal = 30L,
+        )
+        val afterPlo5Deal = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(serverSeq = 1L, payload = ServerPayload.Delta(TableDelta(handId = 100L, kind = TableDeltaKind.Deal(plo5Deal)))),
+        )
+        assertFalse(afterPlo5Deal.isBombPot)
+        assertEquals(5, afterPlo5Deal.seats[0].holeCards.size)
+        assertEquals(5, afterPlo5Deal.seats[0].holeCardCount)
+        assertTrue(afterPlo5Deal.seats[1].holeCards.isEmpty())
+        assertEquals(5, afterPlo5Deal.seats[1].holeCardCount)
+
+        // Bomb pot on a PLO5 table still deals Double-Board PLO4 (4 cards) so 9-max never exhausts deck
+        val bombDeal = DealEvent(
+            street = Street.FLOP,
+            viewerHoleCards = listOf(PokerCard(51), PokerCard(50), PokerCard(49), PokerCard(48)),
+            boardACards = listOf(PokerCard(0), PokerCard(1), PokerCard(2)),
+            boardBCards = listOf(PokerCard(13), PokerCard(14), PokerCard(15)),
+            dealerSeat = 0,
+            nextActorSeat = 1,
+            isBombPot = true,
+            isDoubleBoard = true,
+            potTotal = 80L,
+        )
+        val afterBombDeal = TableStateReducer.reduce(
+            base,
+            ServerEnvelope(serverSeq = 2L, payload = ServerPayload.Delta(TableDelta(handId = 101L, kind = TableDeltaKind.Deal(bombDeal)))),
+        )
+        assertTrue(afterBombDeal.isBombPot)
+        assertEquals(4, afterBombDeal.seats[0].holeCards.size)
+        assertEquals(4, afterBombDeal.seats[0].holeCardCount)
+        assertEquals(4, afterBombDeal.seats[1].holeCardCount)
+
+        // Show/Muck pending handles 5-card mask (0b11111 = 31)
+        val showdownState = afterPlo5Deal.copy(
+            street = Street.SHOWDOWN,
+            showMuckDecidedHandId = 100L,
+            showMuckChoice = ShowMask.CUSTOM,
+            showMuckCustomMask = 0b01111,
+        )
+        assertTrue(com.example.clubpoker.ui.table.computeShowMuckPending(showdownState, showdownState.heroSeat))
+        assertFalse(
+            com.example.clubpoker.ui.table.computeShowMuckPending(
+                showdownState.copy(showMuckCustomMask = 0b11111),
+                showdownState.heroSeat,
+            ),
+        )
+
+        val singleExplainer = com.example.clubpoker.ui.table.explainShowdownWin(
+            awards = listOf(BoardPotAward(boardIndex = 0, potIndex = 0, winnerSeats = listOf(0), amountEach = 400L)),
+            variant = GameVariant.PLO5,
+            isDoubleBoard = false,
+        )
+        assertEquals(
+            "PLO5 rule: every player must use exactly 2 hole cards + 3 board cards (highlighted in gold).",
+            singleExplainer,
+        )
+        val dualExplainer = com.example.clubpoker.ui.table.explainShowdownWin(
+            awards = listOf(
+                BoardPotAward(boardIndex = 0, potIndex = 0, winnerSeats = listOf(0), amountEach = 200L),
+                BoardPotAward(boardIndex = 1, potIndex = 0, winnerSeats = listOf(1), amountEach = 200L),
+            ),
+            variant = GameVariant.PLO5,
+            isDoubleBoard = true,
+        )
+        assertEquals(
+            "Double-board PLO5: each board awards half the pot using exactly 2 hole + 3 board cards.",
+            dualExplainer,
+        )
+        val bombExplainer = com.example.clubpoker.ui.table.explainShowdownWin(
+            awards = listOf(
+                BoardPotAward(boardIndex = 0, potIndex = 0, winnerSeats = listOf(0), amountEach = 200L),
+                BoardPotAward(boardIndex = 1, potIndex = 0, winnerSeats = listOf(1), amountEach = 200L),
+            ),
+            variant = GameVariant.PLO5,
+            isDoubleBoard = true,
+            isBombPot = true,
+        )
+        assertEquals(
+            "Double-board PLO4: each board awards half the pot using exactly 2 hole + 3 board cards.",
+            bombExplainer,
+        )
+    }
 }

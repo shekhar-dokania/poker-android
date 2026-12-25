@@ -74,6 +74,7 @@ fun QuickSeatLookupOverlay(
 ) {
     val seatCount = if (maxSeats >= 9) 9 else 6
     val displayVariant = when {
+        variant.equals("plo5", ignoreCase = true) -> "PLO5"
         variant.equals("plo4", ignoreCase = true) -> "PLO4"
         variant.equals("roe", ignoreCase = true) -> "ROE"
         else -> "NLH"

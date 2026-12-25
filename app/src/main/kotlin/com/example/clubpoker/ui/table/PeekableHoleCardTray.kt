@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -346,8 +345,8 @@ internal data class OrderedHoleCard(
  * Arranges PLO hole cards (> 2 cards) holistically for instant comprehension:
  * - Paired / trips / quads: keeps every rank group contiguous while maximizing adjacent
  *   same-suit cards (e.g., A♥ A♠ Q♠ 9♦, K♠ A♠ A♥ Q♥, A♥ A♠ K♠ K♥, A♥ A♦ A♠ K♠).
- * - Unpaired connected rundowns (4 distinct ranks spanning <= 4 ranks, or wheel A-5-4-3):
- *   preserves descending rank sequence (e.g., J♠ T♥ 9♦ 8♠) instead of scrambling the wrap.
+ * - Unpaired connected rundowns (4 or 5 distinct ranks spanning <= 4 or <= 5 ranks, or wheel wrap)
+ *   preserve descending rank sequence (e.g., J♠ T♥ 9♦ 8♠) instead of scrambling the wrap.
  * - Other unpaired hands: groups suited cards together (suit count desc, strongest card
  *   in suit desc, then rank desc), e.g., A♠ 8♠ K♥ 4♥, A♠ 9♠ K♦ 4♣.
  * Always preserves [OrderedHoleCard.originalIndex] for ShowMask bitmasks.
@@ -384,12 +383,14 @@ internal fun orderHoleCardsForDisplay(cards: List<PokerCard>): List<OrderedHoleC
 }
 
 private fun isConnectedRundown(cards: List<PokerCard>): Boolean {
-    if (cards.size != 4) return false
+    if (cards.size !in 4..5) return false
     val ranks = cards.map { it.rankIndex }.sortedDescending()
-    if (ranks.distinct().size != 4) return false
-    if (ranks[0] - ranks[3] <= 4) return true
-    // Wheel rundown: Ace (12) + 3 cards within 2..5 (indices 0..3)
-    if (ranks[0] == 12 && ranks[1] <= 3) return true
+    if (ranks.distinct().size != cards.size) return false
+    val maxSpan = if (cards.size == 4) 4 else 5
+    if (ranks.first() - ranks.last() <= maxSpan) return true
+    // Wheel rundown: Ace (12) + low cards within 2..5 (4-card) or 2..6 (5-card)
+    val wheelCap = if (cards.size == 4) 3 else 4
+    if (ranks.first() == 12 && ranks[1] <= wheelCap) return true
     return false
 }
 
@@ -493,7 +494,7 @@ internal fun resolveHeroShowdownCardVisibility(
         choice == com.example.clubpoker.proto.ShowMask.FIRST -> hideByDefaultPref to setOf(0)
         choice == com.example.clubpoker.proto.ShowMask.SECOND -> hideByDefaultPref to setOf(1)
         choice == com.example.clubpoker.proto.ShowMask.CUSTOM -> {
-            val revealed = (0 until 4).filter { (showMuckCustomMask and (1 shl it)) != 0 }.toSet()
+            val revealed = (0 until 5).filter { (showMuckCustomMask and (1 shl it)) != 0 }.toSet()
             hideByDefaultPref to revealed
         }
         else -> hideByDefaultPref to emptySet()
@@ -1017,8 +1018,7 @@ fun PeekableHoleCardTray(
                                         translationY = abs(displayIdx) * sp * 10.dp.toPx()
                                         rotationZ = cardNorm * sp * 12f
                                     }
-                                }
-                                .alpha(if (comboDimmed) 0.45f else 1f),
+                                },
                         ) {
                             PeelableHoleCard(
                                 card = card,
@@ -1032,6 +1032,7 @@ fun PeekableHoleCardTray(
                                 width = cardW,
                                 height = cardH,
                                 dimmed = dimmed,
+                                contentAlpha = if (comboDimmed) 0.45f else 1f,
                                 fourColorDeck = fourColorDeck,
                                 delayMs = idx * 65L,
                                 rotationDeg = tilt,
@@ -1121,6 +1122,7 @@ private fun PeelableHoleCard(
     width: Dp,
     height: Dp,
     dimmed: Boolean,
+    contentAlpha: Float = 1f,
     fourColorDeck: Boolean,
     delayMs: Long,
     rotationDeg: Float,
@@ -1151,7 +1153,7 @@ private fun PeelableHoleCard(
                 val liftScale = 1f + ((if (isMultiCard) 0.03f else 0.055f) * p)
                 scaleX = dealScale * liftScale
                 scaleY = dealScale * liftScale
-                alpha = deal.coerceIn(0f, 1f)
+                alpha = deal.coerceIn(0f, 1f) * contentAlpha.coerceIn(0f, 1f)
                 translationY = ((1f - deal) * -14f) - (p * if (isMultiCard) 26.dp.toPx() else 6.dp.toPx())
                 rotationZ = rotationDeg * deal * (1f - 0.35f * p)
                 rotationX = p * 6f

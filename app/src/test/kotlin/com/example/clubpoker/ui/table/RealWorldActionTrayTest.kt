@@ -319,6 +319,23 @@ class RealWorldActionTrayTest {
             hasContextualPrompt = true,
         )
         assertTrue("PLO4 squeezes for contextual prompts ($ploPromptH < $ploFullH)", ploPromptH < ploFullH)
+
+        // PLO5 (5 cards) on narrow 360dp phone fits without horizontal clipping and squeezes for prompts
+        val (plo5NarrowW, plo5NarrowH) = computeFeltMatCardSize(
+            matWidthDp = 360f,
+            matHeightDp = 280f,
+            cardCount = 5,
+            hasContextualPrompt = false,
+        )
+        assertTrue("PLO5 5 cards fit across 360dp width ($plo5NarrowW)", plo5NarrowW * 4.45f <= 360f)
+        assertTrue("PLO5 card width stays readable >= 52dp ($plo5NarrowW)", plo5NarrowW >= 52f)
+        val (_, plo5PromptH) = computeFeltMatCardSize(
+            matWidthDp = 360f,
+            matHeightDp = 280f,
+            cardCount = 5,
+            hasContextualPrompt = true,
+        )
+        assertTrue("PLO5 squeezes for contextual prompts ($plo5PromptH < $plo5NarrowH)", plo5PromptH < plo5NarrowH)
     }
 
     @Test
@@ -505,7 +522,7 @@ class RealWorldActionTrayTest {
         val playHeights = listOf(92f, 140f, 200f)
         for (w in widths) {
             for (h in playHeights) {
-                for (cardCount in listOf(2, 4)) {
+                for (cardCount in listOf(2, 4, 5)) {
                     val hiddenWheelSize = computeRadialWheelSizeDp(w, h, cardCount, avoidWheelOverlap = false)
                     val wheelSize = computeRadialWheelSizeDp(w, h, cardCount, avoidWheelOverlap = true)
                     assertTrue("Hidden wheel overflows playHeight $h on ${w}x$h (count=$cardCount)", hiddenWheelSize + 8f <= h + 0.01f)
@@ -787,6 +804,9 @@ class RealWorldActionTrayTest {
         assertEquals("ROE • PLO4", formatTableHeaderVariant(isRoe = true, variant = GameVariant.PLO4))
         assertEquals("NLH", formatTableHeaderVariant(isRoe = false, variant = GameVariant.NLH))
         assertEquals("PLO4", formatTableHeaderVariant(isRoe = false, variant = GameVariant.PLO4))
+        assertEquals("PLO5", formatTableHeaderVariant(isRoe = false, variant = GameVariant.PLO5))
+        assertEquals("5-Card Omaha", com.example.clubpoker.data.formatReadableVariantName("PLO5"))
+        assertEquals("PLO5", com.example.clubpoker.data.formatTournamentVariantLabel("Plo5"))
 
         assertEquals(
             "Join my Ace Kicker table: https://acekicker.app/t/XYZ789",

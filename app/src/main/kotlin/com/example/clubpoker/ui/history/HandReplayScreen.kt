@@ -457,13 +457,14 @@ fun HandReplayScreen(
                     }
                     val revealedCount = r.participants.count { p -> p.holeCards.any { it != null } }
                     val isShowdown = !r.winningHand.equals("Won without showdown", ignoreCase = true) || revealedCount >= 2
-                    val replayVariant = if (
+                    val replayVariant = when {
+                        r.variant.trim().equals("PLO5", ignoreCase = true) ||
+                            r.participants.any { p -> p.holeCards.count { it != null && it in 0..51 } >= 5 } ->
+                            GameVariant.PLO5
                         r.variant.trim().equals("PLO4", ignoreCase = true) ||
-                        r.participants.any { p -> p.holeCards.count { it != null && it in 0..51 } >= 4 }
-                    ) {
-                        GameVariant.PLO4
-                    } else {
-                        GameVariant.NLH
+                            r.participants.any { p -> p.holeCards.count { it != null && it in 0..51 } == 4 } ->
+                            GameVariant.PLO4
+                        else -> GameVariant.NLH
                     }
                     val replayBoardA = remember(r.boardA) { r.boardA.filter { it in 0..51 }.map(::PokerCard) }
                     val replayBoardB = remember(r.boardB) { r.boardB.orEmpty().filter { it in 0..51 }.map(::PokerCard) }
@@ -547,8 +548,9 @@ fun HandReplayScreen(
                             .toMap()
                     }
                     val compactTileCards = run1HoleCards.size + r.boardA.size > 7
-                    val tileCardW = if (compactTileCards) 24.dp else 28.dp
-                    val tileCardH = if (compactTileCards) 34.dp else 40.dp
+                    val isPlo5Tile = run1HoleCards.size >= 5
+                    val tileCardW = if (isPlo5Tile) 22.dp else if (compactTileCards) 24.dp else 28.dp
+                    val tileCardH = if (isPlo5Tile) 31.dp else if (compactTileCards) 34.dp else 40.dp
 
                     PokerSurfaceCard(
                         accentBorder = true,

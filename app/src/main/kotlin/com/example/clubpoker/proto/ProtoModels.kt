@@ -15,7 +15,11 @@ enum class SignalQuality(val wire: Int) {
 
 enum class GameVariant(val wire: Int, val label: String) {
     NLH(0, "NLH"),
-    PLO4(1, "PLO4");
+    PLO4(1, "PLO4"),
+    PLO5(2, "PLO5");
+
+    val isOmaha: Boolean
+        get() = this == PLO4 || this == PLO5
 
     companion object {
         fun fromWire(v: Int): GameVariant = entries.firstOrNull { it.wire == v } ?: NLH

@@ -1225,7 +1225,12 @@ internal fun LaunchClubTableSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TableVariantOption.entries.forEach { v ->
                     FilterChip(
                         selected = variant == v,
@@ -1239,7 +1244,7 @@ internal fun LaunchClubTableSheet(
                                 )
                             }
                         },
-                        label = { Text(v.shortLabel) },
+                        label = { Text(v.shortLabel, maxLines = 1, softWrap = false) },
                         colors = pokerFilterChipColors(),
                         border = pokerFilterChipBorder(variant == v),
                     )

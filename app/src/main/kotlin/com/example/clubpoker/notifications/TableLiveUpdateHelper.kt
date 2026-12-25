@@ -87,7 +87,7 @@ object TableLiveUpdateHelper {
             "$cleanName \u2022 $safeBlinds"
         }
 
-        val handSegment = holeCards.take(4).filter { it.isNotBlank() }.joinToString(" ")
+        val handSegment = holeCards.take(5).filter { it.isNotBlank() }.joinToString(" ")
         val boardJoin = boardCards.take(5).filter { it.isNotBlank() }.joinToString(" ")
         val boardSegment = if (boardJoin.isNotEmpty()) {
             if (isDoubleBoard) "Board $boardJoin (2x)" else "Board $boardJoin"
@@ -160,7 +160,7 @@ object TableLiveUpdateHelper {
         }
         ClubPokerPushManager.ensureNotificationChannels(appCtx)
 
-        val holeTokens = holeCards.take(4).map { formatUnicodeCard(it) }
+        val holeTokens = holeCards.take(5).map { formatUnicodeCard(it) }
         val boardTokens = boardCards.take(5).map { formatUnicodeCard(it) }
 
         val privateCopy = buildLiveTableNotificationCopy(

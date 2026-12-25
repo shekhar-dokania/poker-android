@@ -101,7 +101,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val FORMAT_OPTIONS = listOf("all" to "All", "cash" to "Cash", "tournament" to "Tournament")
-internal val STATS_VARIANT_OPTIONS = listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4")
+internal val STATS_VARIANT_OPTIONS = listOf("all" to "All", "Nlh" to "NLH", "Plo4" to "PLO4", "Plo5" to "PLO5")
 
 internal fun filterActiveStatsClubs(clubs: List<ClubSummary>): List<ClubSummary> =
     clubs.filter { it.isActive && it.clubId > 0L }.distinctBy { it.clubId }

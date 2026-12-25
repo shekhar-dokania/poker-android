@@ -154,9 +154,18 @@ import kotlinx.coroutines.launch
 internal fun formatLobbyWalletLabel(walletCenti: Long?): String =
     walletCenti?.let { "${formatCredits(it)} Credits • Runway ›" } ?: "Hosting Credits ›"
 
-internal val QUICK_SEAT_VARIANTS = listOf("NLH", "PLO4", "ROE")
+internal val QUICK_SEAT_VARIANTS = listOf("NLH", "PLO4", "PLO5", "ROE")
+internal val SUPPORTED_QUICK_SEAT_VARIANTS = setOf("NLH", "PLO4", "PLO5", "ROE")
 internal val QUICK_SEAT_SEAT_OPTIONS = listOf(6 to "6-Max", 9 to "9-Max", 2 to "Heads-Up")
 internal const val QUICK_SEAT_HUD_NOTICE = "HUD: Club tables only"
+
+internal fun resolveQuickSeatVariants(remoteVariants: List<String>): List<String> {
+    val filtered = remoteVariants
+        .map { it.trim().uppercase(java.util.Locale.US) }
+        .filter { it in SUPPORTED_QUICK_SEAT_VARIANTS }
+        .distinct()
+    return filtered.ifEmpty { QUICK_SEAT_VARIANTS }
+}
 
 internal fun sanitizeDisplayTableName(label: String): String {
     val trimmed = label.trim()
@@ -260,8 +269,17 @@ fun LobbyScreen(
     var joining by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showQuickSeatSheet by remember { mutableStateOf(false) }
+    val quickSeatVariants = remember(remoteConfig.quickSeat.variants) {
+        resolveQuickSeatVariants(remoteConfig.quickSeat.variants)
+    }
     var quickSeatVariant by remember(remoteConfig.quickSeat.defaultVariant) {
-        mutableStateOf(remoteConfig.quickSeat.defaultVariant)
+        val def = remoteConfig.quickSeat.defaultVariant.trim().uppercase(java.util.Locale.US)
+        mutableStateOf(if (def in quickSeatVariants) def else quickSeatVariants.first())
+    }
+    LaunchedEffect(quickSeatVariants) {
+        if (quickSeatVariant !in quickSeatVariants) {
+            quickSeatVariant = quickSeatVariants.first()
+        }
     }
     var quickSeatMaxSeats by remember(remoteConfig.quickSeat.defaultMaxSeats) {
         mutableStateOf(remoteConfig.quickSeat.defaultMaxSeats)
@@ -688,15 +706,17 @@ fun LobbyScreen(
                                 )
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                QUICK_SEAT_VARIANTS.forEach { v ->
+                                quickSeatVariants.forEach { v ->
                                     val selected = quickSeatVariant == v
                                     FilterChip(
                                         selected = selected,
                                         onClick = { quickSeatVariant = v },
-                                        label = { Text(v, fontWeight = FontWeight.Bold) },
+                                        label = { Text(v, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
                                         colors = pokerFilterChipColors(),
                                         border = pokerFilterChipBorder(selected),
                                     )
@@ -1964,13 +1984,18 @@ fun LobbyScreen(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QUICK_SEAT_VARIANTS.forEach { v ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickSeatVariants.forEach { v ->
                         val selected = quickSeatVariant == v
                         FilterChip(
                             selected = selected,
                             onClick = { quickSeatVariant = v },
-                            label = { Text(v, fontWeight = FontWeight.Bold) },
+                            label = { Text(v, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
                             colors = pokerFilterChipColors(),
                             border = pokerFilterChipBorder(selected),
                         )

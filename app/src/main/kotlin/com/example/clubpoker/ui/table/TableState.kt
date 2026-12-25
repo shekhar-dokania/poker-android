@@ -320,6 +320,7 @@ data class TableUiState(
     val refillSubmitting: Boolean = false,
     val refillError: String? = null,
     val isDoubleBoard: Boolean = false,
+    val isBombPot: Boolean = false,
     val boardA: List<PokerCard> = emptyList(),
     val boardB: List<PokerCard> = emptyList(),
     val pots: List<PotView> = emptyList(),
@@ -626,7 +627,7 @@ fun computeShowMuckPending(state: TableUiState, hero: SeatView?): Boolean {
     if (cardCount <= 0) return false
     if (hero.seat in state.showdownRevealedSeats) return false
     if (state.showMuckDecidedHandId == state.handId && state.showMuckChoice == com.example.clubpoker.proto.ShowMask.MUCK) return false
-    val allMask = (1 shl cardCount.coerceAtMost(4)) - 1
+    val allMask = (1 shl cardCount.coerceAtMost(5)) - 1
     val revealedMask = computeShowMuckRevealedMask(state)
     return (revealedMask and allMask) != allMask
 }
@@ -786,6 +787,7 @@ object TableStateReducer {
                     pauseReason = if (s.isPaused) state.pauseReason else null,
                     pausedZeroBalance = if (s.isPaused) state.pausedZeroBalance else false,
                     isDoubleBoard = s.isDoubleBoard,
+                    isBombPot = if (s.handId != state.handId || isCleanIdle) false else state.isBombPot,
                     boardA = s.boardA,
                     boardB = s.boardB,
                     pots = s.pots,
@@ -1000,6 +1002,7 @@ object TableStateReducer {
             isDisconnectGrace = false,
             isTimebankActive = false,
             isDoubleBoard = false,
+            isBombPot = false,
             isAllInRunout = false,
             postHandRemainingMs = 0,
             postHandTotalMs = 0,
@@ -1052,7 +1055,12 @@ object TableStateReducer {
                         seat.holeCards
                     }
                     val cardCount = if (isNewHand && seat.status != SeatStatus.EMPTY && seat.status != SeatStatus.SITTING_OUT) {
-                        if (state.variant == GameVariant.PLO4) 4 else 2
+                        when {
+                            d.isBombPot -> 4
+                            state.variant == GameVariant.PLO5 -> 5
+                            state.variant == GameVariant.PLO4 -> 4
+                            else -> 2
+                        }
                     } else {
                         seat.holeCardCount
                     }
@@ -1082,6 +1090,7 @@ object TableStateReducer {
                     isDisconnectGrace = false,
                     isTimebankActive = false,
                     isDoubleBoard = d.isDoubleBoard,
+                    isBombPot = if (isNewHand) d.isBombPot else (state.isBombPot || d.isBombPot),
                     boardA = newBoardA,
                     boardB = newBoardB,
                     potTotalOverride = d.potTotal,
@@ -1565,20 +1574,24 @@ fun explainShowdownWin(
     awards: List<com.example.clubpoker.proto.BoardPotAward>,
     variant: GameVariant,
     isDoubleBoard: Boolean,
+    isBombPot: Boolean = false,
 ): String? {
     if (awards.isEmpty()) return null
     if (awards.any { it.winnerSeats.size > 1 }) {
         return "Exact 5-card tie — pot split evenly."
     }
     if (isDoubleBoard || (awards.any { it.boardIndex == 0 } && awards.any { it.boardIndex == 1 })) {
-        return if (variant == GameVariant.PLO4) {
-            "Double-board PLO4: each board awards half the pot using exactly 2 hole + 3 board cards."
-        } else {
-            "Double-board pot: each board awards half the pot to its best 5-card hand."
+        return when {
+            isBombPot -> "Double-board PLO4: each board awards half the pot using exactly 2 hole + 3 board cards."
+            variant.isOmaha -> "Double-board ${variant.label}: each board awards half the pot using exactly 2 hole + 3 board cards."
+            else -> "Double-board pot: each board awards half the pot to its best 5-card hand."
         }
     }
-    if (variant == GameVariant.PLO4) {
+    if (isBombPot) {
         return "PLO4 rule: every player must use exactly 2 hole cards + 3 board cards (highlighted in gold)."
+    }
+    if (variant.isOmaha) {
+        return "${variant.label} rule: every player must use exactly 2 hole cards + 3 board cards (highlighted in gold)."
     }
     val desc = awards.first().handDescription.lowercase()
     if ("high card" in desc || "pair" in desc || "three of a kind" in desc) {

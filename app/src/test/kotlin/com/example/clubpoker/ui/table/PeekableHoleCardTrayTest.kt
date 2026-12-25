@@ -182,6 +182,18 @@ class PeekableHoleCardTrayTest {
                 showMuckCustomMask = 0b1000,
             ),
         )
+        // PLO5 Show 5th card via ShowMask.CUSTOM (bit 0b10000) reveals card index 4
+        assertEquals(
+            true to setOf(4),
+            resolveHeroShowdownCardVisibility(
+                hideByDefaultPref = true,
+                heroAlreadyShown = false,
+                showMuckChoice = ShowMask.CUSTOM,
+                decidedThisHand = true,
+                hasWinningCombo = false,
+                showMuckCustomMask = 0b10000,
+            ),
+        )
     }
 
     @Test
@@ -224,6 +236,15 @@ class PeekableHoleCardTrayTest {
         val fourH = com.example.clubpoker.proto.PokerCard(2 * 13 + 2)
         val dsUnpaired = orderHoleCardsForDisplay(listOf(aS, kH, eightS, fourH))
         assertEquals(listOf(aS, eightS, kH, fourH), dsUnpaired.map { it.card })
+
+        // PLO5 5-card connected rundown stays in descending rank order: J♠ T♥ 9♦ 8♠ 7♣
+        val sevenC = com.example.clubpoker.proto.PokerCard(0 * 13 + 5)
+        val plo5Rundown = orderHoleCardsForDisplay(listOf(eightS, jS, sevenC, nineD, tH))
+        assertEquals(listOf(jS, tH, nineD, eightS, sevenC), plo5Rundown.map { it.card })
+
+        // PLO5 5-card paired double-suited keeps pair contiguous with adjacent suits: K♠ A♠ A♥ Q♥ 9♦
+        val plo5Paired = orderHoleCardsForDisplay(listOf(aS, nineD, qH, aH, kS))
+        assertEquals(listOf(kS, aS, aH, qH, nineD), plo5Paired.map { it.card })
     }
 
     @Test

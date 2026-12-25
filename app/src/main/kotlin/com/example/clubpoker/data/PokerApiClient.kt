@@ -1806,6 +1806,7 @@ class PokerApiClient(
     )
 
     private fun normalizeLaunchVariant(raw: String): String = when (raw.trim().uppercase()) {
+        "PLO5" -> "PLO5"
         "PLO4" -> "PLO4"
         "ROE" -> "ROE"
         else -> "NLH"
@@ -1888,7 +1889,7 @@ class PokerApiClient(
         token = token,
         clubId = clubId,
         tableName = tableName,
-        variant = if (variant == GameVariant.PLO4) "PLO4" else "NLH",
+        variant = variant.label,
         maxSeats = maxSeats,
         smallBlind = smallBlind,
         bigBlind = bigBlind,

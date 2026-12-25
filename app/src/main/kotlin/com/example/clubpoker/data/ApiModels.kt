@@ -552,10 +552,11 @@ data class BuyinRequestDecisionResult(
 )
 
 /**
- * Returns a human-readable poker variant label (`"Hold'em"`, `"Omaha"`, `"Mixed"`).
+ * Returns a human-readable poker variant label (`"Hold'em"`, `"Omaha"`, `"5-Card Omaha"`, `"Mixed"`).
  */
 fun formatReadableVariantName(variant: String): String = when (variant.trim().uppercase(java.util.Locale.US)) {
-    "PLO4", "OMAHA" -> "Omaha"
+    "PLO5", "5-CARD OMAHA" -> "5-Card Omaha"
+    "PLO4", "OMAHA", "PLO" -> "Omaha"
     "ROE", "MIXED" -> "Mixed"
     else -> "Hold'em"
 }
@@ -2913,6 +2914,7 @@ fun formatStackInBigBlinds(stack: Long, bigBlind: Long): String {
 }
 
 fun formatTournamentVariantLabel(variant: String): String = when (variant.trim().uppercase(Locale.US)) {
+    "PLO5" -> "PLO5"
     "PLO4" -> "PLO4"
     "ROE" -> "ROE"
     else -> "NLH"

@@ -801,7 +801,7 @@ internal fun CreateClubScheduleSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("NLH", "PLO4", "ROE").forEach { v ->
+                listOf("NLH", "PLO4", "PLO5", "ROE").forEach { v ->
                     FilterChip(
                         selected = variant == v,
                         onClick = {

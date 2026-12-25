@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -372,9 +373,11 @@ fun OpponentIntelBottomSheet(
 
             when (selectedTab) {
                 0 -> {
-                    // Variant filter pills (All / NLH / PLO4) matching iOS
+                    // Variant filter pills (All / NLH / PLO4 / PLO5) matching iOS
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         STATS_VARIANT_OPTIONS.forEach { (key, label) ->
@@ -396,6 +399,8 @@ fun OpponentIntelBottomSheet(
                                     fontSize = 11.5.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     color = if (active) PokerColors.GoldBright else PokerColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
