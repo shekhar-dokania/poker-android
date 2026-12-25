@@ -3868,9 +3868,6 @@ private fun PortraitPokerFelt(
             val seat = seatsByIdx[actualSeatIdx] ?: SeatView(seat = actualSeatIdx, status = SeatStatus.EMPTY)
             val isHeroSeat = seat.userId == state.heroUserId && seat.userId > 0L
 
-            val isLeftSide = pos.centerX < geom.cx - geom.rx * 0.25f
-            val isRightSide = pos.centerX > geom.cx + geom.rx * 0.25f
-
             Box(
                 modifier = Modifier
                     .offset(x = pos.left.dp, y = pos.top.dp)
@@ -3897,8 +3894,6 @@ private fun PortraitPokerFelt(
                             state.tableHud?.players?.firstOrNull { it.userId == seat.userId }
                         } else null,
                         hasActiveActor = hasActiveActor,
-                        isLeftSide = isLeftSide,
-                        isRightSide = isRightSide,
                         isDealer = state.dealerSeat == seat.seat && state.street != Street.WAITING,
                         isSmallBlind = sbSeat == seat.seat && state.street != Street.WAITING,
                         isBigBlind = bbSeat == seat.seat && state.street != Street.WAITING,
@@ -4001,8 +3996,6 @@ private fun SeatNode(
     isProHud: Boolean = false,
     hudPlayer: com.example.clubpoker.data.TableHudPlayer? = null,
     hasActiveActor: Boolean = false,
-    isLeftSide: Boolean = false,
-    isRightSide: Boolean = false,
     isDealer: Boolean,
     isSmallBlind: Boolean,
     isBigBlind: Boolean,
@@ -4259,17 +4252,12 @@ private fun SeatNode(
                 }
             }
 
-            // Nameplate & Stack (aligned outward on side seats so they never intrude into center boards)
-            val nameplateOffsetX = when {
-                isLeftSide -> (-4).dp
-                isRightSide -> 4.dp
-                else -> 0.dp
-            }
+            // Nameplate & Stack (centered cleanly beneath avatar)
             Column(
                 modifier = Modifier
                     .wrapContentWidth(unbounded = true)
                     .widthIn(min = if (compact) 58.dp else 66.dp, max = if (compact) 76.dp else 86.dp)
-                    .offset(x = nameplateOffsetX, y = (-4).dp)
+                    .offset(y = (-4).dp)
                     .then(
                         if (isActing) {
                             Modifier.shadow(elevation = 6.dp, shape = RoundedCornerShape(8.dp), ambientColor = timerColor, spotColor = timerColor)
