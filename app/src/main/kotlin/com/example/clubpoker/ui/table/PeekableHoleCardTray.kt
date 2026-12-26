@@ -1215,6 +1215,7 @@ private fun HeroCardFace(
         dimmed = dimmed,
         fourColorDeck = fourColorDeck,
         cornerRadius = 9.dp,
+        style = ProCardFaceStyle.HOLE_JUMBO,
         modifier = modifier,
     )
 }

@@ -1710,40 +1710,31 @@ class RealWorldActionTrayTest {
 
     @Test
     fun proCardFaceMetricsPreventOverlapAcrossAllCardSizes() {
-        val mini = computeProCardFaceMetrics(widthDp = 24f, heightDp = 34f, isTen = false)
-        assertTrue(mini.isMiniCentered)
-        assertFalse(mini.showCenterSuit)
+        // Mini opponent & community board cards use clean 2-element centered layout (zero duplicate suits)
+        for ((w, h) in listOf(24f to 34f, 46f to 66f)) {
+            val centered = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = false, style = ProCardFaceStyle.AUTO)
+            assertTrue("Expected centered 2-element layout on ${w}x$h", centered.isCenteredTwoElement)
+            assertEquals(0f, centered.heroSuitDp, 1e-4f)
+            val contentH = centered.rankFontSp + centered.indexGapDp + centered.indexSuitDp
+            assertTrue("Centered content overflows ${w}x$h: contentH=$contentH", contentH <= h - centered.padTopDp - centered.padBottomDp + 2f)
+        }
 
-        for ((w, h) in listOf(46f to 66f, 58f to 84f, 74f to 106f, 92f to 122f, 115f to 156f)) {
-            val ace = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = false)
-            val ten = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = true)
-            val expectCenter = w >= 54f
-            assertFalse(ace.isMiniCentered)
-            assertFalse(ten.isMiniCentered)
-            assertEquals("Center suit visibility mismatch on ${w}x$h", expectCenter, ace.showCenterSuit)
-            assertEquals("Center suit visibility mismatch on ${w}x$h", expectCenter, ten.showCenterSuit)
-            assertTrue("10 should be slightly smaller than A on ${w}x$h", ten.rankFontSp < ace.rankFontSp)
+        // Hero hole cards use clean 2-element GGPoker/ClubGG style (top-left bold rank + single centered lower suit)
+        for ((w, h) in listOf(46f to 74f, 58f to 84f, 74f to 106f, 92f to 122f, 115f to 156f)) {
+            val ace = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = false, style = ProCardFaceStyle.HOLE_JUMBO)
+            val ten = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = true, style = ProCardFaceStyle.HOLE_JUMBO)
+            assertFalse(ace.isCenteredTwoElement)
+            assertFalse(ten.isCenteredTwoElement)
+            assertTrue("10 should be smaller than A on ${w}x$h", ten.rankFontSp < ace.rankFontSp)
             assertTrue("10 should have tighter negative kerning on ${w}x$h", ten.rankLetterSpacingEm < ace.rankLetterSpacingEm)
-            assertEquals("Suit size must be uniform across ranks on ${w}x$h", ace.suitSizeDp, ten.suitSizeDp, 1e-4f)
             for (m in listOf(ace, ten)) {
-                val cornerBlockHeight = m.rankFontSp + m.indexGapDp + m.suitSizeDp
-                val topIndexBottom = m.padVerticalDp + cornerBlockHeight
-                val bottomIndexTop = h - m.padVerticalDp - cornerBlockHeight
-                val leftColRight = m.padHorizontalDp + m.indexColumnWidthDp
-                val rightColLeft = w - m.padHorizontalDp - m.indexColumnWidthDp
-                assertTrue("Vertical overlap on ${w}x$h: topIndexBottom=$topIndexBottom bottomIndexTop=$bottomIndexTop", topIndexBottom < bottomIndexTop)
-                assertTrue("Horizontal overlap on ${w}x$h: leftColRight=$leftColRight rightColLeft=$rightColLeft", leftColRight < rightColLeft)
-
-                if (m.showCenterSuit) {
-                    val centerTop = (h - m.suitSizeDp) / 2f
-                    val centerBottom = centerTop + m.suitSizeDp
-                    val centerLeft = (w - m.suitSizeDp) / 2f
-                    val centerRight = centerLeft + m.suitSizeDp
-                    assertTrue("Top index overlaps center suit on ${w}x$h: topIndexBottom=$topIndexBottom centerTop=$centerTop", topIndexBottom < centerTop)
-                    assertTrue("Center suit overlaps bottom index on ${w}x$h: centerBottom=$centerBottom bottomIndexTop=$bottomIndexTop", centerBottom < bottomIndexTop)
-                    assertTrue("Left index overlaps center suit on ${w}x$h: leftColRight=$leftColRight centerLeft=$centerLeft", leftColRight < centerLeft)
-                    assertTrue("Center suit overlaps right index on ${w}x$h: centerRight=$centerRight rightColLeft=$rightColLeft", centerRight < rightColLeft)
-                }
+                assertEquals("No duplicate small suit on hole card ${w}x$h", 0f, m.indexSuitDp, 1e-4f)
+                assertTrue("Expected non-zero hero suit on ${w}x$h", m.heroSuitDp > 0f)
+                val leftRailRight = m.padStartDp + m.indexColumnWidthDp
+                assertTrue("Left index rail exceeds 50% on ${w}x$h: leftRailRight=$leftRailRight", leftRailRight <= w * 0.50f)
+                val rankBottom = m.padTopDp + m.rankFontSp
+                val heroSuitTop = h - m.padBottomDp - m.heroSuitDp
+                assertTrue("Insufficient vertical clearance on ${w}x$h: rankBottom=$rankBottom heroSuitTop=$heroSuitTop", rankBottom + 4.0f <= heroSuitTop)
             }
         }
     }

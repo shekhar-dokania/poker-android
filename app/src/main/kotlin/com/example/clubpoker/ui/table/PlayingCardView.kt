@@ -51,8 +51,10 @@ import com.example.clubpoker.proto.PokerCard
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlinx.coroutines.delay
 
-private val FourColorClubs = Color(0xFF1B7A43)
-private val FourColorDiamonds = Color(0xFF1565C0)
+private val FourColorClubs = Color(0xFF157A42)
+private val FourColorDiamonds = Color(0xFF1560BD)
+private val CasinoHeartsRed = Color(0xFFCF222E)
+private val CasinoSpadesBlack = Color(0xFF161922)
 
 @Composable
 fun AnimatedPlayingCard(
@@ -254,16 +256,24 @@ fun RoyalNavyCardBack(
     }
 }
 
+internal enum class ProCardFaceStyle {
+    AUTO,
+    BOARD_CENTERED,
+    HOLE_JUMBO,
+}
+
 internal data class ProCardFaceMetrics(
-    val isMiniCentered: Boolean,
-    val showCenterSuit: Boolean,
+    val isCenteredTwoElement: Boolean,
     val cornerRadiusDp: Float,
-    val padHorizontalDp: Float,
-    val padVerticalDp: Float,
+    val padStartDp: Float,
+    val padTopDp: Float,
+    val padEndDp: Float,
+    val padBottomDp: Float,
     val rankFontSp: Float,
     val rankLetterSpacingEm: Float,
-    val suitSizeDp: Float,
+    val indexSuitDp: Float,
     val indexGapDp: Float,
+    val heroSuitDp: Float,
     val indexColumnWidthDp: Float,
 )
 
@@ -271,74 +281,60 @@ internal fun computeProCardFaceMetrics(
     widthDp: Float,
     heightDp: Float,
     isTen: Boolean = false,
+    style: ProCardFaceStyle = ProCardFaceStyle.AUTO,
 ): ProCardFaceMetrics {
     val w = widthDp.coerceAtLeast(16f)
     val h = heightDp.coerceAtLeast(22f)
     val cornerRadius = (w * 0.125f).coerceIn(4.5f, 10f)
-    if (w < 34f) {
-        val baseRank = (w * 0.44f).coerceIn(9.5f, 14f)
+    val useCentered = when (style) {
+        ProCardFaceStyle.BOARD_CENTERED -> true
+        ProCardFaceStyle.HOLE_JUMBO -> false
+        ProCardFaceStyle.AUTO -> w < 56f
+    }
+    if (useCentered) {
+        val baseRank = (w * 0.46f).coerceIn(10f, 24f)
+        val suitSize = (w * 0.50f).coerceIn(9f, 25f)
+        val padH = maxOf(1.5f, w * 0.04f)
+        val padV = maxOf(1.5f, h * 0.05f)
         return ProCardFaceMetrics(
-            isMiniCentered = true,
-            showCenterSuit = false,
+            isCenteredTwoElement = true,
             cornerRadiusDp = cornerRadius,
-            padHorizontalDp = 1.5f,
-            padVerticalDp = 1.5f,
-            rankFontSp = if (isTen) baseRank * 0.88f else baseRank,
-            rankLetterSpacingEm = if (isTen) -0.06f else 0f,
-            suitSizeDp = (w * 0.38f).coerceIn(8.5f, 12.5f),
-            indexGapDp = 1.5f,
+            padStartDp = padH,
+            padTopDp = padV,
+            padEndDp = padH,
+            padBottomDp = padV,
+            rankFontSp = if (isTen) baseRank * 0.84f else baseRank,
+            rankLetterSpacingEm = if (isTen) -0.07f else -0.02f,
+            indexSuitDp = suitSize,
+            indexGapDp = (h * 0.06f).coerceIn(1.5f, 5.0f),
+            heroSuitDp = 0f,
             indexColumnWidthDp = 0f,
         )
     }
-    val baseRank = (w * 0.25f).coerceIn(13f, 26f)
-    val rankSp = if (isTen) baseRank * 0.86f else baseRank
-    val suitSize = (w * 0.21f).coerceIn(10f, 22f)
-    val padHorizontal = maxOf(3.5f, w * 0.08f)
-    val padVertical = maxOf(3.0f, h * 0.055f)
-    val indexGap = (w * 0.022f).coerceIn(1.0f, 2.2f)
-    val indexColumnWidth = maxOf(suitSize, baseRank * 1.02f)
+    val baseRank = (w * 0.41f).coerceIn(16f, 38f)
+    val rankSp = if (isTen) baseRank * 0.84f else baseRank
+    val padStart = maxOf(4.0f, w * 0.095f)
+    val padTop = maxOf(2.5f, h * 0.045f)
+    val padEnd = padStart
+    val padBottom = maxOf(6.0f, h * 0.125f)
+    val indexColumnWidth = baseRank * 0.94f
+    val rankBottomY = padTop + rankSp * 1.05f
+    val availableH = maxOf(16f, h - padBottom - rankBottomY - 4f)
+    val heroSuit = minOf((w * 0.50f).coerceIn(20f, 52f), availableH)
     return ProCardFaceMetrics(
-        isMiniCentered = false,
-        showCenterSuit = w >= 54f,
+        isCenteredTwoElement = false,
         cornerRadiusDp = cornerRadius,
-        padHorizontalDp = padHorizontal,
-        padVerticalDp = padVertical,
+        padStartDp = padStart,
+        padTopDp = padTop,
+        padEndDp = padEnd,
+        padBottomDp = padBottom,
         rankFontSp = rankSp,
-        rankLetterSpacingEm = if (isTen) -0.06f else -0.01f,
-        suitSizeDp = suitSize,
-        indexGapDp = indexGap,
+        rankLetterSpacingEm = if (isTen) -0.08f else -0.02f,
+        indexSuitDp = 0f,
+        indexGapDp = 0f,
+        heroSuitDp = heroSuit,
         indexColumnWidthDp = indexColumnWidth,
     )
-}
-
-@Composable
-private fun CardCornerIndex(
-    rankText: String,
-    suitIndex: Int,
-    color: Color,
-    rankStyle: TextStyle,
-    suitSize: Dp,
-    indexGap: Dp,
-    minColumnWidth: Dp,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier.widthIn(min = minColumnWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(indexGap),
-    ) {
-        Text(
-            text = rankText,
-            style = rankStyle,
-            maxLines = 1,
-            softWrap = false,
-        )
-        SuitIcon(
-            suitIndex = suitIndex,
-            color = color,
-            size = suitSize,
-        )
-    }
 }
 
 @Composable
@@ -350,27 +346,30 @@ internal fun ProPlayingCardFace(
     fourColorDeck: Boolean,
     cornerRadius: Dp,
     modifier: Modifier = Modifier,
+    style: ProCardFaceStyle = ProCardFaceStyle.AUTO,
 ) {
     val metrics = computeProCardFaceMetrics(
         widthDp = width.value,
         heightDp = height.value,
         isTen = card.rankText == "10",
+        style = style,
     )
-    val fg = if (fourColorDeck) {
+    val baseFg = if (fourColorDeck) {
         when (card.suitIndex) {
             0 -> FourColorClubs
             1 -> FourColorDiamonds
-            2 -> PokerColors.CardRed
-            else -> PokerColors.CardBlack
+            2 -> CasinoHeartsRed
+            else -> CasinoSpadesBlack
         }
     } else {
-        if (card.isRed) PokerColors.CardRed else PokerColors.CardBlack
+        if (card.isRed) CasinoHeartsRed else CasinoSpadesBlack
     }
+    val fg = if (dimmed) baseFg.copy(alpha = 0.72f) else baseFg
 
     val bgBrush = if (dimmed) {
-        Brush.verticalGradient(listOf(Color(0xFFD6D9DD), Color(0xFFC3C7CC)))
+        Brush.verticalGradient(listOf(Color(0xFFD4D8DE), Color(0xFFC2C7CE)))
     } else {
-        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFAFBFD), Color(0xFFF1F3F6)))
+        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFAFBFD), Color(0xFFEEF1F5)))
     }
     val shape = RoundedCornerShape(cornerRadius)
     val rankStyle = TextStyle(
@@ -385,26 +384,38 @@ internal fun ProPlayingCardFace(
     Box(
         modifier = modifier
             .background(bgBrush)
-            .border(1.dp, if (dimmed) Color(0x33000000) else Color(0x22000000), shape),
+            .border(1.dp, if (dimmed) Color(0x380F172A) else Color(0x280F172A), shape),
     ) {
         if (!dimmed) {
+            // Whisper-subtle suit-colored bottom wash for effortless peripheral suit recognition
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1.0f to baseFg.copy(alpha = 0.055f),
+                        ),
+                    ),
+            )
+            // Crisp top specular highlight
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.75.dp)
                     .padding(horizontal = cornerRadius * 0.5f)
                     .align(Alignment.TopCenter)
-                    .background(Color.White.copy(alpha = 0.65f)),
+                    .background(Color.White.copy(alpha = 0.85f)),
             )
         }
 
-        if (metrics.isMiniCentered) {
+        if (metrics.isCenteredTwoElement) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        horizontal = metrics.padHorizontalDp.dp,
-                        vertical = metrics.padVerticalDp.dp,
+                        horizontal = metrics.padStartDp.dp,
+                        vertical = metrics.padTopDp.dp,
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(metrics.indexGapDp.dp, Alignment.CenterVertically),
@@ -418,50 +429,31 @@ internal fun ProPlayingCardFace(
                 SuitIcon(
                     suitIndex = card.suitIndex,
                     color = fg,
-                    size = metrics.suitSizeDp.dp,
+                    size = metrics.indexSuitDp.dp,
                 )
             }
         } else {
-            // Option 3: Uniform 3-suit layout with upright bottom-right corner index
-            CardCornerIndex(
-                rankText = card.rankText,
-                suitIndex = card.suitIndex,
-                color = fg,
-                rankStyle = rankStyle,
-                suitSize = metrics.suitSizeDp.dp,
-                indexGap = metrics.indexGapDp.dp,
-                minColumnWidth = metrics.indexColumnWidthDp.dp,
+            // Clean 2-element GGPoker/ClubGG Hero hole card: top-left bold rank + single centered lower suit
+            Text(
+                text = card.rankText,
+                style = rankStyle,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(
-                        start = metrics.padHorizontalDp.dp,
-                        top = metrics.padVerticalDp.dp,
+                        start = metrics.padStartDp.dp,
+                        top = metrics.padTopDp.dp,
                     ),
             )
 
-            if (metrics.showCenterSuit) {
-                SuitIcon(
-                    suitIndex = card.suitIndex,
-                    color = fg,
-                    size = metrics.suitSizeDp.dp,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-
-            CardCornerIndex(
-                rankText = card.rankText,
+            SuitIcon(
                 suitIndex = card.suitIndex,
                 color = fg,
-                rankStyle = rankStyle,
-                suitSize = metrics.suitSizeDp.dp,
-                indexGap = metrics.indexGapDp.dp,
-                minColumnWidth = metrics.indexColumnWidthDp.dp,
+                size = metrics.heroSuitDp.dp,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(
-                        end = metrics.padHorizontalDp.dp,
-                        bottom = metrics.padVerticalDp.dp,
-                    ),
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = metrics.padBottomDp.dp),
             )
         }
     }
@@ -527,60 +519,62 @@ fun SuitIcon(
         val w = this.size.width
         val h = this.size.height
         when (suitIndex) {
-            // Clubs ♣
+            // Clubs ♣ — sculpted casino trefoil + concave-flared stem
             0 -> {
-                val r = w * 0.22f
-                drawCircle(color = color, radius = r, center = Offset(w * 0.50f, h * 0.29f))
-                drawCircle(color = color, radius = r, center = Offset(w * 0.27f, h * 0.56f))
-                drawCircle(color = color, radius = r, center = Offset(w * 0.73f, h * 0.56f))
-                drawCircle(color = color, radius = w * 0.14f, center = Offset(w * 0.50f, h * 0.50f))
+                val r = w * 0.215f
+                drawCircle(color = color, radius = r, center = Offset(w * 0.50f, h * 0.28f))
+                drawCircle(color = color, radius = r, center = Offset(w * 0.275f, h * 0.55f))
+                drawCircle(color = color, radius = r, center = Offset(w * 0.725f, h * 0.55f))
+                drawCircle(color = color, radius = w * 0.15f, center = Offset(w * 0.50f, h * 0.50f))
                 val stem = Path().apply {
-                    moveTo(w * 0.44f, h * 0.58f)
-                    lineTo(w * 0.56f, h * 0.58f)
-                    lineTo(w * 0.65f, h * 0.94f)
-                    lineTo(w * 0.35f, h * 0.94f)
+                    moveTo(w * 0.46f, h * 0.56f)
+                    lineTo(w * 0.54f, h * 0.56f)
+                    quadraticTo(w * 0.56f, h * 0.80f, w * 0.67f, h * 0.93f)
+                    lineTo(w * 0.33f, h * 0.93f)
+                    quadraticTo(w * 0.44f, h * 0.80f, w * 0.46f, h * 0.56f)
                     close()
                 }
                 drawPath(path = stem, color = color)
             }
-            // Diamonds ♦
+            // Diamonds ♦ — concave-waisted 4-facet casino diamond
             1 -> {
                 val diamond = Path().apply {
                     moveTo(w * 0.50f, h * 0.05f)
-                    lineTo(w * 0.88f, h * 0.50f)
-                    lineTo(w * 0.50f, h * 0.95f)
-                    lineTo(w * 0.12f, h * 0.50f)
+                    quadraticTo(w * 0.63f, h * 0.33f, w * 0.88f, h * 0.50f)
+                    quadraticTo(w * 0.63f, h * 0.67f, w * 0.50f, h * 0.95f)
+                    quadraticTo(w * 0.37f, h * 0.67f, w * 0.12f, h * 0.50f)
+                    quadraticTo(w * 0.37f, h * 0.33f, w * 0.50f, h * 0.05f)
                     close()
                 }
                 drawPath(path = diamond, color = color)
             }
-            // Hearts ♥
+            // Hearts ♥ — sculpted deep-cleft symmetrical heart
             2 -> {
                 val heart = Path().apply {
                     moveTo(w * 0.50f, h * 0.92f)
-                    cubicTo(w * 0.16f, h * 0.68f, w * 0.04f, h * 0.46f, w * 0.06f, h * 0.30f)
-                    cubicTo(w * 0.08f, h * 0.11f, w * 0.28f, h * 0.05f, w * 0.42f, h * 0.16f)
-                    cubicTo(w * 0.46f, h * 0.20f, w * 0.49f, h * 0.25f, w * 0.50f, h * 0.29f)
-                    cubicTo(w * 0.51f, h * 0.25f, w * 0.54f, h * 0.20f, w * 0.58f, h * 0.16f)
-                    cubicTo(w * 0.72f, h * 0.05f, w * 0.92f, h * 0.11f, w * 0.94f, h * 0.30f)
-                    cubicTo(w * 0.96f, h * 0.46f, w * 0.84f, h * 0.68f, w * 0.50f, h * 0.92f)
+                    cubicTo(w * 0.18f, h * 0.69f, w * 0.04f, h * 0.48f, w * 0.07f, h * 0.31f)
+                    cubicTo(w * 0.09f, h * 0.12f, w * 0.27f, h * 0.06f, w * 0.41f, h * 0.15f)
+                    cubicTo(w * 0.455f, h * 0.185f, w * 0.485f, h * 0.24f, w * 0.50f, h * 0.29f)
+                    cubicTo(w * 0.515f, h * 0.24f, w * 0.545f, h * 0.185f, w * 0.59f, h * 0.15f)
+                    cubicTo(w * 0.73f, h * 0.06f, w * 0.91f, h * 0.12f, w * 0.93f, h * 0.31f)
+                    cubicTo(w * 0.96f, h * 0.48f, w * 0.82f, h * 0.69f, w * 0.50f, h * 0.92f)
                     close()
                 }
                 drawPath(path = heart, color = color)
             }
-            // Spades ♠
+            // Spades ♠ — spear-tipped recurve spade + concave-flared stem
             else -> {
                 val spade = Path().apply {
                     moveTo(w * 0.50f, h * 0.06f)
-                    cubicTo(w * 0.84f, h * 0.30f, w * 0.95f, h * 0.48f, w * 0.92f, h * 0.64f)
-                    cubicTo(w * 0.89f, h * 0.79f, w * 0.70f, h * 0.83f, w * 0.56f, h * 0.71f)
-                    lineTo(w * 0.53f, h * 0.68f)
-                    lineTo(w * 0.65f, h * 0.94f)
-                    lineTo(w * 0.35f, h * 0.94f)
-                    lineTo(w * 0.47f, h * 0.68f)
-                    lineTo(w * 0.44f, h * 0.71f)
-                    cubicTo(w * 0.30f, h * 0.83f, w * 0.11f, h * 0.79f, w * 0.08f, h * 0.64f)
-                    cubicTo(w * 0.05f, h * 0.48f, w * 0.16f, h * 0.30f, w * 0.50f, h * 0.06f)
+                    cubicTo(w * 0.83f, h * 0.30f, w * 0.95f, h * 0.49f, w * 0.92f, h * 0.65f)
+                    cubicTo(w * 0.89f, h * 0.80f, w * 0.70f, h * 0.83f, w * 0.56f, h * 0.705f)
+                    lineTo(w * 0.535f, h * 0.675f)
+                    quadraticTo(w * 0.555f, h * 0.81f, w * 0.67f, h * 0.93f)
+                    lineTo(w * 0.33f, h * 0.93f)
+                    quadraticTo(w * 0.445f, h * 0.81f, w * 0.465f, h * 0.675f)
+                    lineTo(w * 0.44f, h * 0.705f)
+                    cubicTo(w * 0.30f, h * 0.83f, w * 0.11f, h * 0.80f, w * 0.08f, h * 0.65f)
+                    cubicTo(w * 0.05f, h * 0.49f, w * 0.17f, h * 0.30f, w * 0.50f, h * 0.06f)
                     close()
                 }
                 drawPath(path = spade, color = color)
