@@ -63,8 +63,8 @@ class TableViewModel(
     private val _blockedUserIds = MutableStateFlow<Set<Long>>(emptySet())
     val blockedUserIds: StateFlow<Set<Long>> = _blockedUserIds.asStateFlow()
 
-    private val _actionEffectEvents = MutableSharedFlow<Pair<Int, ActionKind>>(extraBufferCapacity = 32)
-    val actionEffectEvents: SharedFlow<Pair<Int, ActionKind>> = _actionEffectEvents.asSharedFlow()
+    private val _actionEffectEvents = MutableSharedFlow<Triple<Int, ActionKind, Long>>(extraBufferCapacity = 32)
+    val actionEffectEvents: SharedFlow<Triple<Int, ActionKind, Long>> = _actionEffectEvents.asSharedFlow()
 
     private val wsTokenProvider: suspend (String?) -> String? = { failedJwt ->
         val mgr = api.sessionManagerOrNull()
@@ -338,7 +338,7 @@ class TableViewModel(
                 val actionKindDelta = (env.payload as? ServerPayload.Delta)?.delta?.kind as? TableDeltaKind.Action
                 if (actionKindDelta != null) {
                     val actSeat = actionKindDelta.event.seat
-                    _actionEffectEvents.tryEmit(actSeat to actionKindDelta.event.actionKind)
+                    _actionEffectEvents.tryEmit(Triple(actSeat, actionKindDelta.event.actionKind, actionKindDelta.event.amount))
                     val badgeSeq = _uiState.value.seatActionBadges[actSeat]?.seq
                     if (badgeSeq != null) {
                         actionBadgeJobs.remove(actSeat)?.cancel()

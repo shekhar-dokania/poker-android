@@ -59,6 +59,8 @@ import com.example.clubpoker.ui.table.computeBetChipCenter
 import com.example.clubpoker.ui.table.drawCasinoChipDisc
 import com.example.clubpoker.ui.table.computeSeatRingGeometry
 import com.example.clubpoker.ui.table.formatChipAmount
+import com.example.clubpoker.ui.table.computeTableChipThresholds
+import com.example.clubpoker.ui.table.isOversizedAllIn
 import com.example.clubpoker.ui.table.pokerBetChipColor
 import com.example.clubpoker.ui.theme.PokerColors
 import kotlin.math.PI
@@ -1034,11 +1036,19 @@ internal fun ReplayPokerTable(
                         .zIndex(6f),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val replayPriorPot = if (frame.potTotal > 0L) (frame.potTotal - st.streetBet).coerceAtLeast(effectiveBb) else 0L
+                    val isSeatAllIn = (st.actionLabel?.startsWith("ALL") == true) || st.stack == 0L
                     ReplayCasinoBetChipPill(
                         amount = st.streetBet,
                         bigBlind = effectiveBb,
                         displayInBigBlinds = displayInBigBlinds,
                         compact = isCompactPreview,
+                        isOversizedAllIn = isOversizedAllIn(
+                            amount = st.streetBet,
+                            potTotal = replayPriorPot,
+                            bigBlind = effectiveBb,
+                            isAllIn = isSeatAllIn,
+                        ),
                     )
                 }
             }
@@ -1052,9 +1062,10 @@ private fun ReplayCasinoBetChipPill(
     bigBlind: Long,
     displayInBigBlinds: Boolean,
     compact: Boolean,
+    isOversizedAllIn: Boolean = false,
 ) {
-    val chipColor = pokerBetChipColor(amount, bigBlind)
-    val stacked = amount >= bigBlind * 4L
+    val chipColor = pokerBetChipColor(amount, bigBlind, isOversizedAllIn = isOversizedAllIn)
+    val stacked = amount >= computeTableChipThresholds(bigBlind).crimsonMin
     val chipHeight = if (compact) 12.dp else 15.dp
     val chipWidth = if (stacked) (if (compact) 15.dp else 18.dp) else chipHeight
 

@@ -3,6 +3,7 @@ package com.example.clubpoker.ui.table
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,7 +56,9 @@ import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,9 +74,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -103,6 +108,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -205,12 +211,37 @@ internal data class NonOverlappingCardsLayout(
     val cardSpacingDp: Float,
     val centerOffsetXDp: Float,
     val totalWidthDp: Float,
+    val centerOffsetYDp: Float = 0f,
 )
 
 /**
- * Pure helper computing Hero's hole-card size, overlap spacing, and horizontal center offset
- * inside Tier 2 of the personal felt mat so cards NEVER collide with [RadialBettingWheel]
- * at any `restingWheelX` (`normX in 0f..1f`) across `360dp..430dp` viewports.
+ * Pure helper snapping the radial wheel to the Left (`0f`) or Right (`1f`) lower dock.
+ * Vertical resting position is always pinned to `1f` (lower rail) so upward drag is strictly
+ * for tossing/committing a bet and never parks the wheel over Hero's chip stacks.
+ */
+internal fun snapWheelDockSide(normX: Float): Pair<Float, Float> =
+    (if (normX >= 0.5f) 1f else 0f) to 1f
+
+/**
+ * Pure helper reserving the Top Shelf height for Hero's 3D chip stacks inside Tier 2.
+ */
+internal fun computeHeroChipStackZoneHeightDp(
+    playHeightDp: Float,
+    reserveChipStackSpace: Boolean = true,
+): Float {
+    if (!reserveChipStackSpace) return 0f
+    return when {
+        playHeightDp >= 190f -> (playHeightDp * 0.36f).coerceIn(76f, 92f)
+        playHeightDp >= 140f -> (playHeightDp * 0.34f).coerceIn(54f, 74f)
+        else -> (playHeightDp * 0.32f).coerceIn(40f, 52f)
+    }
+}
+
+/**
+ * Pure helper computing Hero's hole-card size, overlap spacing, and horizontal/vertical offsets
+ * inside Tier 2 of the personal felt mat using Option A (Mirrored Left/Right Poker Seat):
+ * - Top Shelf holds Hero's 3D chip stacks; Bottom Shelf holds crisp real-table hole cards.
+ * - On-turn, the wheel docks Left or Right and the Seat Column sits on the opposite side.
  */
 internal fun computeRadialWheelSizeDp(
     matWidthDp: Float,
@@ -218,10 +249,18 @@ internal fun computeRadialWheelSizeDp(
     cardCount: Int = 2,
     avoidWheelOverlap: Boolean = false,
 ): Float {
-    val trimForPlo = avoidWheelOverlap && cardCount > 2
-    val maxCap = if (trimForPlo) 166f else 176f
-    val widthRatio = if (trimForPlo) 0.41f else 0.45f
-    val maxByHeight = (playHeightDp - 8f).coerceAtLeast(72f)
+    val maxCap = when {
+        cardCount >= 5 -> 154f
+        cardCount > 2 -> 160f
+        else -> 166f
+    }
+    val widthRatio = when {
+        cardCount >= 5 -> 0.39f
+        cardCount > 2 -> 0.41f
+        else -> 0.42f
+    }
+    val verticalReserve = if (playHeightDp >= 185f) 28f else 8f
+    val maxByHeight = (playHeightDp - verticalReserve).coerceAtLeast(72f)
     val maxByWidth = matWidthDp * widthRatio
     return min(maxCap, min(maxByHeight, maxByWidth)).coerceIn(72f, maxCap)
 }
@@ -235,6 +274,7 @@ internal fun computeNonOverlappingCardsLayout(
     wheelLeftDp: Float,
     wheelSizeDp: Float,
     avoidWheelOverlap: Boolean = false,
+    reserveChipStackSpace: Boolean = true,
 ): NonOverlappingCardsLayout {
     val safeW = matWidthDp.coerceAtLeast(240f)
     val safeH = playHeightDp.coerceAtLeast(64f)
@@ -242,15 +282,27 @@ internal fun computeNonOverlappingCardsLayout(
     val isTwoCard = count <= 2
     val isFiveCard = count >= 5
     val aspect = if (isTwoCard) 0.72f else if (isFiveCard) 0.62f else 0.66f
-    val maxCardH = (safeH - if (safeH < 120f) 18f else 22f).coerceAtLeast(46f)
 
-    if (!wheelVisible || !avoidWheelOverlap) {
+    val chipZoneH = computeHeroChipStackZoneHeightDp(safeH, reserveChipStackSpace)
+    val chipGap = if (chipZoneH > 0f) 6f else 0f
+    val cardZoneTop = chipZoneH + chipGap
+    val cardZoneBottom = safeH - 8f
+    val cardZoneH = (cardZoneBottom - cardZoneTop).coerceAtLeast(46f)
+    val centerOffsetYDp = if (chipZoneH > 0f) ((cardZoneTop + cardZoneBottom) / 2f - safeH / 2f) else 0f
+
+    if (!wheelVisible) {
+        val maxCapH = when {
+            isTwoCard -> if (hasContextualPrompt) 114f else 128f
+            isFiveCard -> if (hasContextualPrompt) 98f else 108f
+            else -> if (hasContextualPrompt) 104f else 116f
+        }
+        val maxCardH = min(cardZoneH - 6f, maxCapH).coerceAtLeast(44f)
         val spacing = if (isTwoCard) -4f else if (isFiveCard) 2f else 4f
         val fanSlack = 12f
-        val availableW = (safeW - 16f - fanSlack).coerceAtLeast(80f)
+        val availableW = (safeW - 20f - fanSlack).coerceAtLeast(80f)
         val maxWByZone = (availableW - (count - 1) * spacing) / count.toFloat()
         val maxWByH = maxCardH * aspect
-        val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 46f else if (isFiveCard) 32f else 36f)
+        val cardW = min(maxWByH, maxWByZone).coerceAtLeast(if (isTwoCard) 42f else if (isFiveCard) 30f else 34f)
         val cardH = min(maxCardH, cardW / aspect)
         val totalW = count * cardW + (count - 1) * spacing + fanSlack
         return NonOverlappingCardsLayout(
@@ -259,11 +311,12 @@ internal fun computeNonOverlappingCardsLayout(
             cardSpacingDp = spacing,
             centerOffsetXDp = 0f,
             totalWidthDp = totalW,
+            centerOffsetYDp = centerOffsetYDp,
         )
     }
 
     val edgePad = 8f
-    val wheelGap = 6f
+    val wheelGap = 8f
     val wheelRight = wheelLeftDp + wheelSizeDp
     val leftZoneLeft = edgePad
     val leftZoneRight = wheelLeftDp - wheelGap
@@ -277,11 +330,18 @@ internal fun computeNonOverlappingCardsLayout(
     val zoneRight = if (useRightZone) rightZoneRight else leftZoneRight
     val zoneW = (zoneRight - zoneLeft).coerceAtLeast(60f)
 
+    val maxCapH = when {
+        isTwoCard -> 122f
+        isFiveCard -> 104f
+        else -> 110f
+    }
+    val maxCardH = min(cardZoneH - 4f, maxCapH).coerceAtLeast(44f)
+
     val fanSlack = if (isTwoCard) 8f else 4f
     val usableW = (zoneW - fanSlack).coerceAtLeast(56f)
     val idealSpacing = if (isTwoCard) -6f else if (isFiveCard) 0f else 2f
     val maxOverlapFrac = if (isTwoCard) 0.14f else if (isFiveCard) 0.42f else 0.36f
-    val minCardW = if (isTwoCard) 44f else if (isFiveCard) 30f else 34f
+    val minCardW = if (isTwoCard) 38f else if (isFiveCard) 28f else 32f
     val effectiveFactor = 1f + (count - 1) * (1f - maxOverlapFrac)
 
     val cardW = min(maxCardH * aspect, usableW / effectiveFactor).coerceAtLeast(minCardW)
@@ -309,6 +369,7 @@ internal fun computeNonOverlappingCardsLayout(
         cardSpacingDp = spacing,
         centerOffsetXDp = clampedCenter - safeW / 2f,
         totalWidthDp = totalW,
+        centerOffsetYDp = centerOffsetYDp,
     )
 }
 
@@ -468,8 +529,12 @@ internal fun computeRealWorldChipSpec(
     raiseMode: Boolean,
     canRaise: Boolean,
     displayInBigBlinds: Boolean,
+    potTotal: Long = 0L,
+    minBuyin: Long = 0L,
+    maxBuyin: Long = 0L,
 ): RealWorldChipActionSpec? {
     val bbStep = bigBlind.coerceAtLeast(1L)
+    val thresholds = computeTableChipThresholds(bbStep, minBuyin, maxBuyin)
     if (toCall <= 0L) {
         if (!canRaise) return null
         val isAllIn = selectedRaise >= maxStackTotal
@@ -485,12 +550,24 @@ internal fun computeRealWorldChipSpec(
             else -> "Bet"
         }
         val amountLabel = formatChipAmount(selectedRaise, bbStep, displayInBigBlinds)
-        val chipColor = pokerBetChipColor(selectedRaise, bbStep)
+        val oversizedAllIn = isOversizedAllIn(
+            amount = selectedRaise,
+            potTotal = potTotal,
+            bigBlind = bbStep,
+            isAllIn = isAllIn,
+        )
+        val chipColor = pokerBetChipColor(
+            amount = selectedRaise,
+            bigBlind = bbStep,
+            minBuyin = minBuyin,
+            maxBuyin = maxBuyin,
+            isOversizedAllIn = oversizedAllIn,
+        )
         val accentColor = if (isAllIn) PokerColors.Gold else Color(0xFF4ADE80)
         val layers = when {
-            isAllIn -> 4
-            selectedRaise >= bbStep * 8 -> 3
-            selectedRaise >= bbStep * 3 -> 2
+            isAllIn || selectedRaise >= thresholds.purpleMin -> 4
+            selectedRaise >= thresholds.goldMin -> 3
+            selectedRaise >= thresholds.crimsonMin -> 2
             else -> 1
         }
         return RealWorldChipActionSpec(
@@ -520,16 +597,29 @@ internal fun computeRealWorldChipSpec(
     }
     val commitAmt = if (isRaising) selectedRaise else callAmt
     val amountLabel = formatChipAmount(commitAmt, bbStep, displayInBigBlinds)
-    val chipColor = pokerBetChipColor(if (isRaising) selectedRaise else maxOf(currentBet, callAmt), bbStep)
+    val colorAmount = if (isRaising) selectedRaise else maxOf(currentBet, callAmt)
+    val oversizedAllIn = isOversizedAllIn(
+        amount = colorAmount,
+        potTotal = potTotal,
+        bigBlind = bbStep,
+        isAllIn = isAllIn,
+    )
+    val chipColor = pokerBetChipColor(
+        amount = colorAmount,
+        bigBlind = bbStep,
+        minBuyin = minBuyin,
+        maxBuyin = maxBuyin,
+        isOversizedAllIn = oversizedAllIn,
+    )
     val accentColor = when {
         isAllIn -> PokerColors.Gold
         !isRaising -> Color(0xFF34D399)
         else -> PokerColors.Gold
     }
     val layers = when {
-        isAllIn -> 4
-        commitAmt >= bbStep * 8 -> 3
-        commitAmt >= bbStep * 3 -> 2
+        isAllIn || commitAmt >= thresholds.purpleMin -> 4
+        commitAmt >= thresholds.goldMin -> 3
+        commitAmt >= thresholds.crimsonMin -> 2
         else -> 1
     }
     val commitCue = when {
@@ -738,40 +828,44 @@ internal fun computeArcLandmarks(
     bigBlind: Long,
     street: Street,
     isPlo4: Boolean,
+    smallBlind: Long = 0L,
 ): List<ArcLandmark> {
     if (maxTotal <= minRaise) return emptyList()
     val safeBb = maxOf(1L, bigBlind)
+    val chipUnit = computeTableChipUnit(smallBlind, safeBb)
     val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
     val candidates: List<Triple<String, Long, Boolean>> = if (street == Street.PREFLOP && !isPlo4) {
         if (currentBet <= safeBb) {
+            val open22 = roundToChipUnit((safeBb * 22L) / 10L, chipUnit)
+            val open22Label = if (open22 == safeBb * 2L) "2x" else "2.2x"
             listOf(
-                Triple("2.2x", roundToStep((safeBb * 22L) / 10L, maxOf(1L, safeBb / 10L)), false),
-                Triple("2.5x", roundToStep((safeBb * 25L) / 10L, maxOf(1L, safeBb / 10L)), false),
+                Triple(open22Label, open22, false),
+                Triple("2.5x", roundToChipUnit((safeBb * 25L) / 10L, chipUnit), false),
                 Triple("3x", safeBb * 3L, false),
                 Triple("4x", safeBb * 4L, true),
-                Triple("1.5x Pot", currentBet + (potUnit * 1.5).roundToInt().toLong(), false),
-                Triple("2x Pot", currentBet + potUnit * 2L, false),
+                Triple("1.5x Pot", roundToChipUnit(currentBet + (potUnit * 1.5).roundToInt().toLong(), chipUnit), false),
+                Triple("2x Pot", roundToChipUnit(currentBet + potUnit * 2L, chipUnit), false),
             )
         } else {
             listOf(
-                Triple("2.5x", (currentBet * 25L) / 10L, false),
+                Triple("2.5x", roundToChipUnit((currentBet * 25L) / 10L, chipUnit), false),
                 Triple("3x", currentBet * 3L, false),
-                Triple("Pot", potRaiseAmount, true),
-                Triple("1.5x", currentBet + (potUnit * 1.5).roundToInt().toLong(), false),
-                Triple("2x", currentBet + potUnit * 2L, false),
+                Triple("Pot", roundToChipUnit(potRaiseAmount, chipUnit), true),
+                Triple("1.5x", roundToChipUnit(currentBet + (potUnit * 1.5).roundToInt().toLong(), chipUnit), false),
+                Triple("2x", roundToChipUnit(currentBet + potUnit * 2L, chipUnit), false),
             )
         }
     } else {
         buildList {
-            add(Triple("1/3", currentBet + potUnit / 3L, false))
-            add(Triple("1/2", currentBet + potUnit / 2L, false))
-            add(Triple("2/3", currentBet + (potUnit * 2L) / 3L, false))
-            add(Triple("3/4", currentBet + (potUnit * 3L) / 4L, false))
-            add(Triple("Pot", potRaiseAmount, true))
+            add(Triple("1/3", roundToChipUnit(currentBet + potUnit / 3L, chipUnit), false))
+            add(Triple("1/2", roundToChipUnit(currentBet + potUnit / 2L, chipUnit), false))
+            add(Triple("2/3", roundToChipUnit(currentBet + (potUnit * 2L) / 3L, chipUnit), false))
+            add(Triple("3/4", roundToChipUnit(currentBet + (potUnit * 3L) / 4L, chipUnit), false))
+            add(Triple("Pot", roundToChipUnit(potRaiseAmount, chipUnit), true))
             if (!isPlo4) {
-                add(Triple("1.25x", currentBet + (potUnit * 1.25).roundToInt().toLong(), false))
-                add(Triple("1.5x", currentBet + (potUnit * 1.5).roundToInt().toLong(), false))
-                add(Triple("2x", currentBet + potUnit * 2L, false))
+                add(Triple("1.25x", roundToChipUnit(currentBet + (potUnit * 1.25).roundToInt().toLong(), chipUnit), false))
+                add(Triple("1.5x", roundToChipUnit(currentBet + (potUnit * 1.5).roundToInt().toLong(), chipUnit), false))
+                add(Triple("2x", roundToChipUnit(currentBet + potUnit * 2L, chipUnit), false))
             }
         }
     }
@@ -801,6 +895,7 @@ internal fun computeArcAmountFromFraction(
     isPlo4: Boolean,
     street: Street,
     enableMagneticSnap: Boolean = true,
+    smallBlind: Long = 0L,
 ): Long {
     if (maxTotal <= minRaise) return minRaise
     val f = fraction.coerceIn(0f, 1f)
@@ -808,7 +903,7 @@ internal fun computeArcAmountFromFraction(
     if (f >= 0.998f) return maxTotal
 
     if (enableMagneticSnap) {
-        val landmarks = computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, street, isPlo4)
+        val landmarks = computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, street, isPlo4, smallBlind)
         val nearest = landmarks.minByOrNull { abs(it.fraction - f) }
         if (nearest != null && abs(nearest.fraction - f) <= 0.015f) {
             return nearest.amount.coerceIn(minRaise, maxTotal)
@@ -858,16 +953,18 @@ internal fun computeAdaptiveStepAmount(
     currentBet: Long,
     bigBlind: Long,
     isPlo4: Boolean,
+    smallBlind: Long = 0L,
 ): Long {
     if (maxTotal <= minRaise) return minRaise
     val safeBb = maxOf(1L, bigBlind)
+    val chipUnit = computeTableChipUnit(smallBlind, safeBb)
     val clamped = currentAmount.coerceIn(minRaise, maxTotal)
     if (isPlo4 || maxTotal <= potRaiseAmount) {
         return (clamped + direction.toLong() * safeBb).coerceIn(minRaise, maxTotal)
     }
     val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
     val overbetStops = listOf(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0)
-        .map { mult -> minOf(maxTotal, currentBet + (potUnit * mult).roundToInt().toLong()) } + maxTotal
+        .map { mult -> minOf(maxTotal, roundToChipUnit(currentBet + (potUnit * mult).roundToInt().toLong(), chipUnit)) } + maxTotal
 
     return if (direction > 0) {
         if (clamped < potRaiseAmount) {
@@ -891,14 +988,16 @@ internal fun buildOverbetPresetWedges(
     currentBet: Long,
     bigBlind: Long,
     isPlo4: Boolean,
+    smallBlind: Long = 0L,
 ): List<RadialPresetWedge> {
     if (isPlo4 || maxTotal <= potRaiseAmount) return emptyList()
     val safeBb = maxOf(1L, bigBlind)
+    val chipUnit = computeTableChipUnit(smallBlind, safeBb)
     val potUnit = maxOf(safeBb, potRaiseAmount - currentBet)
     val candidates = listOf(
-        "1.25x" to (currentBet + (potUnit * 1.25).roundToInt().toLong()),
-        "1.5x" to (currentBet + (potUnit * 1.5).roundToInt().toLong()),
-        "2x" to (currentBet + potUnit * 2L),
+        "1.25x" to roundToChipUnit(currentBet + (potUnit * 1.25).roundToInt().toLong(), chipUnit),
+        "1.5x" to roundToChipUnit(currentBet + (potUnit * 1.5).roundToInt().toLong(), chipUnit),
+        "2x" to roundToChipUnit(currentBet + potUnit * 2L, chipUnit),
     )
     val seen = HashSet<Long>()
     return buildList {
@@ -989,6 +1088,7 @@ fun RealWorldSplitTableLayout(
     onSaveWheelPosition: (Float, Float) -> Unit,
     onHeroFoldKinematics: (FoldGestureKinematics) -> Unit = {},
     onHeroChipActionKinematics: (ChipGestureKinematics) -> Unit = {},
+    onHeroChipTrain: (List<BetLaunchChipItem>) -> Unit = {},
     tableContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1034,6 +1134,9 @@ fun RealWorldSplitTableLayout(
     var isScrubbingArc by remember(state.handId, state.turnToken) {
         mutableStateOf(false)
     }
+    var hasActivelySizedBet by remember(state.handId, state.turnToken) {
+        mutableStateOf(false)
+    }
     var customKeypadOpen by remember(state.handId, state.turnToken) {
         mutableStateOf(false)
     }
@@ -1068,6 +1171,7 @@ fun RealWorldSplitTableLayout(
                 allowAllIn = allowAllIn,
                 variant = state.variant,
                 playerStreetBet = hero.streetBet,
+                smallBlind = state.smallBlind,
             )
         } else {
             emptyList()
@@ -1077,18 +1181,18 @@ fun RealWorldSplitTableLayout(
     val standardWedges = remember(toCall, presets, state.isHeroTurn) {
         if (state.isHeroTurn) buildRadialPresetWedges(toCall, presets) else emptyList()
     }
-    val overbetWedges = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, isPlo4, state.isHeroTurn) {
+    val overbetWedges = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, state.smallBlind, bbStep, isPlo4, state.isHeroTurn) {
         if (state.isHeroTurn) {
-            buildOverbetPresetWedges(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, isPlo4)
+            buildOverbetPresetWedges(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, isPlo4, state.smallBlind)
         } else {
             emptyList()
         }
     }
     val hasOverbetBank = overbetWedges.isNotEmpty()
     val wedges = if (showOverbetBank && hasOverbetBank) overbetWedges else standardWedges
-    val arcLandmarks = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4, canRaise, state.isHeroTurn) {
+    val arcLandmarks = remember(minRaise, maxTotal, potRaiseAmount, state.currentBet, state.smallBlind, bbStep, state.street, isPlo4, canRaise, state.isHeroTurn) {
         if (canRaise && state.isHeroTurn) {
-            computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4)
+            computeArcLandmarks(minRaise, maxTotal, potRaiseAmount, state.currentBet, bbStep, state.street, isPlo4, state.smallBlind)
         } else {
             emptyList()
         }
@@ -1104,6 +1208,8 @@ fun RealWorldSplitTableLayout(
         isPlo4 = isPlo4,
     )
 
+    val chipMinBuyin = if (state.inTournamentMode) 0L else state.minBuyin
+    val chipMaxBuyin = if (state.inTournamentMode) 0L else state.maxBuyin
     val chipSpec = when {
         hero != null && state.isHeroTurn -> computeRealWorldChipSpec(
             toCall = toCall,
@@ -1116,6 +1222,9 @@ fun RealWorldSplitTableLayout(
             raiseMode = raiseMode,
             canRaise = canRaise,
             displayInBigBlinds = displayPrefs.displayInBigBlinds,
+            potTotal = state.potTotal,
+            minBuyin = chipMinBuyin,
+            maxBuyin = chipMaxBuyin,
         )
         preActionActive && toCall > 0L && hero != null -> computeRealWorldChipSpec(
             toCall = toCall,
@@ -1128,6 +1237,9 @@ fun RealWorldSplitTableLayout(
             raiseMode = false,
             canRaise = false,
             displayInBigBlinds = displayPrefs.displayInBigBlinds,
+            potTotal = state.potTotal,
+            minBuyin = chipMinBuyin,
+            maxBuyin = chipMaxBuyin,
         )
         else -> null
     }
@@ -1149,6 +1261,62 @@ fun RealWorldSplitTableLayout(
     val wheelTossAlpha = remember { Animatable(1f) }
     var wheelDragBanner by remember { mutableStateOf<String?>(null) }
     var wheelOverTable by remember { mutableStateOf(false) }
+    var stackRecoilSeq by remember { mutableIntStateOf(0) }
+    var stackGainSeq by remember { mutableIntStateOf(0) }
+    var isHeroStackShuffling by remember { mutableStateOf(false) }
+    var lastHeroAwardHandId by remember { mutableLongStateOf(-1L) }
+    var feltChipLaunches by remember { mutableStateOf<List<HeroFeltChipLaunch>>(emptyList()) }
+    var nextFeltLaunchId by remember { mutableLongStateOf(1L) }
+    var latestStackCenterX by remember { mutableFloatStateOf(0f) }
+    var latestStackCenterY by remember { mutableFloatStateOf(0f) }
+    var latestTotalWidthPx by remember { mutableFloatStateOf(0f) }
+    var latestDividerYPx by remember { mutableFloatStateOf(0f) }
+
+    val heroWonLastAwards = hero != null &&
+        state.lastAwards.any { hero.seat in it.winnerSeats && it.amountEach > 0L }
+    LaunchedEffect(state.handId, state.lastAwards) {
+        if (heroWonLastAwards && state.handId != lastHeroAwardHandId) {
+            lastHeroAwardHandId = state.handId
+            stackGainSeq += 1
+            val hSeat = hero?.seat
+            if (hSeat != null && latestTotalWidthPx > 0f && latestStackCenterX > 0f) {
+                val winnerAward = state.lastAwards
+                    .filter { hSeat in it.winnerSeats }
+                    .sumOf { it.amountEach }
+                val bbWin = state.bigBlind.coerceAtLeast(1L)
+                val winColor = resolvePotSweepChipColor(
+                    winnerAwardAmount = winnerAward,
+                    potTotal = state.potTotal,
+                    bigBlind = bbWin,
+                    minBuyin = if (state.inTournamentMode) 0L else state.minBuyin,
+                    maxBuyin = if (state.inTournamentMode) 0L else state.maxBuyin,
+                )
+                val winCols = computeBetChipColumns(
+                    amount = winnerAward,
+                    smallBlind = state.smallBlind,
+                    bigBlind = bbWin,
+                    maxBuyin = if (state.inTournamentMode) 0L else state.maxBuyin,
+                )
+                val incoming = HeroFeltChipLaunch(
+                    id = nextFeltLaunchId++,
+                    startX = latestTotalWidthPx / 2f,
+                    startY = (latestDividerYPx - with(density) { 10.dp.toPx() }).coerceAtLeast(0f),
+                    targetX = latestStackCenterX,
+                    targetY = latestStackCenterY,
+                    angleNorm = 0f,
+                    intensity = 0.5f,
+                    isAllIn = false,
+                    isIncoming = true,
+                    chips = buildBetLaunchChipTrain(
+                        betOutColumns = winCols,
+                        fallbackColor = winColor,
+                        maxTotalChips = 10,
+                    ),
+                )
+                feltChipLaunches = (feltChipLaunches + incoming).takeLast(6)
+            }
+        }
+    }
     var bannerWidthPx by remember { mutableStateOf(0) }
     var cardPeekProgress by remember(state.handId) { mutableFloatStateOf(0f) }
     var cardFoldDragging by remember(state.handId) { mutableStateOf(false) }
@@ -1261,25 +1429,47 @@ fun RealWorldSplitTableLayout(
         ).dp
         val wheelSizePx = with(density) { wheelSizeDp.toPx() }
 
-        // Strict resting bounds for RadialBettingWheel INSIDE Tier 2 of the personal felt mat
+        // Strict resting bounds for RadialBettingWheel locked to Left/Right lower dock INSIDE Tier 2
         val padXPx = with(density) { 8.dp.toPx() }
         val padTopPx = with(density) { (tier1ReservedDp + 4f).dp.toPx() }
-        val padBottomPx = with(density) { (tier3HeightDp + 4f).dp.toPx() }
+        val padBottomPx = with(density) { (tier3HeightDp + if (middlePlayHeightDp >= 185f) 24f else 4f).dp.toPx() }
         val minWheelX = matSideInsetPx + padXPx
         val maxWheelX = (matSideInsetPx + effectiveMatWidthPx - wheelSizePx - padXPx).coerceAtLeast(minWheelX)
         val minWheelY = (dividerYPx + padTopPx).coerceAtMost(totalHeightPx - wheelSizePx - padBottomPx)
         val maxWheelY = (totalHeightPx - wheelSizePx - padBottomPx).coerceAtLeast(minWheelY)
 
-        val (clampedNormX, clampedNormY) = clampWheelNormalizedPos(
-            displayPrefs.radialWheelPosX,
-            displayPrefs.radialWheelPosY,
-        )
-        val restingWheelX = minWheelX + clampedNormX * (maxWheelX - minWheelX)
-        val restingWheelY = minWheelY + clampedNormY * (maxWheelY - minWheelY)
+        val (snappedNormX, _) = snapWheelDockSide(displayPrefs.radialWheelPosX)
+        val restingWheelX = if (snappedNormX >= 0.5f) maxWheelX else minWheelX
+        val restingWheelY = maxWheelY
         val wheelLeftDp = with(density) { restingWheelX.toDp().value }
 
-        // Responsive hole card dimensions: unchanged centered big cards when hidden by default;
-        // side-by-side non-overlapping beside wheel only when cards are shown face up.
+        val isSizingOrDragging = hasActivelySizedBet || isScrubbingArc || wheelOverTable || wheelDragY.value < -12f
+        val heroStackAmount = hero?.stack ?: 0L
+        val baseStackColumns = remember(heroStackAmount, state.smallBlind, bbStep, chipMinBuyin, chipMaxBuyin) {
+            computeHeroChipStackColumns(
+                stack = heroStackAmount,
+                bigBlind = bbStep,
+                minBuyin = chipMinBuyin,
+                maxBuyin = chipMaxBuyin,
+                smallBlind = state.smallBlind,
+            )
+        }
+        val stackSplit = computeHeroStackSplitForBet(
+            baseColumns = baseStackColumns,
+            heroStack = heroStackAmount,
+            isHeroTurn = state.isHeroTurn,
+            isSizingOrDragging = isSizingOrDragging,
+            previewCommitAmount = chipSpec?.commitAmount ?: 0L,
+            smallBlind = state.smallBlind,
+            bigBlind = bbStep,
+            maxBuyin = chipMaxBuyin,
+        )
+        val hasHeroStack = hero != null && heroStackAmount > 0L && !showRebuyCta
+        val wheelOnRight = snappedNormX >= 0.5f
+        val sideBetOffsetDp = if (wheelOnRight) 46f else -46f
+
+        // Option A two-shelf Poker Seat layout: crisp shrunk cards on Bottom Shelf below 3D chip stacks,
+        // centered off-turn and docked opposite the lower Left/Right wheel on-turn.
         val cardsLayout = computeNonOverlappingCardsLayout(
             matWidthDp = effectiveMatWidthDp,
             playHeightDp = middlePlayHeightDp,
@@ -1289,7 +1479,34 @@ fun RealWorldSplitTableLayout(
             wheelLeftDp = wheelLeftDp,
             wheelSizeDp = wheelSizeDp.value,
             avoidWheelOverlap = avoidWheelOverlap,
+            reserveChipStackSpace = hasHeroStack,
         )
+        val wheelCenterXDp = with(density) { (restingWheelX + wheelSizePx / 2f).toDp().value }
+        val wheelCenterYDp = with(density) { (restingWheelY + wheelSizePx / 2f).toDp().value }
+        val tier2TopYDp = tableHeightValDp + tier1ReservedDp
+        val tier2BottomYDp = maxHeight.value - tier3HeightDp
+        val cardsCenterXDp = maxWidth.value / 2f + cardsLayout.centerOffsetXDp
+        val cardsLeftXDp = cardsCenterXDp - cardsLayout.totalWidthDp / 2f
+        val cardsRightXDp = cardsCenterXDp + cardsLayout.totalWidthDp / 2f
+        val stackPlacementDp = computeHeroChipStackAnchor(
+            totalWidth = maxWidth.value,
+            tier2TopY = tier2TopYDp,
+            tier2BottomY = tier2BottomYDp,
+            wheelCenterX = wheelCenterXDp,
+            wheelCenterY = wheelCenterYDp,
+            wheelSize = wheelSizeDp.value,
+            isWheelOrPreActionVisible = chipSpec != null,
+            cardsLeftX = cardsLeftXDp,
+            cardsRightX = cardsRightXDp,
+        )
+        val curStackXPx = with(density) { stackPlacementDp.centerX.dp.toPx() }
+        val curStackYPx = with(density) { stackPlacementDp.centerY.dp.toPx() }
+        LaunchedEffect(curStackXPx, curStackYPx, totalWidthPx, dividerYPx) {
+            latestStackCenterX = curStackXPx
+            latestStackCenterY = curStackYPx
+            latestTotalWidthPx = totalWidthPx
+            latestDividerYPx = dividerYPx
+        }
         val animatedCardW by animateDpAsState(
             targetValue = cardsLayout.cardWidthDp.dp,
             animationSpec = tween(180),
@@ -1309,6 +1526,11 @@ fun RealWorldSplitTableLayout(
             targetValue = cardsLayout.centerOffsetXDp.dp,
             animationSpec = tween(180),
             label = "feltCardsBiasX",
+        )
+        val cardsVerticalBiasOffsetDp by animateDpAsState(
+            targetValue = cardsLayout.centerOffsetYDp.dp,
+            animationSpec = tween(180),
+            label = "feltCardsBiasY",
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1371,19 +1593,80 @@ fun RealWorldSplitTableLayout(
                         )
                     },
             ) {
-                // Subtle felt vignette & double-tap check ripple ring
+                // First-person casino felt backdrop: warm overhead lamp pool, curved betting line, mahogany leather chair bolster & check ripple
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+
+                    // 1. Warm overhead casino table lamp spotlight
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x24E8C87A), Color(0x0A1F5A42), Color.Transparent),
+                            center = Offset(w * 0.5f, h * 0.34f),
+                            radius = max(w, h) * 0.58f,
+                        ),
+                        topLeft = Offset(0f, -h * 0.25f),
+                        size = Size(w, h * 1.15f),
+                    )
+                    // Deep emerald edge/corner vignette for tactile depth
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(Color(0x55000000), Color.Transparent),
                             startY = 0f,
-                            endY = 20.dp.toPx(),
+                            endY = 22.dp.toPx(),
                         ),
-                        size = Size(size.width, 20.dp.toPx()),
+                        size = Size(w, 22.dp.toPx()),
                     )
+
+                    // 2. Subtle curved champagne-gold felt betting line near top rail
+                    val betEdgeY = 16.dp.toPx()
+                    val betMidY = 22.dp.toPx()
+                    val betLinePath = Path().apply {
+                        moveTo(0f, betEdgeY)
+                        quadraticBezierTo(w * 0.5f, betMidY + 8.dp.toPx(), w, betEdgeY)
+                    }
+                    drawPath(
+                        path = betLinePath,
+                        color = Color(0x38D4AF37),
+                        style = Stroke(width = 1.2.dp.toPx()),
+                    )
+
+                    // 3. Curved padded mahogany-leather armrest / chair bolster rail along the bottom edge
+                    val bolsterEdgeTop = h - 38.dp.toPx()
+                    val bolsterCenterTop = h - 26.dp.toPx()
+                    val bolsterPath = Path().apply {
+                        moveTo(0f, bolsterEdgeTop)
+                        quadraticBezierTo(w * 0.5f, bolsterCenterTop, w, bolsterEdgeTop)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    drawPath(
+                        path = bolsterPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFF2E1A10), Color(0xFF170C07), Color(0xFF0A0503)),
+                            startY = bolsterEdgeTop,
+                            endY = h,
+                        ),
+                    )
+                    val bolsterRimPath = Path().apply {
+                        moveTo(0f, bolsterEdgeTop)
+                        quadraticBezierTo(w * 0.5f, bolsterCenterTop, w, bolsterEdgeTop)
+                    }
+                    drawPath(
+                        path = bolsterRimPath,
+                        color = Color(0x73633C26),
+                        style = Stroke(width = 2.5.dp.toPx()),
+                    )
+                    drawPath(
+                        path = bolsterRimPath,
+                        color = PokerColors.Gold.copy(alpha = 0.48f),
+                        style = Stroke(width = 1.2.dp.toPx()),
+                    )
+
                     if (matCheckRipple.value > 0.01f) {
                         val center = if (matTapOffset == Offset.Zero) {
-                            Offset(size.width / 2f, size.height / 2f)
+                            Offset(w / 2f, h / 2f)
                         } else {
                             matTapOffset
                         }
@@ -1444,6 +1727,7 @@ fun RealWorldSplitTableLayout(
                         animatedCardH = animatedCardH,
                         animatedCardSpacing = animatedCardSpacing,
                         cardsHorizontalBiasOffsetDp = cardsHorizontalBiasOffsetDp,
+                        cardsVerticalBiasOffsetDp = cardsVerticalBiasOffsetDp,
                         onSelectedShowMaskChange = { selectedShowMask = it },
                         onHeroFoldKinematics = onHeroFoldKinematics,
                         onAction = onAction,
@@ -1470,6 +1754,27 @@ fun RealWorldSplitTableLayout(
                     )
                 }
             }
+        }
+
+        // 3b. Hero's physical countable casino chip stacks on the personal felt mat (long-press to riffle shuffle)
+        if (hasHeroStack && baseStackColumns.isNotEmpty()) {
+            HeroFeltChipStacks(
+                columns = stackSplit.remainingColumns,
+                betOutColumns = stackSplit.betOutColumns,
+                wheelOnRight = wheelOnRight,
+                placement = stackPlacementDp,
+                recoilTrigger = stackRecoilSeq,
+                gainTrigger = stackGainSeq,
+                feedback = feedback,
+                soundEnabled = displayPrefs.soundEffectsEnabled,
+                hapticsEnabled = displayPrefs.hapticsEnabled,
+                canDoubleTapCheck = canDoubleTapCheck,
+                onDoubleTapCheck = { triggerDoubleTapCheck(null) },
+                onShufflingChanged = { isHeroStackShuffling = it },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(if (isHeroStackShuffling) 30f else 18f),
+            )
         }
 
         // 4. Movable Radial Casino Betting Wheel, scrub pill, overbet/exact controls, keypad, and drop banner
@@ -1525,15 +1830,66 @@ fun RealWorldSplitTableLayout(
             onShowOverbetBankChange = { showOverbetBank = it },
             onSelectedWedgeIndexChange = { selectedWedgeIndex = it },
             onIsScrubbingArcChange = { isScrubbingArc = it },
+            onHasActivelySizedBetChange = { hasActivelySizedBet = it },
             onCustomKeypadOpenChange = { customKeypadOpen = it },
             onWheelDragBannerChange = { wheelDragBanner = it },
             onWheelOverTableChange = { wheelOverTable = it },
             onBannerWidthPxChange = { bannerWidthPx = it },
             onSaveWheelPosition = onSaveWheelPosition,
             onHeroChipActionKinematics = onHeroChipActionKinematics,
+            onHeroBetLaunch = { spec, kin ->
+                stackRecoilSeq += 1
+                val isAllInLaunch = spec.actionKind == ActionKind.ALL_IN
+                val launchSplit = computeHeroStackSplitForBet(
+                    baseColumns = baseStackColumns,
+                    heroStack = heroStackAmount,
+                    isHeroTurn = true,
+                    isSizingOrDragging = true,
+                    previewCommitAmount = spec.commitAmount,
+                    smallBlind = state.smallBlind,
+                    bigBlind = bbStep,
+                    maxBuyin = chipMaxBuyin,
+                )
+                val launchOffsetDp = if (launchSplit.betOutColumns.isNotEmpty()) sideBetOffsetDp else sideBetOffsetDp * 0.6f
+                val startXPx = with(density) { (stackPlacementDp.centerX + launchOffsetDp).dp.toPx() }
+                val startYPx = with(density) { stackPlacementDp.centerY.dp.toPx() }
+                val targetXPx = totalWidthPx / 2f + kin.angleNorm * with(density) { 36.dp.toPx() }
+                val targetYPx = (dividerYPx - with(density) { 54.dp.toPx() }).coerceAtLeast(with(density) { 24.dp.toPx() })
+                val train = buildBetLaunchChipTrain(
+                    betOutColumns = launchSplit.betOutColumns,
+                    fallbackColor = spec.chipColor,
+                )
+                onHeroChipTrain(train)
+                val launch = HeroFeltChipLaunch(
+                    id = nextFeltLaunchId++,
+                    startX = startXPx,
+                    startY = startYPx,
+                    targetX = targetXPx,
+                    targetY = targetYPx,
+                    angleNorm = kin.angleNorm,
+                    intensity = kin.intensity,
+                    isAllIn = isAllInLaunch,
+                    isIncoming = false,
+                    chips = train,
+                )
+                feltChipLaunches = (feltChipLaunches + launch).takeLast(6)
+            },
             onAction = onAction,
             onSetPreAction = onSetPreAction,
         )
+
+        // 5. Felt-to-table chip launch animation tied to Hero's physical chip stacks
+        if (feltChipLaunches.isNotEmpty()) {
+            HeroFeltBetLaunchOverlay(
+                launches = feltChipLaunches,
+                onLaunchFinished = { finishedId ->
+                    feltChipLaunches = feltChipLaunches.filterNot { it.id == finishedId }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(45f),
+            )
+        }
     }
 }
 
@@ -1807,6 +2163,7 @@ private fun RealWorldTier2CardZone(
     animatedCardH: androidx.compose.ui.unit.Dp,
     animatedCardSpacing: androidx.compose.ui.unit.Dp,
     cardsHorizontalBiasOffsetDp: androidx.compose.ui.unit.Dp,
+    cardsVerticalBiasOffsetDp: androidx.compose.ui.unit.Dp,
     onSelectedShowMaskChange: (Int) -> Unit,
     onHeroFoldKinematics: (FoldGestureKinematics) -> Unit,
     onAction: (ActionKind, Long) -> Unit,
@@ -1872,7 +2229,7 @@ private fun RealWorldTier2CardZone(
             }
             Box(
                 modifier = Modifier
-                    .offset(x = cardsHorizontalBiasOffsetDp)
+                    .offset(x = cardsHorizontalBiasOffsetDp, y = cardsVerticalBiasOffsetDp)
                     .graphicsLayer {
                         alpha = if (showRebuyCta) 0.42f else 1f
                         clip = false
@@ -2066,12 +2423,14 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
     onShowOverbetBankChange: (Boolean) -> Unit,
     onSelectedWedgeIndexChange: (Int?) -> Unit,
     onIsScrubbingArcChange: (Boolean) -> Unit,
+    onHasActivelySizedBetChange: (Boolean) -> Unit,
     onCustomKeypadOpenChange: (Boolean) -> Unit,
     onWheelDragBannerChange: (String?) -> Unit,
     onWheelOverTableChange: (Boolean) -> Unit,
     onBannerWidthPxChange: (Int) -> Unit,
     onSaveWheelPosition: (Float, Float) -> Unit,
     onHeroChipActionKinematics: (ChipGestureKinematics) -> Unit,
+    onHeroBetLaunch: (RealWorldChipActionSpec, ChipGestureKinematics) -> Unit = { _, _ -> },
     onAction: (ActionKind, Long) -> Unit,
     onSetPreAction: (PreActionKind, Long) -> Unit,
 ) {
@@ -2082,6 +2441,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
     val latestOnAction by rememberUpdatedState(onAction)
     val latestOnSetPreAction by rememberUpdatedState(onSetPreAction)
     val latestOnHeroChipActionKinematics by rememberUpdatedState(onHeroChipActionKinematics)
+    val latestOnHeroBetLaunch by rememberUpdatedState(onHeroBetLaunch)
     val latestWheelDragBanner by rememberUpdatedState(wheelDragBanner)
 
     val isCompactPreAction = isPreActionCompactChipMode(
@@ -2103,6 +2463,10 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
             val clampedDy = dy.coerceIn(minTableDy, maxDy)
             val centerY = restingWheelY + wheelSizePx / 2f + clampedDy
             val overTable = isWheelBetDraggedOntoTable(centerY, dividerYPx)
+            val currentCenterX = restingWheelX + wheelSizePx / 2f + clampedDx
+            val currentlyOnRight = restingWheelX + wheelSizePx / 2f >= totalWidthPx / 2f
+            val crossedSide = (currentCenterX >= totalWidthPx / 2f) != currentlyOnRight
+            val targetSideLabel = if (currentlyOnRight) "left" else "right"
             if (overTable && !wheelOverTable) {
                 feedback.play(PokerCue.DRAG_THRESHOLD, displayPrefs.soundEffectsEnabled, displayPrefs.hapticsEnabled)
             }
@@ -2113,11 +2477,14 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     isCompactPreAction && overTable ->
                         if (isAutoCallArmed) "✓ Release on table to Cancel Auto-Call"
                         else "✓ Release on table to Auto-Call ${spec.amountLabel}"
+                    isCompactPreAction && crossedSide ->
+                        "Release to dock chip on $targetSideLabel"
                     isCompactPreAction ->
-                        if (isAutoCallArmed) "Move chip • Flick up to cancel"
-                        else "Move chip • Flick up to Auto-Call"
+                        if (isAutoCallArmed) "Flick up to cancel • Slide across to flip side"
+                        else "Flick up to Auto-Call • Slide across to flip side"
                     overTable -> "✓ Release on table to ${spec.title} ${spec.amountLabel}"
-                    else -> "Move wheel • Flick up to ${spec.title}"
+                    crossedSide -> "Release to dock wheel on $targetSideLabel"
+                    else -> "Flick up to ${spec.title} • Slide across to flip side"
                 },
             )
             scope.launch {
@@ -2166,6 +2533,9 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                 val targetY = wheelDragY.value - with(density) { (84f + kin.intensity * 44f).dp.toPx() }
                 val targetRot = kin.angleNorm * (6f + kin.intensity * 10f)
                 val targetScale = (0.92f - kin.intensity * 0.08f)
+                if (state.isHeroTurn) {
+                    latestOnHeroBetLaunch(spec, kin)
+                }
                 scope.launch {
                     try {
                         launch {
@@ -2234,6 +2604,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     wheelTossScale.snapTo(1f)
                 }
                 if (state.isHeroTurn) {
+                    latestOnHeroBetLaunch(spec, kin)
                     onHeroChipActionKinematics(kin)
                     onAction(spec.actionKind, spec.commitAmount)
                 } else if (preActionActive && toCall > 0L) {
@@ -2245,20 +2616,23 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     )
                 }
             } else {
-                val targetX = (restingWheelX + dx).coerceIn(minWheelX, maxWheelX)
-                val targetY = (restingWheelY + dy).coerceIn(minWheelY, maxWheelY)
-                val spanX = (maxWheelX - minWheelX).coerceAtLeast(1f)
-                val spanY = (maxWheelY - minWheelY).coerceAtLeast(1f)
-                val (nx, ny) = clampWheelNormalizedPos(
-                    (targetX - minWheelX) / spanX,
-                    (targetY - minWheelY) / spanY,
-                )
-                onSaveWheelPosition(nx, ny)
+                val droppedCenterX = restingWheelX + wheelSizePx / 2f + dx
+                val newSideNormX = if (droppedCenterX >= totalWidthPx / 2f) 1f else 0f
+                val newRestingX = if (newSideNormX >= 0.5f) maxWheelX else minWheelX
+                val currentScreenX = restingWheelX + wheelDragX.value
+                onSaveWheelPosition(newSideNormX, 1f)
                 scope.launch {
-                    wheelDragX.snapTo(0f)
-                    wheelDragY.snapTo(0f)
                     wheelTossRot.snapTo(0f)
                     wheelTossScale.snapTo(1f)
+                    if (abs(newRestingX - restingWheelX) > 1f) {
+                        wheelDragX.snapTo(currentScreenX - newRestingX)
+                    }
+                    launch {
+                        wheelDragX.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium))
+                    }
+                    launch {
+                        wheelDragY.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium))
+                    }
                 }
             }
         }
@@ -2332,6 +2706,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     onSliderFractionChange = { frac ->
                         if (canRaise && maxTotal > minRaise) {
                             onRaiseModeChange(true)
+                            onHasActivelySizedBetChange(true)
                             onSelectedWedgeIndexChange(null)
                             val amount = computeArcAmountFromFraction(
                                 fraction = frac,
@@ -2342,6 +2717,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                                 bigBlind = bbStep,
                                 isPlo4 = isPlo4,
                                 street = state.street,
+                                smallBlind = state.smallBlind,
                             )
                             onSliderValueChange(amount.coerceIn(minRaise, maxTotal).toFloat())
                         }
@@ -2350,8 +2726,10 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                         onSelectedWedgeIndexChange(null)
                         if (toCall > 0L && (!raiseMode || selectedRaise <= minRaise)) {
                             onRaiseModeChange(false)
+                            onHasActivelySizedBetChange(false)
                         } else if (canRaise) {
                             onRaiseModeChange(true)
+                            onHasActivelySizedBetChange(true)
                             onSliderValueChange(
                                 computeAdaptiveStepAmount(
                                     currentAmount = selectedRaise,
@@ -2362,6 +2740,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                                     currentBet = state.currentBet,
                                     bigBlind = bbStep,
                                     isPlo4 = isPlo4,
+                                    smallBlind = state.smallBlind,
                                 ).toFloat(),
                             )
                         }
@@ -2372,6 +2751,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     onStepUp = {
                         if (canRaise) {
                             onSelectedWedgeIndexChange(null)
+                            onHasActivelySizedBetChange(true)
                             if (!raiseMode) {
                                 onRaiseModeChange(true)
                                 onSliderValueChange(minRaise.toFloat())
@@ -2386,6 +2766,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                                         currentBet = state.currentBet,
                                         bigBlind = bbStep,
                                         isPlo4 = isPlo4,
+                                        smallBlind = state.smallBlind,
                                     ).toFloat(),
                                 )
                             }
@@ -2397,9 +2778,11 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     onSelectWedge = { idx, wedge ->
                         if (wedge.isCall) {
                             onRaiseModeChange(false)
+                            onHasActivelySizedBetChange(false)
                             onSelectedWedgeIndexChange(null)
                         } else if (canRaise) {
                             onRaiseModeChange(true)
+                            onHasActivelySizedBetChange(true)
                             onSelectedWedgeIndexChange(idx)
                             onSliderValueChange(wedge.amount.coerceIn(minRaise, maxTotal).toFloat())
                         }
@@ -2473,10 +2856,12 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
         }
     }
 
-    // Compact Overbet Bank toggle (1x+/Std) & Exact Custom Keypad button tucked under wheel
+    // Compact Overbet Bank toggle (1x+/Std) & Exact Custom Keypad button tucked under lower-docked wheel
     if (state.isHeroTurn && canRaise && wheelFadeAlpha > 0.5f && wheelDragBanner == null) {
+        val roomBelowWheel = totalHeightPx - (restingWheelY + wheelSizePx)
+        val bottomFloorDp = if (roomBelowWheel >= with(density) { 46.dp.toPx() }) 46.dp else 28.dp
         val controlsY = (restingWheelY + wheelSizePx + with(density) { 2.dp.toPx() })
-            .coerceAtMost((totalHeightPx - with(density) { 28.dp.toPx() }).coerceAtLeast(0f))
+            .coerceAtMost((totalHeightPx - with(density) { bottomFloorDp.toPx() }).coerceAtLeast(0f))
         val controlsCenterX = (restingWheelX + wheelSizePx / 2f)
             .coerceIn(with(density) { 68.dp.toPx() }, (totalWidthPx - with(density) { 68.dp.toPx() }).coerceAtLeast(with(density) { 68.dp.toPx() }))
         val controlsHalfW = with(density) { (if (hasOverbetBank) 54.dp else 28.dp).toPx() }
@@ -2549,12 +2934,14 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
             potTotal = state.potTotal,
             playerStreetBet = hero?.streetBet ?: 0L,
             bigBlind = bbStep,
+            smallBlind = state.smallBlind,
             street = state.street,
             isPlo4 = isPlo4,
             displayInBigBlinds = displayPrefs.displayInBigBlinds,
             onDismiss = { onCustomKeypadOpenChange(false) },
             onApply = { amount ->
                 onRaiseModeChange(true)
+                onHasActivelySizedBetChange(true)
                 onSelectedWedgeIndexChange(null)
                 onSliderValueChange(amount.coerceIn(minRaise, maxTotal).toFloat())
                 onCustomKeypadOpenChange(false)
@@ -2853,7 +3240,8 @@ internal fun RadialBettingWheel(
         val sideOffsetDp = wheelSize * 0.365f
         val centerChipDp = wheelSize * 0.42f
 
-        // Midnight Emerald, Obsidian Slate & Champagne Gold casino wheel (matches table & room theme)
+        // Denomination-aligned casino wheel (Blue / Crimson / Gold matching table chips)
+        val wheelPalette = radialWheelRingPalette(spec.chipColor)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width / 2f
             val cy = size.height / 2f
@@ -2862,22 +3250,39 @@ internal fun RadialBettingWheel(
             val ringMidR = (outerR + innerR) / 2f
             val ringThick = outerR - innerR - 4.dp.toPx()
 
-            // 1. Deep midnight emerald & obsidian metallic casing
+            // 1. Denomination-matched metallic casing
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF1A3E2F), Color(0xFF0E241B), Color(0xFF07140F)),
+                    colors = wheelPalette.casingColors,
                     center = Offset(cx, cy),
                     radius = outerR,
                 ),
                 radius = outerR,
                 center = Offset(cx, cy),
             )
+            // Subtle 6-tick warm-ivory casino chip motif tucked inside the outer rim bevel
+            val tickInner = outerR - 6.dp.toPx()
+            val tickOuter = outerR - 1.8.dp.toPx()
+            val tickColor = Color(0xFFFAF0D4).copy(alpha = 0.28f)
+            for (k in 0 until 6) {
+                val a = (k * (kotlin.math.PI / 3.0)).toFloat()
+                val ca = cos(a)
+                val sa = sin(a)
+                drawLine(
+                    color = tickColor,
+                    start = Offset(cx + ca * tickInner, cy + sa * tickInner),
+                    end = Offset(cx + ca * tickOuter, cy + sa * tickOuter),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Butt,
+                )
+            }
             // Crisp champagne gold outer rim
+            val rimWidth = 2.0.dp.toPx()
             drawCircle(
-                color = PokerColors.Gold,
-                radius = outerR - 1.5.dp.toPx(),
+                color = PokerColors.Gold.copy(alpha = 0.95f),
+                radius = outerR - rimWidth / 2f,
                 center = Offset(cx, cy),
-                style = Stroke(width = 1.8.dp.toPx()),
+                style = Stroke(width = rimWidth),
             )
             drawCircle(
                 color = PokerColors.GoldSoft.copy(alpha = 0.25f),
@@ -2886,12 +3291,12 @@ internal fun RadialBettingWheel(
                 style = Stroke(width = 0.8.dp.toPx()),
             )
 
-            // 2. Left (−) and Right (+) dark emerald-slate pockets (only when Hero can raise)
+            // 2. Left (−) and Right (+) pockets (only when Hero can raise)
             val sideArcTopLeft = Offset(cx - ringMidR, cy - ringMidR)
             val sideArcSize = Size(ringMidR * 2f, ringMidR * 2f)
             if (canRaise) {
                 drawArc(
-                    color = Color(0xFF133327),
+                    color = wheelPalette.pocketColor,
                     startAngle = 156f,
                     sweepAngle = 42f,
                     useCenter = false,
@@ -2900,7 +3305,7 @@ internal fun RadialBettingWheel(
                     style = Stroke(width = ringThick * 0.78f),
                 )
                 drawArc(
-                    color = Color(0xFF133327),
+                    color = wheelPalette.pocketColor,
                     startAngle = -18f,
                     sweepAngle = 42f,
                     useCenter = false,
@@ -2910,7 +3315,7 @@ internal fun RadialBettingWheel(
                 )
             }
 
-            // 3. Bottom curved preset wedges (dark emerald glass -> solid champagne gold when selected)
+            // 3. Bottom curved preset wedges (denomination glass -> solid champagne gold when selected)
             if (wedges.isNotEmpty()) {
                 val perWedge = RADIAL_WEDGE_SWEEP_DEG / wedges.size
                 val endDeg = RADIAL_WEDGE_START_DEG + RADIAL_WEDGE_SWEEP_DEG
@@ -2923,7 +3328,7 @@ internal fun RadialBettingWheel(
                         selectedWedgeIndex = selectedWedgeIndex,
                     )
                     drawArc(
-                        color = if (isSelected) PokerColors.Gold else Color(0xFF102A20),
+                        color = if (isSelected) PokerColors.Gold else wheelPalette.wedgeColor,
                         startAngle = startA + 1.4f,
                         sweepAngle = (perWedge - 2.8f).coerceAtLeast(4f),
                         useCenter = false,
@@ -2934,13 +3339,13 @@ internal fun RadialBettingWheel(
                 }
             }
 
-            // 4. Top Curved Arc Slider obsidian groove + champagne gold fill + machined gold knob
+            // 4. Top Curved Arc Slider groove + champagne gold fill + machined gold knob
             val trackR = outerR * 0.74f
             val trackTopLeft = Offset(cx - trackR, cy - trackR)
             val trackSize = Size(trackR * 2f, trackR * 2f)
             if (canRaise) {
                 drawArc(
-                    color = Color(0xFF050E0A),
+                    color = wheelPalette.grooveColor,
                     startAngle = RADIAL_ARC_START_DEG,
                     sweepAngle = RADIAL_ARC_SWEEP_DEG,
                     useCenter = false,
@@ -3007,11 +3412,17 @@ internal fun RadialBettingWheel(
                 )
             }
 
-            // 5. Inner obsidian bezel ring surrounding the center chip button
+            // 5. Inner denomination bezel ring surrounding the center chip button
             drawCircle(
-                color = Color(0xFF050D0A),
+                color = wheelPalette.grooveColor,
                 radius = innerR + 3.dp.toPx(),
                 center = Offset(cx, cy),
+            )
+            drawCircle(
+                color = PokerColors.Gold.copy(alpha = 0.35f),
+                radius = innerR + 3.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 0.8.dp.toPx()),
             )
         }
 
@@ -3063,22 +3474,10 @@ internal fun RadialBettingWheel(
             }
         }
 
-        // Center Glowing Action Chip Button (Midnight Emerald / Obsidian-Gold / Crimson)
-        val centerBrush = when (spec.actionKind) {
-            ActionKind.ALL_IN -> Brush.radialGradient(listOf(Color(0xFF8B1D24), Color(0xFF4D0D12)))
-            ActionKind.RAISE_TO, ActionKind.BET -> Brush.radialGradient(listOf(Color(0xFF2B220D), Color(0xFF151005)))
-            else -> Brush.radialGradient(listOf(Color(0xFF124633), Color(0xFF08241A)))
-        }
-        val centerBorderColor = when (spec.actionKind) {
-            ActionKind.ALL_IN -> PokerColors.CrimsonFold
-            ActionKind.RAISE_TO, ActionKind.BET -> PokerColors.Gold
-            else -> Color(0xFF22C55E)
-        }
-        val centerTitleColor = when (spec.actionKind) {
-            ActionKind.ALL_IN -> Color(0xFFFFD6D9)
-            ActionKind.RAISE_TO, ActionKind.BET -> PokerColors.Gold
-            else -> Color(0xFF86EFAC)
-        }
+        // Center Casino Chip Button (matches canonical drawCasinoChipDisc & denomination color)
+        val isAllIn = spec.actionKind == ActionKind.ALL_IN
+        val centerPalette = preActionCasinoChipPalette(spec.chipColor, isArmed = isAllIn)
+        val centerTitleColor = if (isAllIn) Color(0xFFFFE599) else PokerColors.Gold
         Box(
             modifier = Modifier
                 .size(centerChipDp)
@@ -3087,35 +3486,81 @@ internal fun RadialBettingWheel(
                     scaleX = s
                     scaleY = s
                 }
-                .clip(CircleShape)
-                .background(centerBrush)
-                .border(3.dp, centerBorderColor, CircleShape),
+                .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val r = size.minDimension / 2f
+                drawCasinoChipDisc(
+                    center = Offset(cx, cy),
+                    radius = r,
+                    chipColor = spec.chipColor,
+                    innerRadiusRatio = 0.68f,
+                    medallionColors = centerPalette.medallionColors,
+                    isHighlighted = isAllIn,
+                )
+            }
             Column(
+                modifier = Modifier.padding(horizontal = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
                     text = "↑ ${spec.title.uppercase()}",
                     color = centerTitleColor,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 12.sp,
+                    lineHeight = 11.sp,
                     maxLines = 1,
                 )
                 Text(
                     text = spec.amountLabel,
                     color = Color.White,
-                    fontSize = 15.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
-                    lineHeight = 17.sp,
+                    lineHeight = 16.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
+}
+
+internal data class RadialWheelRingPalette(
+    val casingColors: List<Color>,
+    val pocketColor: Color,
+    val wedgeColor: Color,
+    val grooveColor: Color,
+)
+
+internal fun radialWheelRingPalette(chipColor: Color): RadialWheelRingPalette = when (chipColor) {
+    POKER_OVERSIZED_ALL_IN_CHIP_COLOR -> RadialWheelRingPalette(
+        casingColors = listOf(Color(0xFF43176B), Color(0xFF290D42), Color(0xFF150624)),
+        pocketColor = Color(0xFF38125A),
+        wedgeColor = Color(0xFF2F0F4C),
+        grooveColor = Color(0xFF0E0418),
+    )
+    Color(0xFFD99B26) -> RadialWheelRingPalette(
+        casingColors = listOf(Color(0xFF4A3510), Color(0xFF2C1F09), Color(0xFF161004)),
+        pocketColor = Color(0xFF3D2C0D),
+        wedgeColor = Color(0xFF33240B),
+        grooveColor = Color(0xFF100B03),
+    )
+    Color(0xFFC62828) -> RadialWheelRingPalette(
+        casingColors = listOf(Color(0xFF52181B), Color(0xFF320E10), Color(0xFF1A0708)),
+        pocketColor = Color(0xFF451417),
+        wedgeColor = Color(0xFF3A1013),
+        grooveColor = Color(0xFF120506),
+    )
+    else -> RadialWheelRingPalette(
+        casingColors = listOf(Color(0xFF16375E), Color(0xFF0D223C), Color(0xFF071324)),
+        pocketColor = Color(0xFF123054),
+        wedgeColor = Color(0xFF0F2847),
+        grooveColor = Color(0xFF050D17),
+    )
 }
 
 internal data class PreActionCasinoChipPalette(
@@ -3127,6 +3572,14 @@ internal fun preActionCasinoChipPalette(
     chipColor: Color,
     isArmed: Boolean,
 ): PreActionCasinoChipPalette = when (chipColor) {
+    POKER_OVERSIZED_ALL_IN_CHIP_COLOR -> PreActionCasinoChipPalette(
+        bodyColors = listOf(Color(0xFF9D4EDD), POKER_OVERSIZED_ALL_IN_CHIP_COLOR, Color(0xFF4A1578)),
+        medallionColors = if (isArmed) {
+            listOf(Color(0xFF3B125E), Color(0xFF210936), Color(0xFF11041C))
+        } else {
+            listOf(Color(0xFF2E0E4A), Color(0xFF190729), Color(0xFF0D0317))
+        },
+    )
     Color(0xFFD99B26) -> PreActionCasinoChipPalette(
         bodyColors = listOf(Color(0xFFF0BA4B), Color(0xFFD99B26), Color(0xFF80560D)),
         medallionColors = if (isArmed) {
@@ -3243,70 +3696,14 @@ internal fun PreActionCasinoChip(
             val cx = size.width / 2f
             val cy = size.height / 2f
             val r = size.minDimension / 2f
-
-            // Match on-table casino chip design (drawCasinoChipDisc):
-            // 1. Solid canonical denomination fill
             val palette = preActionCasinoChipPalette(spec.chipColor, isArmed)
-            drawCircle(
-                color = spec.chipColor,
+            drawCasinoChipDisc(
+                center = Offset(cx, cy),
                 radius = r,
-                center = Offset(cx, cy),
-            )
-
-            // 2. 6 straight radial warm-ivory edge stripes at 60° intervals
-            val tickInner = r * 0.68f
-            val tickOuter = r * 0.96f
-            val tickStroke = maxOf(1.2.dp.toPx(), r * 0.17f)
-            val tickColor = Color(0xFFFAF0D4).copy(alpha = if (isArmed) 0.95f else 0.90f)
-            for (k in 0 until 6) {
-                val a = (k * (kotlin.math.PI / 3.0)).toFloat()
-                val ca = kotlin.math.cos(a)
-                val sa = kotlin.math.sin(a)
-                drawLine(
-                    color = tickColor,
-                    start = Offset(cx + ca * tickInner, cy + sa * tickInner),
-                    end = Offset(cx + ca * tickOuter, cy + sa * tickOuter),
-                    strokeWidth = tickStroke,
-                    cap = StrokeCap.Butt,
-                )
-            }
-
-            // 3. Inner dark recessed medallion + champagne-gold inner ring
-            val innerR = r * 0.62f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = palette.medallionColors,
-                    center = Offset(cx, cy - innerR * 0.14f),
-                    radius = innerR * 1.1f,
-                ),
-                radius = innerR,
-                center = Offset(cx, cy),
-            )
-            drawCircle(
-                color = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.80f),
-                radius = innerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = if (isArmed) 2.2.dp.toPx() else maxOf(1.6.dp.toPx(), r * 0.04f)),
-            )
-
-            // 4. Optional soft champagne-gold outer glow when armed
-            if (isArmed) {
-                drawCircle(
-                    color = PokerColors.Gold.copy(alpha = 0.42f),
-                    radius = r - 2.5.dp.toPx(),
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 5.dp.toPx()),
-                )
-            }
-
-            // 5. Crisp outer metallic champagne-gold rim drawn over the ticks
-            val rimColor = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.95f)
-            val rimWidth = if (isArmed) 3.dp.toPx() else maxOf(2.4.dp.toPx(), r * 0.055f)
-            drawCircle(
-                color = rimColor,
-                radius = r - rimWidth / 2f,
-                center = Offset(cx, cy),
-                style = Stroke(width = rimWidth),
+                chipColor = spec.chipColor,
+                innerRadiusRatio = 0.62f,
+                medallionColors = palette.medallionColors,
+                isHighlighted = isArmed,
             )
         }
 
@@ -3455,6 +3852,7 @@ private fun CustomBetKeypadModal(
     potTotal: Long,
     playerStreetBet: Long,
     bigBlind: Long,
+    smallBlind: Long = 0L,
     street: Street,
     isPlo4: Boolean,
     displayInBigBlinds: Boolean,
@@ -3483,7 +3881,13 @@ private fun CustomBetKeypadModal(
             t.toLongOrNull()
         }
     }
-    val clampedPreview = (parsedChips ?: initialAmount).coerceIn(minRaise, maxTotal)
+    val chipUnit = computeTableChipUnit(smallBlind, maxOf(1L, bigBlind))
+    val rawClamped = (parsedChips ?: initialAmount).coerceIn(minRaise, maxTotal)
+    val clampedPreview = if (rawClamped >= maxTotal) {
+        maxTotal
+    } else {
+        roundToChipUnit(rawClamped, chipUnit).coerceIn(minRaise, maxTotal)
+    }
     val liveBadge = formatLiveSizingBadge(
         amount = clampedPreview,
         currentBet = currentBet,
@@ -3494,8 +3898,8 @@ private fun CustomBetKeypadModal(
         maxTotal = maxTotal,
         isPlo4 = isPlo4,
     )
-    val quickOverbets = remember(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, isPlo4) {
-        buildOverbetPresetWedges(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, isPlo4)
+    val quickOverbets = remember(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, smallBlind, isPlo4) {
+        buildOverbetPresetWedges(minRaise, maxTotal, potRaiseAmount, currentBet, bigBlind, isPlo4, smallBlind)
     }
 
     ModalBottomSheet(
@@ -3658,6 +4062,482 @@ private fun CustomBetKeypadModal(
                     )
                 }
             }
+        }
+    }
+}
+
+private data class HeroFeltChipLaunch(
+    val id: Long,
+    val startX: Float,
+    val startY: Float,
+    val targetX: Float,
+    val targetY: Float,
+    val angleNorm: Float,
+    val intensity: Float,
+    val isAllIn: Boolean,
+    val isIncoming: Boolean = false,
+    val chips: List<BetLaunchChipItem> = listOf(BetLaunchChipItem(Color(0xFF1E6BB8))),
+)
+
+@Composable
+private fun HeroFeltChipStacks(
+    columns: List<HeroChipStackColumn>,
+    betOutColumns: List<HeroChipStackColumn>,
+    wheelOnRight: Boolean,
+    placement: HeroChipStackPlacement,
+    recoilTrigger: Int,
+    gainTrigger: Int,
+    feedback: PokerFeedbackEngine,
+    soundEnabled: Boolean,
+    hapticsEnabled: Boolean,
+    canDoubleTapCheck: Boolean,
+    onDoubleTapCheck: () -> Unit,
+    onShufflingChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val animX by animateDpAsState(
+        targetValue = placement.centerX.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "heroChipStackX",
+    )
+    val animY by animateDpAsState(
+        targetValue = placement.centerY.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "heroChipStackY",
+    )
+    val animScale by animateFloatAsState(
+        targetValue = placement.scale,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        label = "heroChipStackScale",
+    )
+    val mainShiftDp by animateFloatAsState(
+        targetValue = if (betOutColumns.isNotEmpty()) (if (wheelOnRight) -32f else 32f) else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "heroChipMainShift",
+    )
+    val recoilScale = remember { Animatable(1f) }
+    val gainScale = remember { Animatable(1f) }
+    val gainRing = remember { Animatable(0f) }
+
+    val scope = rememberCoroutineScope()
+    var isHoldingShuffle by remember { mutableStateOf(false) }
+    var isShuffling by remember { mutableStateOf(false) }
+    var shuffleCycleIndex by remember { mutableIntStateOf(0) }
+    val shuffleProgress = remember { Animatable(0f) }
+    var activeShuffleHand by remember { mutableStateOf<ChipShuffleHand?>(null) }
+
+    val latestColumns by rememberUpdatedState(columns)
+    val latestBetOutEmpty by rememberUpdatedState(betOutColumns.isEmpty())
+    val latestSound by rememberUpdatedState(soundEnabled)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
+    val latestCanDoubleTap by rememberUpdatedState(canDoubleTapCheck)
+    val latestOnDoubleTap by rememberUpdatedState(onDoubleTapCheck)
+    val latestOnShufflingChanged by rememberUpdatedState(onShufflingChanged)
+
+    LaunchedEffect(betOutColumns.isNotEmpty(), columns.isEmpty()) {
+        if (betOutColumns.isNotEmpty() || columns.isEmpty()) {
+            isHoldingShuffle = false
+        }
+    }
+
+    LaunchedEffect(isShuffling) {
+        latestOnShufflingChanged(isShuffling)
+        if (!isShuffling) return@LaunchedEffect
+        val initialHand = buildChipShuffleHand(latestColumns)
+        if (initialHand.totalCount == 0 || !latestBetOutEmpty) {
+            isShuffling = false
+            activeShuffleHand = null
+            shuffleCycleIndex = 0
+            latestOnShufflingChanged(false)
+            return@LaunchedEffect
+        }
+        activeShuffleHand = initialHand
+        shuffleCycleIndex = 0
+        feedback.play(PokerCue.DRAG_THRESHOLD, playSound = false, playHaptic = latestHaptics)
+        var firstCycle = true
+        while (isHoldingShuffle || firstCycle) {
+            firstCycle = false
+            val currentHand = buildChipShuffleHand(latestColumns)
+            if (currentHand.totalCount == 0 || !latestBetOutEmpty) break
+            activeShuffleHand = currentHand
+            shuffleProgress.snapTo(0f)
+            val cueJob = launch {
+                kotlinx.coroutines.delay(305L)
+                if (isShuffling && latestBetOutEmpty) {
+                    feedback.play(PokerCue.CHIP_SHUFFLE, latestSound, latestHaptics)
+                }
+            }
+            shuffleProgress.animateTo(1f, tween(durationMillis = 780, easing = LinearEasing))
+            cueJob.cancel()
+            if (!isHoldingShuffle || !latestBetOutEmpty) break
+            shuffleCycleIndex += 1
+        }
+        shuffleProgress.snapTo(0f)
+        shuffleCycleIndex = 0
+        activeShuffleHand = null
+        isShuffling = false
+        latestOnShufflingChanged(false)
+    }
+
+    LaunchedEffect(recoilTrigger) {
+        if (recoilTrigger > 0) {
+            recoilScale.snapTo(1f)
+            recoilScale.animateTo(0.88f, tween(70))
+            recoilScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium))
+        }
+    }
+    LaunchedEffect(gainTrigger) {
+        if (gainTrigger > 0) {
+            gainScale.snapTo(1f)
+            gainRing.snapTo(0.05f)
+            launch {
+                gainScale.animateTo(1.12f, tween(130))
+                gainScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium))
+            }
+            launch {
+                gainRing.animateTo(1f, tween(420, easing = LinearEasing))
+                gainRing.snapTo(0f)
+            }
+        }
+    }
+
+    val canvasW = if (placement.isCompact) 144f else 172f
+    val canvasH = if (placement.isCompact) 66f else 84f
+
+    Box(
+        modifier = modifier
+            .offset(x = animX - (canvasW / 2f).dp, y = animY - (canvasH / 2f).dp)
+            .size(width = canvasW.dp, height = canvasH.dp)
+            .graphicsLayer {
+                val s = animScale * recoilScale.value * gainScale.value
+                scaleX = s
+                scaleY = s
+            }
+            .pointerInput(Unit) {
+                val holdSlopPx = 24.dp.toPx()
+                val tapSlopPx = 18.dp.toPx()
+                var lastTapMs = 0L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downTimeMs = android.os.SystemClock.uptimeMillis()
+                    val startPos = down.position
+                    var maxMove = 0f
+                    var holdTriggered = false
+                    val holdJob = scope.launch {
+                        kotlinx.coroutines.delay(240L)
+                        if (latestBetOutEmpty && latestColumns.isNotEmpty() && maxMove <= holdSlopPx) {
+                            holdTriggered = true
+                            isHoldingShuffle = true
+                            isShuffling = true
+                        }
+                    }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val moveDist = (change.position - startPos).getDistance()
+                            if (moveDist > maxMove) maxMove = moveDist
+                            if (!holdTriggered && maxMove > holdSlopPx) {
+                                holdJob.cancel()
+                            }
+                            if (!change.pressed) {
+                                break
+                            }
+                        }
+                    } finally {
+                        holdJob.cancel()
+                    }
+                    if (holdTriggered) {
+                        isHoldingShuffle = false
+                    } else {
+                        val upTimeMs = android.os.SystemClock.uptimeMillis()
+                        if (upTimeMs - downTimeMs < 240L && maxMove <= tapSlopPx) {
+                            if (upTimeMs - lastTapMs <= 300L && latestCanDoubleTap) {
+                                lastTapMs = 0L
+                                latestOnDoubleTap()
+                            } else {
+                                lastTapMs = upTimeMs
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = (if (placement.isCompact) 14.5f else 19.0f).dp.toPx()
+            val scaleY = 0.54f
+            val ry = r * scaleY
+            val edgeThick = (if (placement.isCompact) 3.2f else 3.8f).dp.toPx()
+            val stepY = (if (placement.isCompact) 3.1f else 3.6f).dp.toPx()
+            val clusterCenterX = size.width / 2f + mainShiftDp.dp.toPx()
+            val baseRowY = size.height - ry - edgeThick - 4.dp.toPx()
+
+            if (gainRing.value > 0.01f) {
+                val gp = gainRing.value
+                val rx = 46.dp.toPx() + gp * 16.dp.toPx()
+                val gRy = ry * 1.4f + gp * 12.dp.toPx()
+                drawOval(
+                    color = PokerColors.Gold.copy(alpha = (1f - gp) * 0.78f),
+                    topLeft = Offset(clusterCenterX - rx, baseRowY - gRy),
+                    size = Size(rx * 2f, gRy * 2f),
+                    style = Stroke(width = 2.4.dp.toPx()),
+                )
+            }
+
+            val showShuffleOverlay = isShuffling && activeShuffleHand != null && betOutColumns.isEmpty()
+            val bgAlpha = if (showShuffleOverlay) 0.38f else 1f
+
+            // Classic 2-row staggered casino chip cluster offsets (back row drawn before front row)
+            val offsets: List<Pair<Float, Float>> = when (columns.size) {
+                1 -> listOf(0f to 0f)
+                2 -> listOf(-0.82f to -0.14f, 0.82f to 0.14f)
+                3 -> listOf(-0.88f to -0.24f, 0.88f to -0.18f, 0f to 0.24f)
+                else -> listOf(-0.92f to -0.26f, 0.82f to -0.20f, -0.46f to 0.26f, 0.96f to 0.28f)
+            }
+
+            val badgePaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = android.graphics.Color.argb((240 * bgAlpha).toInt(), 0xF6, 0xDC, 0xA0)
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                textSize = 8.5.dp.toPx()
+            }
+
+            columns.forEachIndexed { idx, col ->
+                if (col.discCount <= 0) return@forEachIndexed
+                val (ox, oy) = offsets[idx.coerceIn(0, offsets.lastIndex)]
+                val cx = clusterCenterX + ox * r
+                val bottomY = baseRowY + oy * r
+
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.38f * bgAlpha),
+                    topLeft = Offset(cx - r * 1.08f, bottomY - ry * 0.76f + edgeThick + 1.8.dp.toPx()),
+                    size = Size(r * 2.16f, ry * 1.72f),
+                )
+
+                val rendered = col.discCount.coerceIn(1, 10)
+                val label = if (col.denomValue > 0L) formatChipDenomLabel(col.denomValue) else null
+                for (d in 0 until rendered) {
+                    val jitterX = (((idx * 7 + d * 13) % 5) - 2) * 0.28.dp.toPx()
+                    val cy = bottomY - d * stepY
+                    draw3DCasinoChip(
+                        center = Offset(cx + jitterX, cy),
+                        radius = r,
+                        chipColor = col.chipColor,
+                        edgeThickness = edgeThick,
+                        alpha = bgAlpha,
+                        scaleY = scaleY,
+                        denomLabel = if (d == rendered - 1) label else null,
+                    )
+                }
+                if (col.discCount > 10) {
+                    val topY = bottomY - (rendered - 1) * stepY - ry - 3.dp.toPx()
+                    drawContext.canvas.nativeCanvas.drawText("×${col.discCount}", cx, topY, badgePaint)
+                }
+            }
+
+            // Active Long-Press One-Handed Casino Chip Riffle Shuffle (popped up above thumb)
+            if (showShuffleOverlay) {
+                val hand = activeShuffleHand!!
+                val popFactor = computeChipShufflePopFactor(
+                    cycleIndex = shuffleCycleIndex,
+                    cycleProgress = shuffleProgress.value,
+                    isHolding = isHoldingShuffle,
+                )
+                val popLiftPx = popFactor * (if (placement.isCompact) 48f else 58f).dp.toPx()
+                val chipScale = 1f + 0.15f * popFactor
+                val stageBaseY = baseRowY - popLiftPx
+                val rPop = r * chipScale
+                val ryPop = rPop * scaleY
+                val edgePop = edgeThick * chipScale
+                val stepPop = stepY * 0.96f * chipScale
+
+                // Ground drop shadow under thumb anchor for elevated depth
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.24f * popFactor),
+                    topLeft = Offset(clusterCenterX - r * 1.90f, baseRowY - ry * 0.95f + edgeThick),
+                    size = Size(r * 3.80f, ry * 2.10f),
+                )
+                // Popped-out dark felt stage halo + crisp gold rim above thumb
+                drawOval(
+                    color = Color(0xFF0A1F16).copy(alpha = 0.72f * popFactor),
+                    topLeft = Offset(clusterCenterX - rPop * 2.28f, stageBaseY - ryPop * 1.48f - stepPop * 2.2f),
+                    size = Size(rPop * 4.56f, ryPop * 3.35f + stepPop * 2.2f),
+                )
+                drawOval(
+                    color = PokerColors.Gold.copy(alpha = 0.34f * popFactor + 0.12f),
+                    topLeft = Offset(clusterCenterX - rPop * 2.28f, stageBaseY - ryPop * 1.48f - stepPop * 2.2f),
+                    size = Size(rPop * 4.56f, ryPop * 3.35f + stepPop * 2.2f),
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+
+                val poses = computeChipShuffleDiscPoses(
+                    hand = hand,
+                    cycleProgress = shuffleProgress.value,
+                    chipRadius = rPop,
+                    stepY = stepPop,
+                )
+                for (pose in poses) {
+                    val cx = clusterCenterX + pose.offsetX
+                    val loftSoft = (1f - (pose.liftAmount / (rPop * 1.6f)).coerceIn(0f, 0.45f))
+                    drawOval(
+                        color = Color.Black.copy(alpha = 0.26f * loftSoft),
+                        topLeft = Offset(cx - rPop * 0.98f, stageBaseY - ryPop * 0.72f + edgePop + 1.5.dp.toPx()),
+                        size = Size(rPop * 1.96f, ryPop * 1.48f),
+                    )
+                }
+                for (pose in poses) {
+                    draw3DCasinoChip(
+                        center = Offset(clusterCenterX + pose.offsetX, stageBaseY + pose.offsetY),
+                        radius = rPop,
+                        chipColor = pose.chip.chipColor,
+                        edgeThickness = edgePop,
+                        alpha = 1f,
+                        inlayAngleRad = pose.inlayAngleRad,
+                        scaleY = pose.scaleY,
+                        denomLabel = if (pose.showDenomLabel) pose.chip.denomLabel else null,
+                    )
+                }
+            }
+
+            // Exact Side Bet Pile taken out while actively sizing a bet
+            if (betOutColumns.isNotEmpty()) {
+                val sideCenterX = size.width / 2f + (if (wheelOnRight) 46.dp.toPx() else -46.dp.toPx())
+                val bR = (if (placement.isCompact) 13.0f else 16.5f).dp.toPx()
+                val bRy = bR * scaleY
+                val bEdge = edgeThick * 0.88f
+                val bStep = stepY * 0.90f
+                val bBaseY = size.height - bRy - bEdge - 6.dp.toPx()
+
+                drawOval(
+                    color = PokerColors.Gold.copy(alpha = 0.34f),
+                    topLeft = Offset(sideCenterX - bR * 1.55f, bBaseY - bRy * 1.15f),
+                    size = Size(bR * 3.10f, bRy * 2.55f),
+                    style = Stroke(width = 1.4.dp.toPx()),
+                )
+
+                val bOffsets: List<Pair<Float, Float>> = when (betOutColumns.size) {
+                    1 -> listOf(0f to 0f)
+                    2 -> listOf(-0.68f to -0.10f, 0.68f to 0.14f)
+                    3 -> listOf(-0.74f to -0.22f, 0.74f to -0.18f, 0f to 0.24f)
+                    else -> listOf(-0.76f to -0.24f, 0.72f to -0.20f, -0.40f to 0.24f, 0.76f to 0.26f)
+                }
+
+                betOutColumns.forEachIndexed { idx, col ->
+                    val (ox, oy) = bOffsets[idx.coerceIn(0, bOffsets.lastIndex)]
+                    val cx = sideCenterX + ox * bR
+                    val bottomY = bBaseY + oy * bR
+                    drawOval(
+                        color = Color.Black.copy(alpha = 0.34f),
+                        topLeft = Offset(cx - bR * 1.05f, bottomY - bRy * 0.78f + bEdge + 1.5.dp.toPx()),
+                        size = Size(bR * 2.10f, bRy * 1.68f),
+                    )
+                    val rendered = col.discCount.coerceIn(1, 10)
+                    val label = if (col.denomValue > 0L) formatChipDenomLabel(col.denomValue) else null
+                    for (d in 0 until rendered) {
+                        val cy = bottomY - d * bStep
+                        draw3DCasinoChip(
+                            center = Offset(cx, cy),
+                            radius = bR,
+                            chipColor = col.chipColor,
+                            edgeThickness = bEdge,
+                            scaleY = scaleY,
+                            denomLabel = if (d == rendered - 1) label else null,
+                        )
+                    }
+                    if (col.discCount > 10) {
+                        val topY = bottomY - (rendered - 1) * bStep - bRy - 3.dp.toPx()
+                        drawContext.canvas.nativeCanvas.drawText("×${col.discCount}", cx, topY, badgePaint)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroFeltBetLaunchOverlay(
+    launches: List<HeroFeltChipLaunch>,
+    onLaunchFinished: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        launches.forEach { launchItem ->
+            key(launchItem.id) {
+                SingleHeroFeltBetLaunch(
+                    launchItem = launchItem,
+                    onFinished = { onLaunchFinished(launchItem.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleHeroFeltBetLaunch(
+    launchItem: HeroFeltChipLaunch,
+    onFinished: () -> Unit,
+) {
+    val train = launchItem.chips.ifEmpty { listOf(BetLaunchChipItem(Color(0xFF1E6BB8))) }
+    val timing = computeChipTrainTiming(
+        chipCount = train.size,
+        baseSingleFlightMs = if (launchItem.isIncoming) 300 else 270,
+        intensity = launchItem.intensity,
+    )
+    val durationMs = timing.totalDurationMs
+    val progress = remember(launchItem.id) { Animatable(0f) }
+
+    LaunchedEffect(launchItem.id) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = LinearEasing),
+        )
+        onFinished()
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val rawP = progress.value.coerceIn(0f, 1f)
+        val sx = launchItem.startX
+        val sy = launchItem.startY
+        val tx = launchItem.targetX
+        val ty = launchItem.targetY
+        val ctrlX = (sx + tx) * 0.5f + launchItem.angleNorm * 10.dp.toPx()
+        val ctrlY = (sy + ty) * 0.5f - 10.dp.toPx()
+        val baseRadius = (if (launchItem.isAllIn) 15.8f else 14.8f).dp.toPx()
+        val dir = if (launchItem.angleNorm >= 0f) 1f else -1f
+
+        for (i in (train.size - 1) downTo 0) {
+            val delay = timing.chipDelayFraction(i)
+            val t = ((rawP - delay) / timing.flightSpanFraction).coerceIn(0f, 1f)
+            if (rawP < delay || t <= 0f || t >= 1f) continue
+            val inv = 1f - t
+            val eSmooth = 1f - inv.toDouble().pow(2.3).toFloat()
+            val invE = 1f - eSmooth
+            val px = invE * invE * sx + 2f * invE * eSmooth * ctrlX + eSmooth * eSmooth * tx
+            val py = invE * invE * sy + 2f * invE * eSmooth * ctrlY + eSmooth * eSmooth * ty
+            val lift = sin(kotlin.math.PI * eSmooth).toFloat() * 4.5.dp.toPx()
+            val inAlpha = (t / 0.08f).coerceIn(0f, 1f)
+            val outAlpha = 1f - ((t - 0.82f) / 0.18f).coerceIn(0f, 1f)
+            val alpha = minOf(inAlpha, outAlpha)
+            val perspScale = if (launchItem.isIncoming) (0.64f + 0.36f * eSmooth) else (1.0f - 0.36f * eSmooth)
+            val chipR = baseRadius * perspScale
+            val edgeThick = 3.2.dp.toPx() * perspScale
+
+            drawOval(
+                color = Color.Black.copy(alpha = 0.24f * alpha),
+                topLeft = Offset(px - chipR * 0.94f, py - chipR * 0.54f + edgeThick + 1.5.dp.toPx()),
+                size = Size(chipR * 1.88f, chipR * 1.08f),
+            )
+            draw3DCasinoChip(
+                center = Offset(px, py - lift),
+                radius = chipR,
+                chipColor = train[i].chipColor,
+                edgeThickness = edgeThick,
+                alpha = alpha,
+                inlayAngleRad = eSmooth * dir * 0.35f,
+                scaleY = 0.60f,
+                denomLabel = train[i].denomLabel,
+            )
         }
     }
 }

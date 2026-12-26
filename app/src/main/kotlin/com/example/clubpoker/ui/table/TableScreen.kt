@@ -493,10 +493,12 @@ fun TableScreen(
     var nextEffectId by remember { mutableStateOf(1L) }
     var pendingHeroFoldKinematics by remember { mutableStateOf<Pair<Long, FoldGestureKinematics>?>(null) }
     var pendingHeroChipKinematics by remember { mutableStateOf<Pair<Long, ChipGestureKinematics>?>(null) }
+    var pendingHeroChipTrain by remember { mutableStateOf<Pair<Long, List<BetLaunchChipItem>>?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(state.handId) {
         pendingHeroFoldKinematics = null
         pendingHeroChipKinematics = null
+        pendingHeroChipTrain = null
     }
 
     fun pushFeltEffect(kind: FeltEffectKind) {
@@ -564,7 +566,7 @@ fun TableScreen(
     val currentHeroSeatIdx by androidx.compose.runtime.rememberUpdatedState(heroSeatIdx)
     val currentPlaySound by androidx.compose.runtime.rememberUpdatedState(displayPrefs.soundEffectsEnabled)
     androidx.compose.runtime.LaunchedEffect(viewModel) {
-        viewModel.actionEffectEvents.collect { (seatIdx, kind) ->
+        viewModel.actionEffectEvents.collect { (seatIdx, kind, actionAmount) ->
             val isOpponent = seatIdx != currentHeroSeatIdx
             val nowMs = android.os.SystemClock.uptimeMillis()
             when (kind) {
@@ -588,13 +590,23 @@ fun TableScreen(
                     val bb = snap.bigBlind.coerceAtLeast(1L)
                     val seatBet = snap.seats.firstOrNull { it.seat == seatIdx }?.streetBet ?: 0L
                     val isAllIn = kind == ActionKind.ALL_IN
-                    val resolvedAmount = when {
-                        seatBet > 0L -> seatBet
-                        snap.currentBet > 0L -> snap.currentBet
-                        isAllIn -> bb * 10L
-                        else -> bb
-                    }
-                    val chipColor = pokerBetChipColor(resolvedAmount, bb)
+                    val resolvedAmount = resolveChipFlightAmount(
+                        seatStreetBet = seatBet,
+                        actionAmount = actionAmount,
+                        currentBet = snap.currentBet,
+                        bigBlind = bb,
+                        isAllIn = isAllIn,
+                    )
+                    val effMinBuyin = if (snap.inTournamentMode) 0L else snap.minBuyin
+                    val effMaxBuyin = if (snap.inTournamentMode) 0L else snap.maxBuyin
+                    val priorPot = if (snap.potTotal > 0L) (snap.potTotal - resolvedAmount).coerceAtLeast(bb) else 0L
+                    val chipColor = pokerBetChipColor(
+                        amount = resolvedAmount,
+                        bigBlind = bb,
+                        minBuyin = effMinBuyin,
+                        maxBuyin = effMaxBuyin,
+                        isOversizedAllIn = isOversizedAllIn(resolvedAmount, priorPot, bb, isAllIn),
+                    )
                     val defaultKin = when (kind) {
                         ActionKind.ALL_IN -> ChipGestureKinematics.opponentAllIn()
                         ActionKind.CALL -> ChipGestureKinematics.defaultSubtle(isAllIn = false)
@@ -607,7 +619,26 @@ fun TableScreen(
                     } else {
                         defaultKin
                     }
-                    pushFeltEffect(FeltEffectKind.ChipFlight(seatIdx, isAllIn = isAllIn, chipColor = chipColor, kinematics = kin))
+                    val fallbackTrain = buildBetLaunchChipTrain(
+                        betOutColumns = computeBetChipColumns(resolvedAmount, snap.smallBlind, bb, effMaxBuyin),
+                        fallbackColor = chipColor,
+                    )
+                    val chipTrain = if (!isOpponent) {
+                        val pendingTrain = pendingHeroChipTrain
+                        pendingHeroChipTrain = null
+                        if (pendingTrain != null && nowMs - pendingTrain.first <= 2500L) pendingTrain.second else fallbackTrain
+                    } else {
+                        fallbackTrain
+                    }
+                    pushFeltEffect(
+                        FeltEffectKind.ChipFlight(
+                            seatIdx = seatIdx,
+                            isAllIn = isAllIn,
+                            chipColor = chipColor,
+                            kinematics = kin,
+                            chipTrain = chipTrain,
+                        ),
+                    )
                     if (isOpponent) {
                         val cue = when (kind) {
                             ActionKind.ALL_IN -> PokerCue.ALL_IN
@@ -630,8 +661,25 @@ fun TableScreen(
     androidx.compose.runtime.LaunchedEffect(state.handId, state.lastAwards) {
         if (state.lastAwards.isNotEmpty() && state.handId != lastAwardedHandId) {
             lastAwardedHandId = state.handId
+            val bb = state.bigBlind.coerceAtLeast(1L)
+            val effMinBuyin = if (state.inTournamentMode) 0L else state.minBuyin
+            val effMaxBuyin = if (state.inTournamentMode) 0L else state.maxBuyin
             state.lastAwards.flatMap { it.winnerSeats }.distinct().forEach { wSeat ->
-                pushFeltEffect(FeltEffectKind.PotSweep(wSeat))
+                val winnerAwardAmount = state.lastAwards
+                    .filter { wSeat in it.winnerSeats }
+                    .sumOf { it.amountEach }
+                pushFeltEffect(
+                    FeltEffectKind.PotSweep(
+                        toSeatIdx = wSeat,
+                        chipColor = resolvePotSweepChipColor(
+                            winnerAwardAmount = winnerAwardAmount,
+                            potTotal = state.potTotal,
+                            bigBlind = bb,
+                            minBuyin = effMinBuyin,
+                            maxBuyin = effMaxBuyin,
+                        ),
+                    ),
+                )
             }
             feedback.play(
                 cue = PokerCue.POT_WIN,
@@ -953,6 +1001,9 @@ fun TableScreen(
                     },
                     onHeroChipActionKinematics = { kin ->
                         pendingHeroChipKinematics = android.os.SystemClock.uptimeMillis() to kin
+                    },
+                    onHeroChipTrain = { train ->
+                        pendingHeroChipTrain = android.os.SystemClock.uptimeMillis() to train
                     },
                     tableContent = tableArenaContent,
                     modifier = Modifier
@@ -3961,10 +4012,22 @@ private fun PortraitPokerFelt(
                     enter = scaleIn(initialScale = 0.65f, animationSpec = spring(dampingRatio = 0.6f, stiffness = 480f)) + fadeIn(),
                     exit = scaleOut(targetScale = 0.75f) + fadeOut(),
                 ) {
+                    val pillBb = state.bigBlind.coerceAtLeast(1L)
+                    val pillMinBuyin = if (state.inTournamentMode) 0L else state.minBuyin
+                    val pillMaxBuyin = if (state.inTournamentMode) 0L else state.maxBuyin
+                    val pillPriorPot = if (state.potTotal > 0L) (state.potTotal - seat.streetBet).coerceAtLeast(pillBb) else 0L
                     PokerBetChipPill(
                         amount = seat.streetBet,
-                        bigBlind = state.bigBlind.coerceAtLeast(1L),
+                        bigBlind = pillBb,
                         displayInBigBlinds = displayPrefs.displayInBigBlinds,
+                        minBuyin = pillMinBuyin,
+                        maxBuyin = pillMaxBuyin,
+                        isOversizedAllIn = isOversizedAllIn(
+                            amount = seat.streetBet,
+                            potTotal = pillPriorPot,
+                            bigBlind = pillBb,
+                            isAllIn = seat.status == SeatStatus.ALL_IN,
+                        ),
                     )
                 }
             }
@@ -5049,9 +5112,13 @@ private fun PokerBetChipPill(
     amount: Long,
     bigBlind: Long,
     displayInBigBlinds: Boolean = false,
+    minBuyin: Long = 0L,
+    maxBuyin: Long = 0L,
+    isOversizedAllIn: Boolean = false,
 ) {
-    val chipColor = pokerBetChipColor(amount, bigBlind)
-    val stacked = amount >= bigBlind * 4
+    val thresholds = computeTableChipThresholds(bigBlind, minBuyin, maxBuyin)
+    val chipColor = pokerBetChipColor(amount, bigBlind, minBuyin, maxBuyin, isOversizedAllIn = isOversizedAllIn)
+    val stacked = amount >= thresholds.crimsonMin
 
     Row(
         modifier = Modifier

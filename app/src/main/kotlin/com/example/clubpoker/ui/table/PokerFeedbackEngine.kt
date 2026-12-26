@@ -64,6 +64,7 @@ enum class PokerCue {
     FOLD_MUCK,
     FOLD_WHIP,
     CHIP_SPLASH,
+    CHIP_SHUFFLE,
     CARD_PEEK,
     CARD_DEAL,
     YOUR_TURN,
@@ -114,6 +115,11 @@ internal object PokerHapticPatterns {
         PokerCue.CHIP_SPLASH -> HapticWaveform(
             timingsMs = longArrayOf(0L, 10L, 22L, 12L, 20L, 14L, 24L, 16L),
             amplitudes = intArrayOf(0, 120, 0, 155, 0, 185, 0, 140),
+        )
+        // Tactile one-handed casino chip riffle + square-up double clack
+        PokerCue.CHIP_SHUFFLE -> HapticWaveform(
+            timingsMs = longArrayOf(0L, 8L, 22L, 8L, 22L, 8L, 22L, 10L, 22L, 10L, 52L, 16L),
+            amplitudes = intArrayOf(0, 75, 0, 88, 0, 102, 0, 118, 0, 130, 0, 165),
         )
         // Delicate paper-bend micro-tick
         PokerCue.CARD_PEEK -> HapticWaveform(
@@ -167,6 +173,7 @@ internal object PokerSoundSynth {
         PokerCue.FOLD_MUCK -> synthesizeFoldMuck()
         PokerCue.FOLD_WHIP -> synthesizeFoldWhip()
         PokerCue.CHIP_SPLASH -> synthesizeChipSplash()
+        PokerCue.CHIP_SHUFFLE -> synthesizeChipShuffle()
         PokerCue.CARD_PEEK -> synthesizeCardPeek()
         PokerCue.CARD_DEAL -> synthesizeCardDeal()
         PokerCue.YOUR_TURN -> synthesizeYourTurn()
@@ -379,6 +386,20 @@ internal object PokerSoundSynth {
             addDryClayChipClack(buf, times[k], amps[k], pitches[k], rng)
         }
         return toPcm(buf, gain = 0.88)
+    }
+
+    private fun synthesizeChipShuffle(): ShortArray {
+        val buf = DoubleArray((0.39 * SAMPLE_RATE).toInt())
+        val rng = intArrayOf(0x4E8A_31C7)
+        addFeltSlide(buf, 0.002, 0.060, 0.22, rng)
+        val hits = doubleArrayOf(0.062, 0.090, 0.117, 0.143, 0.169, 0.195)
+        val pitches = doubleArrayOf(0.95, 1.02, 0.98, 1.06, 1.01, 1.09)
+        for (k in hits.indices) {
+            addDryClayChipClack(buf, hits[k], 0.62 + k * 0.045, pitches[k], rng)
+        }
+        addDryClayChipClack(buf, 0.262, 0.92, 0.96, rng)
+        addDryClayChipClack(buf, 0.302, 0.68, 1.00, rng)
+        return toPcm(buf, gain = 0.84)
     }
 
     private fun synthesizeCardPeek(): ShortArray {

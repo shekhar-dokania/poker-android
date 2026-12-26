@@ -67,6 +67,33 @@ fun computeMaxLegalStreetBet(
  * - PLO4 / PLO5 (all streets including Preflop): pot-relative fractions (`1/3`, `1/2`, `3/4`, `Pot`, plus `All-In` only if legal)
  * - NLH Postflop: `1/3`, `1/2`, `3/4`, `Pot`, `All-In`
  */
+private fun gcdLong(a: Long, b: Long): Long {
+    var x = kotlin.math.abs(a)
+    var y = kotlin.math.abs(b)
+    while (y != 0L) {
+        val r = x % y
+        x = y
+        y = r
+    }
+    return x
+}
+
+/**
+ * Smallest clean denomination unit for the table (`gcd(smallBlind, bigBlind, ante)`).
+ * Returns `10` for `10/20`, `5` for `5/10`, `25` for `25/50`, `50` for `50/100`, `1` for `1/2`.
+ */
+fun computeTableChipUnit(smallBlind: Long, bigBlind: Long, ante: Long = 0L): Long {
+    val safeBb = bigBlind.coerceAtLeast(1L)
+    val base = if (smallBlind > 0L) gcdLong(smallBlind, safeBb) else (safeBb / 2L).coerceAtLeast(1L)
+    val withAnte = if (ante > 0L) gcdLong(base, ante) else base
+    return withAnte.coerceAtLeast(1L)
+}
+
+fun roundToChipUnit(amount: Long, chipUnit: Long): Long {
+    if (chipUnit <= 1L) return amount
+    return ((amount + chipUnit / 2L) / chipUnit) * chipUnit
+}
+
 fun computeBetSizingPresets(
     street: Street,
     currentBet: Long,
@@ -77,9 +104,11 @@ fun computeBetSizingPresets(
     allowAllIn: Boolean = true,
     variant: GameVariant = GameVariant.NLH,
     playerStreetBet: Long = 0L,
+    smallBlind: Long = 0L,
 ): List<BetSizingPreset> {
     val safeBb = bigBlind.coerceAtLeast(1L)
     val safePot = potTotal.coerceAtLeast(safeBb)
+    val chipUnit = computeTableChipUnit(smallBlind, safeBb)
     val raw: List<Pair<String, Long>> = if (variant.isOmaha) {
         // In Pot-Limit Omaha, both preflop and postflop sizings are relative to the pot-after-call.
         val callAmt = (currentBet - playerStreetBet).coerceAtLeast(0L)
@@ -88,10 +117,10 @@ fun computeBetSizingPresets(
             if (callAmt > 0L) {
                 add("Min" to minRaise)
             } else {
-                add("1/3" to (currentBet + potAfterCall / 3L))
+                add("1/3" to roundToChipUnit(currentBet + potAfterCall / 3L, chipUnit))
             }
-            add("1/2" to (currentBet + potAfterCall / 2L))
-            add("3/4" to (currentBet + (potAfterCall * 3L) / 4L))
+            add("1/2" to roundToChipUnit(currentBet + potAfterCall / 2L, chipUnit))
+            add("3/4" to roundToChipUnit(currentBet + (potAfterCall * 3L) / 4L, chipUnit))
             add("Pot" to maxTotal)
             if (allowAllIn) {
                 add("All-In" to maxTotal)
@@ -99,9 +128,11 @@ fun computeBetSizingPresets(
         }
     } else if (street == Street.PREFLOP) {
         if (currentBet <= safeBb) {
+            val open22 = roundToChipUnit(safeBb * 22L / 10L, chipUnit)
+            val open22Label = if (open22 == safeBb * 2L) "2x" else "2.2x"
             buildList {
-                add("2.2x" to (safeBb * 22L / 10L))
-                add("2.5x" to (safeBb * 25L / 10L))
+                add(open22Label to open22)
+                add("2.5x" to roundToChipUnit(safeBb * 25L / 10L, chipUnit))
                 add("3x" to (safeBb * 3L))
                 if (allowAllIn) {
                     add("All-In" to maxTotal)
@@ -111,9 +142,9 @@ fun computeBetSizingPresets(
             }
         } else {
             buildList {
-                add("2.5x" to (currentBet * 25L / 10L))
+                add("2.5x" to roundToChipUnit(currentBet * 25L / 10L, chipUnit))
                 add("3x" to (currentBet * 3L))
-                add("Pot" to if (allowAllIn) (currentBet + safePot) else maxTotal)
+                add("Pot" to if (allowAllIn) roundToChipUnit(currentBet + safePot, chipUnit) else maxTotal)
                 if (allowAllIn) {
                     add("All-In" to maxTotal)
                 }
@@ -126,17 +157,17 @@ fun computeBetSizingPresets(
             buildList {
                 add("Min" to minRaise)
                 add("3x" to (currentBet * 3L))
-                add("Pot" to if (allowAllIn) (currentBet + safePot + callAmt) else maxTotal)
+                add("Pot" to if (allowAllIn) roundToChipUnit(currentBet + safePot + callAmt, chipUnit) else maxTotal)
                 if (allowAllIn) {
                     add("All-In" to maxTotal)
                 }
             }
         } else {
             buildList {
-                add("1/3" to (currentBet + safePot / 3L))
-                add("1/2" to (currentBet + safePot / 2L))
-                add("3/4" to (currentBet + (safePot * 3L) / 4L))
-                add("Pot" to if (allowAllIn) (currentBet + safePot) else maxTotal)
+                add("1/3" to roundToChipUnit(currentBet + safePot / 3L, chipUnit))
+                add("1/2" to roundToChipUnit(currentBet + safePot / 2L, chipUnit))
+                add("3/4" to roundToChipUnit(currentBet + (safePot * 3L) / 4L, chipUnit))
+                add("Pot" to if (allowAllIn) roundToChipUnit(currentBet + safePot, chipUnit) else maxTotal)
                 if (allowAllIn) {
                     add("All-In" to maxTotal)
                 }

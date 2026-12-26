@@ -28,9 +28,10 @@ class PokerFormattersTest {
             bigBlind = 20L,
             minRaise = 40L,
             maxTotal = 1000L,
+            smallBlind = 10L,
         )
-        assertEquals(listOf("2.2x", "2.5x", "3x", "All-In"), pre.map { it.label })
-        assertEquals(listOf(44L, 50L, 60L, 1000L), pre.map { it.amount })
+        assertEquals(listOf("2x", "2.5x", "3x", "All-In"), pre.map { it.label })
+        assertEquals(listOf(40L, 50L, 60L, 1000L), pre.map { it.amount })
 
         val post = computeBetSizingPresets(
             street = Street.FLOP,
@@ -39,9 +40,35 @@ class PokerFormattersTest {
             bigBlind = 20L,
             minRaise = 20L,
             maxTotal = 1000L,
+            smallBlind = 10L,
         )
         assertEquals(listOf("1/3", "1/2", "3/4", "Pot", "All-In"), post.map { it.label })
         assertEquals(listOf(40L, 60L, 90L, 120L, 1000L), post.map { it.amount })
+
+        // Odd fractional pot (100) on 10/20 rounds cleanly to multiples of 10
+        val post100 = computeBetSizingPresets(
+            street = Street.FLOP,
+            currentBet = 0L,
+            potTotal = 100L,
+            bigBlind = 20L,
+            minRaise = 20L,
+            maxTotal = 1000L,
+            smallBlind = 10L,
+        )
+        assertEquals(listOf(30L, 50L, 80L, 100L, 1000L), post100.map { it.amount })
+
+        // 1/2 blinds keeps chip_unit = 1
+        val pre12 = computeBetSizingPresets(
+            street = Street.PREFLOP,
+            currentBet = 2L,
+            potTotal = 3L,
+            bigBlind = 2L,
+            minRaise = 4L,
+            maxTotal = 200L,
+            smallBlind = 1L,
+        )
+        assertEquals(listOf("2x", "2.5x", "3x", "All-In"), pre12.map { it.label })
+        assertEquals(listOf(4L, 5L, 6L, 200L), pre12.map { it.amount })
     }
 
     @Test
@@ -95,10 +122,11 @@ class PokerFormattersTest {
             allowAllIn = false,
             variant = GameVariant.PLO4,
             playerStreetBet = 0L,
+            smallBlind = 10L,
         )
         assertFalse(ploPre.any { it.label == "All-In" })
         assertEquals(listOf("Min", "1/2", "3/4", "Pot"), ploPre.map { it.label })
-        assertEquals(listOf(40L, 45L, 57L, 70L), ploPre.map { it.amount })
+        assertEquals(listOf(40L, 50L, 60L, 70L), ploPre.map { it.amount })
 
         // NLH postflop facing a bet uses Min / 3x / Pot (pot-sized raise) / All-In
         val nlhFacing = computeBetSizingPresets(
@@ -138,9 +166,10 @@ class PokerFormattersTest {
             allowAllIn = false,
             variant = GameVariant.PLO5,
             playerStreetBet = 0L,
+            smallBlind = 10L,
         )
         assertFalse(plo5Pre.any { it.label == "All-In" })
         assertEquals(listOf("Min", "1/2", "3/4", "Pot"), plo5Pre.map { it.label })
-        assertEquals(listOf(40L, 45L, 57L, 70L), plo5Pre.map { it.amount })
+        assertEquals(listOf(40L, 50L, 60L, 70L), plo5Pre.map { it.amount })
     }
 }

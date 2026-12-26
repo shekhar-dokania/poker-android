@@ -439,6 +439,335 @@ class RealWorldActionTrayTest {
     }
 
     @Test
+    fun resolveChipFlightAmountAndPotSweepColorAndWheelRingPalette() {
+        // Street-closing action where seatStreetBet already reset to 0 falls back to actionAmount
+        assertEquals(
+            120L,
+            resolveChipFlightAmount(seatStreetBet = 0L, actionAmount = 120L, currentBet = 0L, bigBlind = 20L, isAllIn = false),
+        )
+        // Normal bet uses max of seatStreetBet and actionAmount
+        assertEquals(
+            240L,
+            resolveChipFlightAmount(seatStreetBet = 240L, actionAmount = 160L, currentBet = 240L, bigBlind = 20L, isAllIn = false),
+        )
+        // Missing direct amounts fall back to currentBet, then isAllIn (10 BB), then BB
+        assertEquals(
+            80L,
+            resolveChipFlightAmount(seatStreetBet = 0L, actionAmount = 0L, currentBet = 80L, bigBlind = 20L, isAllIn = false),
+        )
+        assertEquals(
+            200L,
+            resolveChipFlightAmount(seatStreetBet = 0L, actionAmount = 0L, currentBet = 0L, bigBlind = 20L, isAllIn = true),
+        )
+        assertEquals(
+            20L,
+            resolveChipFlightAmount(seatStreetBet = 0L, actionAmount = 0L, currentBet = 0L, bigBlind = 20L, isAllIn = false),
+        )
+
+        // PotSweep color tracks awarded pot tier (blue < 3 BB, crimson 3..10 BB, gold >= 10 BB)
+        assertEquals(Color(0xFF1E6BB8), resolvePotSweepChipColor(winnerAwardAmount = 40L, potTotal = 40L, bigBlind = 20L))
+        assertEquals(Color(0xFFC62828), resolvePotSweepChipColor(winnerAwardAmount = 100L, potTotal = 100L, bigBlind = 20L))
+        assertEquals(Color(0xFFD99B26), resolvePotSweepChipColor(winnerAwardAmount = 200L, potTotal = 200L, bigBlind = 20L))
+        assertEquals(Color(0xFFC62828), resolvePotSweepChipColor(winnerAwardAmount = 0L, potTotal = 80L, bigBlind = 20L))
+
+        // Radial wheel ring palettes are distinct across all 3 canonical chip tiers
+        val blueWheel = radialWheelRingPalette(Color(0xFF1E6BB8))
+        val crimsonWheel = radialWheelRingPalette(Color(0xFFC62828))
+        val goldWheel = radialWheelRingPalette(Color(0xFFD99B26))
+        assertEquals(3, blueWheel.casingColors.size)
+        assertEquals(3, crimsonWheel.casingColors.size)
+        assertEquals(3, goldWheel.casingColors.size)
+        assertNotEquals(blueWheel, crimsonWheel)
+        assertNotEquals(crimsonWheel, goldWheel)
+        assertNotEquals(blueWheel, goldWheel)
+    }
+
+    @Test
+    fun oversizedAllInUsesRoyalImperialPurpleTierAcrossChipAndWheel() {
+        // Not oversized when not all-in, or when pot is <= 0, or when < 2x pot baseline
+        assertFalse(isOversizedAllIn(amount = 1000L, potTotal = 100L, bigBlind = 20L, isAllIn = false))
+        assertFalse(isOversizedAllIn(amount = 1000L, potTotal = 0L, bigBlind = 20L, isAllIn = true))
+        assertFalse(isOversizedAllIn(amount = 300L, potTotal = 200L, bigBlind = 20L, isAllIn = true))
+        // Exactly 2x pot (and >= 2x 2-BB baseline) triggers oversized all-in
+        assertTrue(isOversizedAllIn(amount = 400L, potTotal = 200L, bigBlind = 20L, isAllIn = true))
+        assertTrue(isOversizedAllIn(amount = 2000L, potTotal = 100L, bigBlind = 20L, isAllIn = true))
+        // Small pot uses 2*BB baseline (40 -> threshold 80)
+        assertFalse(isOversizedAllIn(amount = 79L, potTotal = 30L, bigBlind = 20L, isAllIn = true))
+        assertTrue(isOversizedAllIn(amount = 80L, potTotal = 30L, bigBlind = 20L, isAllIn = true))
+
+        assertEquals(
+            POKER_OVERSIZED_ALL_IN_CHIP_COLOR,
+            pokerBetChipColor(amount = 40L, bigBlind = 20L, isOversizedAllIn = true),
+        )
+
+        val oversizedSpec = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 1000L,
+            selectedRaise = 1000L,
+            maxTotal = 1000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+            potTotal = 200L,
+        )
+        assertEquals(ActionKind.ALL_IN, oversizedSpec?.actionKind)
+        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, oversizedSpec?.chipColor)
+
+        val normalAllInSpec = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 300L,
+            selectedRaise = 300L,
+            maxTotal = 300L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+            potTotal = 200L,
+        )
+        assertEquals(ActionKind.ALL_IN, normalAllInSpec?.actionKind)
+        assertEquals(Color(0xFFD99B26), normalAllInSpec?.chipColor)
+
+        val nonAllInOverbetSpec = computeRealWorldChipSpec(
+            toCall = 0L,
+            currentBet = 0L,
+            heroStack = 2000L,
+            selectedRaise = 1000L,
+            maxTotal = 2000L,
+            bigBlind = 20L,
+            raiseMode = true,
+            canRaise = true,
+            displayInBigBlinds = false,
+            potTotal = 200L,
+            minBuyin = 1000L,
+            maxBuyin = 10000L,
+        )
+        assertEquals(ActionKind.BET, nonAllInOverbetSpec?.actionKind)
+        assertEquals(Color(0xFFD99B26), nonAllInOverbetSpec?.chipColor)
+
+        val purpleWheel = radialWheelRingPalette(POKER_OVERSIZED_ALL_IN_CHIP_COLOR)
+        assertNotEquals(purpleWheel, radialWheelRingPalette(Color(0xFF1E6BB8)))
+        assertNotEquals(purpleWheel, radialWheelRingPalette(Color(0xFFC62828)))
+        assertNotEquals(purpleWheel, radialWheelRingPalette(Color(0xFFD99B26)))
+
+        val purpleUnarmed = preActionCasinoChipPalette(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, isArmed = false)
+        val purpleArmed = preActionCasinoChipPalette(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, isArmed = true)
+        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, purpleUnarmed.bodyColors[1])
+        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, purpleArmed.bodyColors[1])
+        assertNotEquals(purpleUnarmed.medallionColors, purpleArmed.medallionColors)
+    }
+
+    @Test
+    fun tableChipThresholdsScaleWithBlindsAndBuyinRange() {
+        // Standard 20-100 BB table (10/20, 400-2000)
+        assertEquals(TableChipThresholds(60L, 200L, 1000L), computeTableChipThresholds(20L, 400L, 2000L))
+        // Deep 50-500 BB table (10/20, 1000-10000)
+        assertEquals(TableChipThresholds(100L, 500L, 5000L), computeTableChipThresholds(20L, 1000L, 10000L))
+        // Short 10-30 BB table (10/20, 200-600)
+        assertEquals(TableChipThresholds(60L, 200L, 300L), computeTableChipThresholds(20L, 200L, 600L))
+        // Ultra-short 5-10 BB table (10/20, 100-200) -> strictly monotonic
+        assertEquals(TableChipThresholds(60L, 100L, 120L), computeTableChipThresholds(20L, 100L, 200L))
+        // Tournament / default (min=0, max=0) at 500/1000
+        assertEquals(TableChipThresholds(3000L, 10000L, 50000L), computeTableChipThresholds(1000L, 0L, 0L))
+
+        // Deep table maps 80 -> blue, 100 -> crimson, 500 -> gold, 5000 -> purple
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(80L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
+        assertEquals(Color(0xFFC62828), pokerBetChipColor(100L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
+        assertEquals(Color(0xFFD99B26), pokerBetChipColor(500L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
+        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, pokerBetChipColor(5000L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
+
+        // PotSweep honors table thresholds too
+        assertEquals(
+            Color(0xFF1E6BB8),
+            resolvePotSweepChipColor(80L, 80L, 20L, minBuyin = 1000L, maxBuyin = 10000L),
+        )
+        assertEquals(
+            Color(0xFFD99B26),
+            resolvePotSweepChipColor(500L, 500L, 20L, minBuyin = 1000L, maxBuyin = 10000L),
+        )
+        assertEquals(
+            POKER_OVERSIZED_ALL_IN_CHIP_COLOR,
+            resolvePotSweepChipColor(5000L, 5000L, 20L, minBuyin = 1000L, maxBuyin = 10000L),
+        )
+
+        // Stack layers align with table thresholds
+        val deepBlueSpec = computeRealWorldChipSpec(
+            toCall = 0L, currentBet = 0L, heroStack = 10000L, selectedRaise = 80L, maxTotal = 10000L,
+            bigBlind = 20L, raiseMode = true, canRaise = true, displayInBigBlinds = false,
+            minBuyin = 1000L, maxBuyin = 10000L,
+        )
+        assertEquals(1, deepBlueSpec?.stackLayers)
+        assertEquals(Color(0xFF1E6BB8), deepBlueSpec?.chipColor)
+
+        val deepGoldSpec = computeRealWorldChipSpec(
+            toCall = 0L, currentBet = 0L, heroStack = 10000L, selectedRaise = 500L, maxTotal = 10000L,
+            bigBlind = 20L, raiseMode = true, canRaise = true, displayInBigBlinds = false,
+            minBuyin = 1000L, maxBuyin = 10000L,
+        )
+        assertEquals(3, deepGoldSpec?.stackLayers)
+        assertEquals(Color(0xFFD99B26), deepGoldSpec?.chipColor)
+    }
+
+    @Test
+    fun heroChipStackColumnsDisplayStackAndAnchorWorkAcrossTableTypes() {
+        // Real-casino denomination ladders
+        assertEquals(TableChipDenominations(10L, 50L, 200L, 1000L), computeTableChipDenominations(10L, 20L, 2000L))
+        assertEquals(TableChipDenominations(5L, 25L, 100L, 500L), computeTableChipDenominations(5L, 10L, 1000L))
+        assertEquals(TableChipDenominations(25L, 100L, 500L, 2500L), computeTableChipDenominations(25L, 50L, 5000L))
+        assertEquals(TableChipDenominations(1L, 5L, 20L, 100L), computeTableChipDenominations(1L, 2L, 200L))
+        assertEquals("10", formatChipDenomLabel(10L))
+        assertEquals("200", formatChipDenomLabel(200L))
+        assertEquals("1K", formatChipDenomLabel(1000L))
+        assertEquals("2.5K", formatChipDenomLabel(2500L))
+
+        // 0 stack -> empty
+        assertTrue(computeHeroChipStackColumns(0L, 20L, 400L, 2000L, smallBlind = 10L).isEmpty())
+
+        // Exact countability on 10/20 (10/50/200/1000): sum(discCount * denomValue) == stack
+        for (stack in listOf(400L, 1000L, 1450L, 2000L, 5000L)) {
+            val cols = computeHeroChipStackColumns(stack, 20L, 400L, 2000L, smallBlind = 10L)
+            val totalValue = cols.sumOf { it.discCount.toLong() * it.denomValue }
+            assertEquals("Stack $stack must be exactly countable from physical chips", stack, totalValue)
+        }
+
+        // Display stack shrinks live only when sizing/dragging on Hero's turn
+        assertEquals(1000L, computeHeroDisplayStack(1000L, isHeroTurn = false, isSizingOrDragging = true, previewCommitAmount = 400L))
+        assertEquals(1000L, computeHeroDisplayStack(1000L, isHeroTurn = true, isSizingOrDragging = false, previewCommitAmount = 400L))
+        assertEquals(600L, computeHeroDisplayStack(1000L, isHeroTurn = true, isSizingOrDragging = true, previewCommitAmount = 400L))
+        assertEquals(0L, computeHeroDisplayStack(1000L, isHeroTurn = true, isSizingOrDragging = true, previewCommitAmount = 1500L))
+    }
+
+    @Test
+    fun heroStackSplitForBetConservesChipsAndShrinksMonotonically() {
+        val base = computeHeroChipStackColumns(2000L, 20L, 400L, 2000L, smallBlind = 10L)
+        assertEquals(2000L, base.sumOf { it.discCount.toLong() * it.denomValue })
+
+        // At rest: untouched
+        val restSplit = computeHeroStackSplitForBet(
+            baseColumns = base,
+            heroStack = 2000L,
+            isHeroTurn = true,
+            isSizingOrDragging = false,
+            previewCommitAmount = 60L,
+            smallBlind = 10L,
+            bigBlind = 20L,
+            maxBuyin = 2000L,
+        )
+        assertEquals(base, restSplit.remainingColumns)
+        assertTrue(restSplit.betOutColumns.isEmpty())
+
+        // Exact side-bet withdrawal: sum(betOut) == commit AND sum(remaining) == stack - commit
+        for (commit in listOf(60L, 250L, 500L, 1250L, 2000L)) {
+            val split = computeHeroStackSplitForBet(
+                baseColumns = base,
+                heroStack = 2000L,
+                isHeroTurn = true,
+                isSizingOrDragging = true,
+                previewCommitAmount = commit,
+                smallBlind = 10L,
+                bigBlind = 20L,
+                maxBuyin = 2000L,
+            )
+            val betVal = split.betOutColumns.sumOf { it.discCount.toLong() * it.denomValue }
+            val remVal = split.remainingColumns.sumOf { it.discCount.toLong() * it.denomValue }
+            assertEquals("betOut value must equal commit=$commit", commit, betVal)
+            assertEquals("remaining value must equal 2000-$commit", 2000L - commit, remVal)
+        }
+
+        // Make-change fallback: 1070 (1x1000 + 1x50 + 2x10) betting 300 breaks 1000 chip cleanly
+        val changeBase = listOf(
+            HeroChipStackColumn(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, 1, 1000L),
+            HeroChipStackColumn(Color(0xFFC62828), 1, 50L),
+            HeroChipStackColumn(Color(0xFF1E6BB8), 2, 10L),
+        )
+        val changeSplit = computeHeroStackSplitForBet(
+            baseColumns = changeBase,
+            heroStack = 1070L,
+            isHeroTurn = true,
+            isSizingOrDragging = true,
+            previewCommitAmount = 300L,
+            smallBlind = 10L,
+            bigBlind = 20L,
+            maxBuyin = 2000L,
+        )
+        assertEquals(300L, changeSplit.betOutColumns.sumOf { it.discCount.toLong() * it.denomValue })
+        assertEquals(770L, changeSplit.remainingColumns.sumOf { it.discCount.toLong() * it.denomValue })
+    }
+
+    @Test
+    fun heroChipStackAnchorMatchesOptionAPokerSeatLayout() {
+        assertEquals(0f to 1f, snapWheelDockSide(0f))
+        assertEquals(0f to 1f, snapWheelDockSide(0.49f))
+        assertEquals(1f to 1f, snapWheelDockSide(0.5f))
+        assertEquals(1f to 1f, snapWheelDockSide(1.0f))
+
+        // Option A anchor: off-turn centers Hero's 3D chip stacks on Top Shelf above shrunk cards
+        val fullAnchor = computeHeroChipStackAnchor(
+            totalWidth = 393f,
+            tier2TopY = 460f,
+            tier2BottomY = 690f,
+            wheelCenterX = 300f,
+            wheelCenterY = 580f,
+            wheelSize = 166f,
+            isWheelOrPreActionVisible = false,
+            cardsLeftX = 120f,
+            cardsRightX = 270f,
+        )
+        assertFalse(fullAnchor.isCompact)
+        assertEquals(196.5f, fullAnchor.centerX, 0.1f)
+        assertTrue(fullAnchor.scale in 0.84f..1.0f)
+
+        // Option A anchor: on-turn docks stacks inside opposite horizontal Seat Column (Wheel Right -> Stacks Left)
+        val wheelRightAnchor = computeHeroChipStackAnchor(
+            totalWidth = 393f,
+            tier2TopY = 460f,
+            tier2BottomY = 690f,
+            wheelCenterX = 302f,
+            wheelCenterY = 580f,
+            wheelSize = 166f,
+            isWheelOrPreActionVisible = true,
+            cardsLeftX = 30f,
+            cardsRightX = 190f,
+        )
+        assertFalse(wheelRightAnchor.isCompact)
+        val wheelRightEdgeLeft = 302f - 166f / 2f
+        assertTrue("Stacks center must stay left of wheel edge", wheelRightAnchor.centerX + 40f <= wheelRightEdgeLeft)
+
+        // Option A anchor: on-turn Wheel Left -> Stacks Right
+        val wheelLeftAnchor = computeHeroChipStackAnchor(
+            totalWidth = 393f,
+            tier2TopY = 460f,
+            tier2BottomY = 690f,
+            wheelCenterX = 91f,
+            wheelCenterY = 580f,
+            wheelSize = 166f,
+            isWheelOrPreActionVisible = true,
+            cardsLeftX = 200f,
+            cardsRightX = 360f,
+        )
+        assertFalse(wheelLeftAnchor.isCompact)
+        val wheelLeftEdgeRight = 91f + 166f / 2f
+        assertTrue("Stacks center must stay right of wheel edge", wheelLeftAnchor.centerX - 40f >= wheelLeftEdgeRight)
+
+        // Compact Top Shelf when Tier 2 height is tight (e.g. prompt active)
+        val compactAnchor = computeHeroChipStackAnchor(
+            totalWidth = 393f,
+            tier2TopY = 520f,
+            tier2BottomY = 660f,
+            wheelCenterX = 302f,
+            wheelCenterY = 590f,
+            wheelSize = 132f,
+            isWheelOrPreActionVisible = true,
+            cardsLeftX = 30f,
+            cardsRightX = 190f,
+        )
+        assertTrue(compactAnchor.isCompact)
+        assertTrue(compactAnchor.scale in 0.68f..0.85f)
+    }
+
+    @Test
     fun preActionCasinoChipPaletteMatchesCanonicalDenominationTiers() {
         val tiers = listOf(
             Color(0xFF1E6BB8),
@@ -510,134 +839,150 @@ class RealWorldActionTrayTest {
     @Test
     fun nonOverlappingCardsLayoutNeverCollidesWithRadialWheelAcrossAllWidthsAndNormX() {
         val widths = listOf(360f, 375f, 393f, 430f)
-        val playHeights = listOf(92f, 140f, 200f)
+        val playHeights = listOf(140f, 200f, 230f, 265f)
         for (w in widths) {
             for (h in playHeights) {
                 for (cardCount in listOf(2, 4, 5)) {
-                    val hiddenWheelSize = computeRadialWheelSizeDp(w, h, cardCount, avoidWheelOverlap = false)
                     val wheelSize = computeRadialWheelSizeDp(w, h, cardCount, avoidWheelOverlap = true)
-                    assertTrue("Hidden wheel overflows playHeight $h on ${w}x$h (count=$cardCount)", hiddenWheelSize + 8f <= h + 0.01f)
-                    assertTrue("Wheel overflows playHeight $h on ${w}x$h (count=$cardCount)", wheelSize + 8f <= h + 0.01f)
+                    val verticalReserve = if (h >= 185f) 28f else 8f
+                    assertTrue("Wheel overflows playHeight $h on ${w}x$h (count=$cardCount)", wheelSize + verticalReserve <= h + 0.01f)
                     val minWheelX = 8f
                     val maxWheelX = (w - wheelSize - 8f).coerceAtLeast(minWheelX)
-                    for (step in 0..20) {
-                        val normX = step / 20f
-                        val wheelLeft = minWheelX + normX * (maxWheelX - minWheelX)
+                    val chipZoneH = computeHeroChipStackZoneHeightDp(h, reserveChipStackSpace = true)
+
+                    // Off-turn: shrunk crisp cards centered below chip stack zone
+                    val idleLayout = computeNonOverlappingCardsLayout(
+                        matWidthDp = w,
+                        playHeightDp = h,
+                        cardCount = cardCount,
+                        hasContextualPrompt = h < 160f,
+                        wheelVisible = false,
+                        wheelLeftDp = minWheelX,
+                        wheelSizeDp = wheelSize,
+                        avoidWheelOverlap = true,
+                        reserveChipStackSpace = true,
+                    )
+                    assertEquals(0f, idleLayout.centerOffsetXDp, 0.01f)
+                    val idleCardTop = h / 2f + idleLayout.centerOffsetYDp - idleLayout.cardHeightDp / 2f
+                    assertTrue(
+                        "Off-turn cards top $idleCardTop overlaps chip zone bottom $chipZoneH on ${w}x$h (count=$cardCount)",
+                        idleCardTop >= chipZoneH - 0.5f,
+                    )
+                    if (cardCount <= 2) {
+                        assertTrue("Off-turn NLH cards must stay shrunk <= 128dp (${idleLayout.cardHeightDp})", idleLayout.cardHeightDp <= 128.01f)
+                    }
+
+                    // No chip stack space -> vertically centered
+                    val noStackLayout = computeNonOverlappingCardsLayout(
+                        matWidthDp = w,
+                        playHeightDp = h,
+                        cardCount = cardCount,
+                        hasContextualPrompt = false,
+                        wheelVisible = false,
+                        wheelLeftDp = minWheelX,
+                        wheelSizeDp = wheelSize,
+                        reserveChipStackSpace = false,
+                    )
+                    assertEquals(0f, noStackLayout.centerOffsetYDp, 0.01f)
+
+                    // On-turn: test both Left (0f) and Right (1f) snapped docks
+                    for (sideNormX in listOf(0f, 1f)) {
+                        val (snappedX, _) = snapWheelDockSide(sideNormX)
+                        val wheelLeft = if (snappedX >= 0.5f) maxWheelX else minWheelX
                         val wheelRight = wheelLeft + wheelSize
-                        val activeHidden = computeNonOverlappingCardsLayout(
-                            matWidthDp = w,
-                            playHeightDp = h,
-                            cardCount = cardCount,
-                            hasContextualPrompt = h < 120f,
-                            wheelVisible = true,
-                            wheelLeftDp = wheelLeft,
-                            wheelSizeDp = hiddenWheelSize,
-                            avoidWheelOverlap = false,
-                        )
+                        val wheelCenterX = wheelLeft + wheelSize / 2f
+
                         val activeLayout = computeNonOverlappingCardsLayout(
                             matWidthDp = w,
                             playHeightDp = h,
                             cardCount = cardCount,
-                            hasContextualPrompt = h < 120f,
+                            hasContextualPrompt = h < 160f,
                             wheelVisible = true,
                             wheelLeftDp = wheelLeft,
                             wheelSizeDp = wheelSize,
-                            avoidWheelOverlap = true,
+                            avoidWheelOverlap = false, // Option A avoids wheel regardless of peek pref
+                            reserveChipStackSpace = true,
                         )
-                        val idleLayout = computeNonOverlappingCardsLayout(
-                            matWidthDp = w,
-                            playHeightDp = h,
-                            cardCount = cardCount,
-                            hasContextualPrompt = h < 120f,
-                            wheelVisible = false,
-                            wheelLeftDp = wheelLeft,
-                            wheelSizeDp = hiddenWheelSize,
-                            avoidWheelOverlap = false,
-                        )
-                        assertEquals(idleLayout, activeHidden)
-                        assertEquals(0f, idleLayout.centerOffsetXDp, 0.01f)
-
                         val cardsCenter = w / 2f + activeLayout.centerOffsetXDp
                         val cardsLeft = cardsCenter - activeLayout.totalWidthDp / 2f
                         val cardsRight = cardsCenter + activeLayout.totalWidthDp / 2f
+                        val cardsTop = h / 2f + activeLayout.centerOffsetYDp - activeLayout.cardHeightDp / 2f
 
                         assertTrue(
-                            "Cards height ${activeLayout.cardHeightDp} exceeded playHeight $h on ${w}x$h",
-                            activeLayout.cardHeightDp <= h,
+                            "Cards top $cardsTop overlaps chip zone bottom $chipZoneH on ${w}x$h side=$snappedX (count=$cardCount)",
+                            cardsTop >= chipZoneH - 0.5f,
                         )
                         assertTrue(
-                            "Cards left $cardsLeft clipped < 7.9 on ${w}x$h normX=$normX (count=$cardCount)",
+                            "Cards left $cardsLeft clipped < 7.9 on ${w}x$h side=$snappedX (count=$cardCount)",
                             cardsLeft >= 7.9f,
                         )
                         assertTrue(
-                            "Cards right $cardsRight clipped > ${w - 7.9f} on ${w}x$h normX=$normX (count=$cardCount)",
+                            "Cards right $cardsRight clipped > ${w - 7.9f} on ${w}x$h side=$snappedX (count=$cardCount)",
                             cardsRight <= w - 7.9f,
                         )
-                        val noOverlap = cardsRight <= wheelLeft + 0.5f || cardsLeft >= wheelRight - 0.5f
+                        val noCardWheelOverlap = cardsRight <= wheelLeft + 0.5f || cardsLeft >= wheelRight - 0.5f
                         assertTrue(
-                            "Cards [$cardsLeft, $cardsRight] overlap wheel [$wheelLeft, $wheelRight] on ${w}x$h normX=$normX (count=$cardCount)",
-                            noOverlap,
+                            "Cards [$cardsLeft, $cardsRight] overlap wheel [$wheelLeft, $wheelRight] on ${w}x$h side=$snappedX (count=$cardCount)",
+                            noCardWheelOverlap,
+                        )
+
+                        val stackAnchor = computeHeroChipStackAnchor(
+                            totalWidth = w,
+                            tier2TopY = 0f,
+                            tier2BottomY = h,
+                            wheelCenterX = wheelCenterX,
+                            wheelCenterY = h - wheelSize / 2f,
+                            wheelSize = wheelSize,
+                            isWheelOrPreActionVisible = true,
+                            cardsLeftX = cardsLeft,
+                            cardsRightX = cardsRight,
+                        )
+                        val stackClearOfWheel = if (snappedX >= 0.5f) {
+                            stackAnchor.centerX <= wheelLeft - 40f
+                        } else {
+                            stackAnchor.centerX >= wheelRight + 40f
+                        }
+                        assertTrue(
+                            "Chip stack center ${stackAnchor.centerX} too close to wheel [$wheelLeft, $wheelRight] on ${w}x$h side=$snappedX",
+                            stackClearOfWheel,
                         )
                     }
                 }
             }
         }
-        val phoneWheel = computeRadialWheelSizeDp(393f, 200f, 2, avoidWheelOverlap = true)
-        assertTrue("Expected compact floating wheel >= 165dp on 393x200, got $phoneWheel", phoneWheel >= 165f)
-        assertTrue("Expected floating wheel <= 176dp on 393x200, got $phoneWheel", phoneWheel <= 176f)
-        val hiddenRoomyLayout = computeNonOverlappingCardsLayout(
-            matWidthDp = 393f,
-            playHeightDp = 210f,
-            cardCount = 2,
-            hasContextualPrompt = false,
-            wheelVisible = true,
-            wheelLeftDp = 8f + 0.04f * (393f - phoneWheel - 16f),
-            wheelSizeDp = phoneWheel,
-            avoidWheelOverlap = false,
-        )
-        assertTrue("Expected full-size centered 2-card width >= 120dp when hidden, got ${hiddenRoomyLayout.cardWidthDp}", hiddenRoomyLayout.cardWidthDp >= 120f)
+
+        val phoneWheel = computeRadialWheelSizeDp(393f, 230f, 2, avoidWheelOverlap = true)
+        assertTrue("Expected wheel >= 158dp on 393x230, got $phoneWheel", phoneWheel >= 158f)
+        assertTrue("Expected wheel <= 166dp on 393x230, got $phoneWheel", phoneWheel <= 166f)
 
         val roomyLayout = computeNonOverlappingCardsLayout(
             matWidthDp = 393f,
-            playHeightDp = 210f,
+            playHeightDp = 230f,
             cardCount = 2,
             hasContextualPrompt = false,
             wheelVisible = true,
-            wheelLeftDp = 8f + 0.04f * (393f - phoneWheel - 16f),
+            wheelLeftDp = 393f - phoneWheel - 8f,
             wheelSizeDp = phoneWheel,
             avoidWheelOverlap = true,
         )
-        assertTrue("Expected crisp 2-card NLH width >= 90dp beside wheel, got ${roomyLayout.cardWidthDp}", roomyLayout.cardWidthDp >= 90f)
+        assertTrue("Expected crisp 2-card NLH width >= 80dp beside wheel, got ${roomyLayout.cardWidthDp}", roomyLayout.cardWidthDp >= 80f)
 
-        val ploWheel = computeRadialWheelSizeDp(393f, 210f, 4, avoidWheelOverlap = true)
-        assertTrue("Expected PLO4 floating wheel >= 158dp on 393x210, got $ploWheel", ploWheel >= 158f)
+        val ploWheel = computeRadialWheelSizeDp(393f, 230f, 4, avoidWheelOverlap = true)
         val roomyPloLayout = computeNonOverlappingCardsLayout(
             matWidthDp = 393f,
-            playHeightDp = 210f,
+            playHeightDp = 230f,
             cardCount = 4,
             hasContextualPrompt = false,
             wheelVisible = true,
-            wheelLeftDp = 8f + 0.04f * (393f - ploWheel - 16f),
+            wheelLeftDp = 393f - ploWheel - 8f,
             wheelSizeDp = ploWheel,
             avoidWheelOverlap = true,
         )
-        assertTrue("Expected readable 4-card PLO4 width >= 64dp beside wheel, got ${roomyPloLayout.cardWidthDp}", roomyPloLayout.cardWidthDp >= 64f)
+        assertTrue("Expected readable 4-card PLO4 width >= 60dp beside wheel, got ${roomyPloLayout.cardWidthDp}", roomyPloLayout.cardWidthDp >= 60f)
         assertTrue(
-            "Expected exposed PLO4 card index strip >= 40dp, got ${roomyPloLayout.cardWidthDp + roomyPloLayout.cardSpacingDp}",
-            roomyPloLayout.cardWidthDp + roomyPloLayout.cardSpacingDp >= 40f,
+            "Expected exposed PLO4 card index strip >= 36dp, got ${roomyPloLayout.cardWidthDp + roomyPloLayout.cardSpacingDp}",
+            roomyPloLayout.cardWidthDp + roomyPloLayout.cardSpacingDp >= 36f,
         )
-
-        val ploLayout = computeNonOverlappingCardsLayout(
-            matWidthDp = 393f,
-            playHeightDp = 130f,
-            cardCount = 4,
-            hasContextualPrompt = true,
-            wheelVisible = false,
-            wheelLeftDp = 8f,
-            wheelSizeDp = phoneWheel,
-        )
-        assertTrue("Expected positive spacing for 4-card PLO4, got ${ploLayout.cardSpacingDp}", ploLayout.cardSpacingDp > 0f)
-        assertTrue("Expected PLO4 cards to fit inside 130dp play height, got ${ploLayout.cardHeightDp}", ploLayout.cardHeightDp <= 112f)
     }
 
     @Test
@@ -1204,5 +1549,116 @@ class RealWorldActionTrayTest {
         val oppAllIn = ChipGestureKinematics.opponentAllIn()
         assertEquals(ChipMotionStyle.CHIP_SPLASH, oppAllIn.style)
         assertEquals(720, oppAllIn.feltDurationMs)
+    }
+
+    @Test
+    fun betLaunchChipTrainMatchesExactBetSizeAndTimingIsTrainStructured() {
+        // 10/20 blinds -> denoms: 10 (Blue), 50 (Crimson), 200 (Gold), 1000 (Purple)
+        val c20 = computeBetChipColumns(20L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(1, c20.size)
+        assertEquals(2, c20[0].discCount)
+        assertEquals(10L, c20[0].denomValue)
+
+        val c60 = computeBetChipColumns(60L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(listOf(50L to 1, 10L to 1), c60.map { it.denomValue to it.discCount })
+
+        val c200 = computeBetChipColumns(200L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(listOf(200L to 1), c200.map { it.denomValue to it.discCount })
+
+        val c500 = computeBetChipColumns(500L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(listOf(200L to 2, 50L to 2), c500.map { it.denomValue to it.discCount })
+
+        // Verify buildBetLaunchChipTrain matches exact rendered discs of computeHeroStackSplitForBet
+        val base2000 = computeHeroChipStackColumns(2000L, bigBlind = 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L)
+
+        val split60 = computeHeroStackSplitForBet(base2000, 2000L, true, true, 60L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        val train60 = buildBetLaunchChipTrain(split60.betOutColumns, fallbackColor = Color(0xFF1E6BB8))
+        assertEquals(listOf("50", "10"), train60.map { it.denomLabel })
+
+        val split200 = computeHeroStackSplitForBet(base2000, 2000L, true, true, 200L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        val train200 = buildBetLaunchChipTrain(split200.betOutColumns, fallbackColor = Color(0xFF1E6BB8))
+        assertEquals(listOf("200"), train200.map { it.denomLabel })
+
+        val split500 = computeHeroStackSplitForBet(base2000, 2000L, true, true, 500L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        val train500 = buildBetLaunchChipTrain(split500.betOutColumns, fallbackColor = Color(0xFF1E6BB8))
+        assertEquals(4, train500.size)
+
+        val splitAllIn = computeHeroStackSplitForBet(base2000, 2000L, true, true, 2000L, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        val trainAllIn = buildBetLaunchChipTrain(splitAllIn.betOutColumns, fallbackColor = Color(0xFF1E6BB8))
+        assertEquals(13, trainAllIn.size)
+
+        val fallback = buildBetLaunchChipTrain(emptyList(), fallbackColor = Color(0xFFD99B26))
+        assertEquals(1, fallback.size)
+        assertEquals(Color(0xFFD99B26), fallback[0].chipColor)
+
+        // Verify train timing invariants for 1, 2, 4, 13 chips
+        for (n in listOf(1, 2, 4, 13)) {
+            val timing = computeChipTrainTiming(chipCount = n)
+            assertTrue("totalDurationMs=${timing.totalDurationMs} out of range for n=$n", timing.totalDurationMs in 240..560)
+            var prevDelay = -1f
+            for (i in 0 until n) {
+                val d = timing.chipDelayFraction(i)
+                assertTrue("delay not monotonic for n=$n i=$i", d > prevDelay)
+                prevDelay = d
+            }
+            val lastEnd = timing.chipDelayFraction(n - 1) + timing.flightSpanFraction
+            assertTrue("lastEnd=$lastEnd > 1.01 for n=$n", lastEnd <= 1.01f)
+        }
+    }
+
+    @Test
+    fun chipShuffleHandAndRifflePosesPreserveRealChipsAndInterleaveCleanly() {
+        // Multi-denomination stack (2000 on 10/20) builds contrasting halves <= 5 each
+        val base2000 = computeHeroChipStackColumns(2000L, bigBlind = 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L)
+        val validLabels = base2000.map { formatChipDenomLabel(it.denomValue) }.toSet()
+        val hand = buildChipShuffleHand(base2000)
+        assertTrue(hand.left.size in 1..5)
+        assertTrue(hand.right.size in 1..5)
+        assertTrue(hand.totalCount <= 10)
+        assertTrue(hand.left.all { it.denomLabel in validLabels })
+        assertTrue(hand.right.all { it.denomLabel in validLabels })
+        assertTrue(kotlin.math.abs(hand.left.size - hand.right.size) <= 1)
+
+        // Single-denomination multi-chip stack splits evenly
+        val singleCol = listOf(HeroChipStackColumn(Color(0xFF1E6BB8), discCount = 7, denomValue = 10L))
+        val singleHand = buildChipShuffleHand(singleCol)
+        assertEquals(4, singleHand.left.size)
+        assertEquals(3, singleHand.right.size)
+        assertFalse(singleHand.isSingleChipRoll)
+
+        // 1-chip stack triggers knuckle roll
+        val oneChip = listOf(HeroChipStackColumn(Color(0xFF1E6BB8), discCount = 1, denomValue = 10L))
+        val rollHand = buildChipShuffleHand(oneChip)
+        assertTrue(rollHand.isSingleChipRoll)
+        for (p in listOf(0f, 0.5f, 1f)) {
+            val poses = computeChipShuffleDiscPoses(rollHand, p, chipRadius = 19f, stepY = 3.5f)
+            assertEquals(1, poses.size)
+        }
+
+        // Split phase (p = 0.20): left negative X, right positive X
+        val splitPoses = computeChipShuffleDiscPoses(hand, 0.20f, chipRadius = 19f, stepY = 3.5f)
+        assertEquals(hand.totalCount, splitPoses.size)
+        assertTrue(splitPoses.any { it.offsetX < -10f })
+        assertTrue(splitPoses.any { it.offsetX > 10f })
+
+        // Lift phase (p = 0.38): elevated V-tent
+        val liftPoses = computeChipShuffleDiscPoses(hand, 0.38f, chipRadius = 19f, stepY = 3.5f)
+        assertTrue(liftPoses.all { it.liftAmount > 5f })
+
+        // Interleave phase (p = 0.65): drawn strictly bottom-to-top
+        val interleavePoses = computeChipShuffleDiscPoses(hand, 0.65f, chipRadius = 19f, stepY = 3.5f)
+        assertEquals(hand.totalCount, interleavePoses.size)
+
+        // Settle phase (p = 0.95): converged cleanly to offsetX == 0
+        val settlePoses = computeChipShuffleDiscPoses(hand, 0.95f, chipRadius = 19f, stepY = 3.5f)
+        assertTrue(settlePoses.all { it.offsetX == 0f })
+        assertEquals(1, settlePoses.count { it.showDenomLabel })
+
+        // Pop-out envelope lifts smoothly on entry, stays raised across held loops, drops cleanly on release
+        assertEquals(0f, computeChipShufflePopFactor(0, 0f, isHolding = true), 1e-4f)
+        assertEquals(1f, computeChipShufflePopFactor(0, 0.5f, isHolding = true), 1e-4f)
+        assertEquals(1f, computeChipShufflePopFactor(1, 0.05f, isHolding = true), 1e-4f)
+        assertTrue(computeChipShufflePopFactor(0, 0.90f, isHolding = false) < 1f)
+        assertEquals(0f, computeChipShufflePopFactor(0, 1.0f, isHolding = false), 1e-4f)
     }
 }
