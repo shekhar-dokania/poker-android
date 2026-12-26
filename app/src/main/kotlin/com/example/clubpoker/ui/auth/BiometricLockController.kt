@@ -52,23 +52,25 @@ interface BiometricAuthenticator {
 
 data class BiometricLockState(
     val isAuthenticated: Boolean = false,
+    val isEnabled: Boolean = true,
     val status: BiometricLockStatus = BiometricLockStatus.UNLOCKED,
     val errorMessage: String? = null,
 ) {
     val isBlocking: Boolean
-        get() = isAuthenticated && status != BiometricLockStatus.UNLOCKED
+        get() = isAuthenticated && isEnabled && status != BiometricLockStatus.UNLOCKED
 }
 
 class BiometricLockController(
     initialAuthenticator: BiometricAuthenticator,
     initialAuthenticated: Boolean,
+    initialEnabled: Boolean = true,
     private val lockTimeoutMs: Long = DEFAULT_LOCK_TIMEOUT_MS,
     private val nowElapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
     private val promptTitle: String = "Unlock Ace Kicker",
     private val promptSubtitle: String = "Verify your identity to continue",
 ) {
     private var authenticator: BiometricAuthenticator? = initialAuthenticator
-    private var isSplashVisible: Boolean = initialAuthenticated
+    private var isSplashVisible: Boolean = initialAuthenticated && initialEnabled
     private var isInForeground: Boolean = false
     private var backgroundedAtMs: Long? = null
     private var authAttemptToken: Long = 0L
@@ -76,7 +78,8 @@ class BiometricLockController(
     private val _state = MutableStateFlow(
         BiometricLockState(
             isAuthenticated = initialAuthenticated,
-            status = if (initialAuthenticated) BiometricLockStatus.LOCKED else BiometricLockStatus.UNLOCKED,
+            isEnabled = initialEnabled,
+            status = if (initialAuthenticated && initialEnabled) BiometricLockStatus.LOCKED else BiometricLockStatus.UNLOCKED,
             errorMessage = null,
         ),
     )
@@ -103,10 +106,27 @@ class BiometricLockController(
         }
     }
 
+    fun setEnabled(enabled: Boolean) {
+        val current = _state.value
+        if (current.isEnabled == enabled) return
+        if (!enabled) {
+            authAttemptToken++
+            backgroundedAtMs = null
+            _state.value = current.copy(
+                isEnabled = false,
+                status = BiometricLockStatus.UNLOCKED,
+                errorMessage = null,
+            )
+        } else {
+            // Keep the current active session unlocked; lock applies on next cold launch or background timeout.
+            _state.value = current.copy(isEnabled = true)
+        }
+    }
+
     fun onAppForegrounded() {
         isInForeground = true
         val current = _state.value
-        if (!current.isAuthenticated) return
+        if (!current.isAuthenticated || !current.isEnabled) return
         if (current.status == BiometricLockStatus.AUTHENTICATING) return
 
         when (current.status) {
@@ -143,7 +163,7 @@ class BiometricLockController(
     fun onAppBackgrounded() {
         isInForeground = false
         val current = _state.value
-        if (!current.isAuthenticated) return
+        if (!current.isAuthenticated || !current.isEnabled) return
         if (current.status == BiometricLockStatus.AUTHENTICATING) return
         if (current.status == BiometricLockStatus.UNLOCKED && backgroundedAtMs == null) {
             backgroundedAtMs = nowElapsedMs()
@@ -155,6 +175,7 @@ class BiometricLockController(
         backgroundedAtMs = null
         _state.value = BiometricLockState(
             isAuthenticated = true,
+            isEnabled = _state.value.isEnabled,
             status = BiometricLockStatus.UNLOCKED,
             errorMessage = null,
         )
@@ -165,6 +186,7 @@ class BiometricLockController(
         backgroundedAtMs = null
         _state.value = BiometricLockState(
             isAuthenticated = false,
+            isEnabled = _state.value.isEnabled,
             status = BiometricLockStatus.UNLOCKED,
             errorMessage = null,
         )
@@ -180,7 +202,8 @@ class BiometricLockController(
             backgroundedAtMs = null
             _state.value = BiometricLockState(
                 isAuthenticated = true,
-                status = BiometricLockStatus.LOCKED,
+                isEnabled = current.isEnabled,
+                status = if (current.isEnabled) BiometricLockStatus.LOCKED else BiometricLockStatus.UNLOCKED,
                 errorMessage = null,
             )
             triggerAuthenticationIfNeeded()
@@ -189,14 +212,14 @@ class BiometricLockController(
 
     fun triggerAuthenticationIfNeeded() {
         val current = _state.value
-        if (!current.isAuthenticated || isSplashVisible || !isInForeground) return
+        if (!current.isAuthenticated || !current.isEnabled || isSplashVisible || !isInForeground) return
         if (current.status != BiometricLockStatus.LOCKED) return
         startAuthentication()
     }
 
     fun retryUnlock() {
         val current = _state.value
-        if (!current.isAuthenticated) return
+        if (!current.isAuthenticated || !current.isEnabled) return
         if (current.status == BiometricLockStatus.UNLOCKED ||
             current.status == BiometricLockStatus.AUTHENTICATING
         ) return
@@ -278,12 +301,14 @@ class BiometricLockController(
 class BiometricLockViewModel(
     initialAuthenticator: BiometricAuthenticator,
     initialAuthenticated: Boolean,
+    initialEnabled: Boolean = true,
     lockTimeoutMs: Long = BiometricLockController.DEFAULT_LOCK_TIMEOUT_MS,
     nowElapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
     val controller: BiometricLockController = BiometricLockController(
         initialAuthenticator = initialAuthenticator,
         initialAuthenticated = initialAuthenticated,
+        initialEnabled = initialEnabled,
         lockTimeoutMs = lockTimeoutMs,
         nowElapsedMs = nowElapsedMs,
     )
@@ -297,12 +322,14 @@ class BiometricLockViewModel(
         fun factory(
             authenticator: BiometricAuthenticator,
             initialAuthenticated: Boolean,
+            initialEnabled: Boolean = true,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return BiometricLockViewModel(
                     initialAuthenticator = authenticator,
                     initialAuthenticated = initialAuthenticated,
+                    initialEnabled = initialEnabled,
                 ) as T
             }
         }

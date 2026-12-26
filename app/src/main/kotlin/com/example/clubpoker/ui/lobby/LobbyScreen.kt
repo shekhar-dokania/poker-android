@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
@@ -228,6 +229,8 @@ fun LobbyScreen(
     onTableClosed: (tableId: Long) -> Unit = {},
     onSwitchServer: (targetServerUrl: String) -> Unit = {},
     onSignOut: () -> Unit,
+    biometricLockEnabled: Boolean = false,
+    onToggleBiometricLock: (Boolean) -> Unit = {},
     onDeleteAccount: suspend () -> Result<Unit> = { Result.failure(IllegalStateException("Not configured")) },
     remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
 ) {
@@ -1897,6 +1900,8 @@ fun LobbyScreen(
                 showAccountMenu = false
                 onSignOut()
             },
+            biometricLockEnabled = biometricLockEnabled,
+            onToggleBiometricLock = onToggleBiometricLock,
             onDismiss = { showAccountMenu = false },
         )
     }
@@ -2962,6 +2967,8 @@ private fun LobbyAccountMenuBottomSheet(
     onOpenFairDeal: () -> Unit,
     onOpenSupport: () -> Unit,
     onSignOut: () -> Unit,
+    biometricLockEnabled: Boolean = false,
+    onToggleBiometricLock: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -3028,6 +3035,50 @@ private fun LobbyAccountMenuBottomSheet(
                 tint = PokerColors.TextPrimary,
                 onClick = onOpenProfile,
             )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = PokerColors.CardGradientBottom,
+                border = BorderStroke(1.dp, PokerColors.BorderSubtle),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fingerprint,
+                        contentDescription = null,
+                        tint = PokerColors.Gold,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Biometric App Lock",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PokerColors.TextPrimary,
+                        )
+                        Text(
+                            text = "Require fingerprint, face, or device lock on launch",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PokerColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = biometricLockEnabled,
+                        onCheckedChange = onToggleBiometricLock,
+                        modifier = Modifier.testTag("account_biometric_lock_switch"),
+                    )
+                }
+            }
             LobbyMenuRow(
                 title = "Fair Deal & Security",
                 subtitle = "How every hand is shuffled & verified",

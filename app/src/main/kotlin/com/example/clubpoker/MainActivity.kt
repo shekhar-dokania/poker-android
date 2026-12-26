@@ -350,6 +350,7 @@ class MainActivity : FragmentActivity() {
         ClubPokerPushManager.ensureNotificationChannels(this)
         handleIncomingIntent(intent)
         val initialAuthenticated = SessionStore(applicationContext).load().let { it.isSignedIn && it.ageVerified }
+        val initialBiometricEnabled = com.example.clubpoker.data.UserPreferencesStore(applicationContext).isBiometricAppLockEnabled()
         val authenticator = AndroidBiometricAuthenticator(this)
         biometricAuthenticator = authenticator
         val lockViewModel = ViewModelProvider(
@@ -357,6 +358,7 @@ class MainActivity : FragmentActivity() {
             BiometricLockViewModel.factory(
                 authenticator = authenticator,
                 initialAuthenticated = initialAuthenticated,
+                initialEnabled = initialBiometricEnabled,
             ),
         )[BiometricLockViewModel::class.java]
         val lockController = lockViewModel.controller
@@ -568,6 +570,8 @@ private fun ClubPokerRoot(
 ) {
     val context = LocalContext.current
     val appScope = rememberCoroutineScope()
+    val userPrefs = remember(context) { com.example.clubpoker.data.UserPreferencesStore(context.applicationContext) }
+    val lockState by lockController.state.collectAsStateWithLifecycle()
     val sessionStore = remember {
         SessionStore(context.applicationContext).also { store ->
             PokerApiClient.configureDeviceIdProvider { store.deviceId() }
@@ -1417,6 +1421,11 @@ private fun ClubPokerRoot(
             },
             onSignOut = {
                 performSignOutAndSwitchServer(null)
+            },
+            biometricLockEnabled = lockState.isEnabled,
+            onToggleBiometricLock = { enabled ->
+                userPrefs.setBiometricAppLockEnabled(enabled)
+                lockController.setEnabled(enabled)
             },
             remoteConfig = remoteConfig,
             onDeleteAccount = {

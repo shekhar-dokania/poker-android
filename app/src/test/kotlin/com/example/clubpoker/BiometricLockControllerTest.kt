@@ -59,12 +59,14 @@ class BiometricLockControllerTest {
 
     private fun createController(
         initialAuthenticated: Boolean,
+        initialEnabled: Boolean = true,
         authenticator: FakeBiometricAuthenticator = FakeBiometricAuthenticator(),
         clock: FakeClock = FakeClock(),
         lockTimeoutMs: Long = BiometricLockController.DEFAULT_LOCK_TIMEOUT_MS,
     ): BiometricLockController = BiometricLockController(
         initialAuthenticator = authenticator,
         initialAuthenticated = initialAuthenticated,
+        initialEnabled = initialEnabled,
         lockTimeoutMs = lockTimeoutMs,
         nowElapsedMs = { clock.nowMs },
     )
@@ -543,5 +545,66 @@ class BiometricLockControllerTest {
         assertEquals(BiometricLockStatus.UNLOCKED, controller2.state.value.status)
         assertFalse(controller2.state.value.isBlocking)
         assertNull(controller2.state.value.errorMessage)
+    }
+
+    @Test
+    fun disabledSettingSkipsColdLaunchAndBackgroundLocks() {
+        val auth = FakeBiometricAuthenticator()
+        val clock = FakeClock()
+        val controller = createController(
+            initialAuthenticated = true,
+            initialEnabled = false,
+            authenticator = auth,
+            clock = clock,
+        )
+
+        assertFalse(controller.state.value.isEnabled)
+        assertEquals(BiometricLockStatus.UNLOCKED, controller.state.value.status)
+        assertFalse(controller.state.value.isBlocking)
+
+        controller.setSplashVisible(false)
+        controller.onAppForegrounded()
+        assertEquals(0, auth.authenticateCallCount)
+        assertFalse(controller.state.value.isBlocking)
+
+        // Background past timeout stays unlocked while disabled.
+        controller.onAppBackgrounded()
+        clock.advanceBy(120_000L)
+        controller.onAppForegrounded()
+        assertEquals(0, auth.authenticateCallCount)
+        assertFalse(controller.state.value.isBlocking)
+    }
+
+    @Test
+    fun toggleEnabledUnlocksWhenTurnedOffAndReArmsBackgroundLockWhenTurnedOn() {
+        val auth = FakeBiometricAuthenticator()
+        val clock = FakeClock()
+        val controller = createController(
+            initialAuthenticated = true,
+            initialEnabled = true,
+            authenticator = auth,
+            clock = clock,
+        )
+
+        // Disabling while locked immediately unlocks.
+        controller.setEnabled(false)
+        assertFalse(controller.state.value.isEnabled)
+        assertEquals(BiometricLockStatus.UNLOCKED, controller.state.value.status)
+        assertFalse(controller.state.value.isBlocking)
+
+        // Re-enabling keeps active session unlocked, then locks after background timeout.
+        controller.setSplashVisible(false)
+        controller.onAppForegrounded()
+        controller.setEnabled(true)
+        assertTrue(controller.state.value.isEnabled)
+        assertEquals(BiometricLockStatus.UNLOCKED, controller.state.value.status)
+        assertFalse(controller.state.value.isBlocking)
+
+        controller.onAppBackgrounded()
+        clock.advanceBy(BiometricLockController.DEFAULT_LOCK_TIMEOUT_MS)
+        controller.onAppForegrounded()
+        assertEquals(BiometricLockStatus.AUTHENTICATING, controller.state.value.status)
+        assertTrue(controller.state.value.isBlocking)
+        assertEquals(1, auth.authenticateCallCount)
     }
 }

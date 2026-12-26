@@ -246,6 +246,13 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    fun isBiometricAppLockEnabled(): Boolean =
+        prefs.getBoolean(KEY_BIOMETRIC_APP_LOCK_ENABLED, false)
+
+    fun setBiometricAppLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIOMETRIC_APP_LOCK_ENABLED, enabled).apply()
+    }
+
     fun getClubScheduleTimezone(clubId: Long): String? =
         prefs.getString("$KEY_CLUB_SCHEDULE_TZ_PREFIX$clubId", null)?.takeIf { it.isNotBlank() }
 
@@ -290,5 +297,6 @@ class UserPreferencesStore(private val prefs: SharedPreferences) {
         private const val KEY_TBL_TIMEBANK_MAX_CHIPS = "tbl_timebank_max_chips"
         private const val KEY_TBL_REQUIRE_BUYIN_APPROVAL = "tbl_require_buyin_approval"
         private const val KEY_CLUB_SCHEDULE_TZ_PREFIX = "club_schedule_tz_"
+        private const val KEY_BIOMETRIC_APP_LOCK_ENABLED = "biometric_app_lock_enabled"
     }
 }
