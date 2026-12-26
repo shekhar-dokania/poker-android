@@ -607,4 +607,91 @@ class BiometricLockControllerTest {
         assertTrue(controller.state.value.isBlocking)
         assertEquals(1, auth.authenticateCallCount)
     }
+
+    @Test
+    fun requestDisableRequiresAuthenticationAndHandlesCancelFailSuccessAndUnsecured() {
+        val auth = FakeBiometricAuthenticator()
+        val controller = createController(initialAuthenticated = true, authenticator = auth)
+        controller.setSplashVisible(false)
+        controller.onAppForegrounded()
+        auth.completeLatest(BiometricPromptResult.Succeeded)
+        assertEquals(BiometricLockStatus.UNLOCKED, controller.state.value.status)
+
+        var disabledCount = 0
+
+        // Cancelled -> stays enabled, callback NOT invoked, error shown
+        controller.requestDisable { disabledCount++ }
+        assertTrue(controller.state.value.isConfirmingDisable)
+        assertEquals(2, auth.authenticateCallCount)
+        auth.completeLatest(BiometricPromptResult.Cancelled)
+        assertFalse(controller.state.value.isConfirmingDisable)
+        assertTrue(controller.state.value.isEnabled)
+        assertEquals(0, disabledCount)
+        assertEquals(
+            "Authentication required to disable Biometric App Lock.",
+            controller.state.value.disableErrorMessage,
+        )
+
+        // Failed -> stays enabled, callback NOT invoked, error shown
+        controller.requestDisable { disabledCount++ }
+        auth.completeLatest(BiometricPromptResult.Failed("Mismatch"))
+        assertFalse(controller.state.value.isConfirmingDisable)
+        assertTrue(controller.state.value.isEnabled)
+        assertEquals(0, disabledCount)
+        assertEquals("Mismatch", controller.state.value.disableErrorMessage)
+
+        // Succeeded -> disabled, callback invoked once, error cleared
+        controller.requestDisable { disabledCount++ }
+        auth.completeLatest(BiometricPromptResult.Succeeded)
+        assertFalse(controller.state.value.isConfirmingDisable)
+        assertFalse(controller.state.value.isEnabled)
+        assertEquals(1, disabledCount)
+        assertNull(controller.state.value.disableErrorMessage)
+
+        // Device without credential enrolled -> allows disabling without getting trapped
+        val unsecuredAuth = FakeBiometricAuthenticator(BiometricAvailability.NO_CREDENTIAL_ENROLLED)
+        val unsecuredController = createController(initialAuthenticated = true, authenticator = unsecuredAuth)
+        var unsecuredDisabled = 0
+        unsecuredController.requestDisable { unsecuredDisabled++ }
+        assertFalse(unsecuredController.state.value.isEnabled)
+        assertEquals(1, unsecuredDisabled)
+        assertEquals(0, unsecuredAuth.authenticateCallCount)
+    }
+
+    @Test
+    fun requestEnableBlocksWhenDeviceUnsecuredAndEnablesWhenAvailable() {
+        val auth = FakeBiometricAuthenticator(BiometricAvailability.NO_CREDENTIAL_ENROLLED)
+        val controller = createController(
+            initialAuthenticated = true,
+            initialEnabled = false,
+            authenticator = auth,
+        )
+        var enabledCount = 0
+
+        // Unsecured device -> blocked with inline guidance, callback NOT invoked
+        controller.requestEnable { enabledCount++ }
+        assertFalse(controller.state.value.isEnabled)
+        assertEquals(0, enabledCount)
+        assertEquals(
+            "Set a device passcode or biometric lock in Settings first.",
+            controller.state.value.disableErrorMessage,
+        )
+
+        // Temporarily unavailable -> blocked, callback NOT invoked
+        auth.availability = BiometricAvailability.TEMPORARILY_UNAVAILABLE
+        controller.requestEnable { enabledCount++ }
+        assertFalse(controller.state.value.isEnabled)
+        assertEquals(0, enabledCount)
+        assertEquals(
+            "Biometrics temporarily unavailable. Try again.",
+            controller.state.value.disableErrorMessage,
+        )
+
+        // Available -> enabled, callback invoked once, error cleared
+        auth.availability = BiometricAvailability.AVAILABLE
+        controller.requestEnable { enabledCount++ }
+        assertTrue(controller.state.value.isEnabled)
+        assertEquals(1, enabledCount)
+        assertNull(controller.state.value.disableErrorMessage)
+    }
 }

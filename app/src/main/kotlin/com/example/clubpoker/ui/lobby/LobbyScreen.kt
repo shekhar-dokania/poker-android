@@ -230,6 +230,9 @@ fun LobbyScreen(
     onSwitchServer: (targetServerUrl: String) -> Unit = {},
     onSignOut: () -> Unit,
     biometricLockEnabled: Boolean = false,
+    biometricLockBusy: Boolean = false,
+    biometricLockError: String? = null,
+    onClearBiometricLockError: () -> Unit = {},
     onToggleBiometricLock: (Boolean) -> Unit = {},
     onDeleteAccount: suspend () -> Result<Unit> = { Result.failure(IllegalStateException("Not configured")) },
     remoteConfig: com.example.clubpoker.data.RemoteConfig = com.example.clubpoker.data.RemoteConfig.DEFAULT,
@@ -1901,8 +1904,13 @@ fun LobbyScreen(
                 onSignOut()
             },
             biometricLockEnabled = biometricLockEnabled,
+            biometricLockBusy = biometricLockBusy,
+            biometricLockError = biometricLockError,
             onToggleBiometricLock = onToggleBiometricLock,
-            onDismiss = { showAccountMenu = false },
+            onDismiss = {
+                onClearBiometricLockError()
+                showAccountMenu = false
+            },
         )
     }
 
@@ -2968,6 +2976,8 @@ private fun LobbyAccountMenuBottomSheet(
     onOpenSupport: () -> Unit,
     onSignOut: () -> Unit,
     biometricLockEnabled: Boolean = false,
+    biometricLockBusy: Boolean = false,
+    biometricLockError: String? = null,
     onToggleBiometricLock: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -3071,9 +3081,17 @@ private fun LobbyAccountMenuBottomSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!biometricLockError.isNullOrBlank()) {
+                            Text(
+                                text = biometricLockError,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PokerColors.ErrorTint,
+                            )
+                        }
                     }
                     Switch(
                         checked = biometricLockEnabled,
+                        enabled = !biometricLockBusy,
                         onCheckedChange = onToggleBiometricLock,
                         modifier = Modifier.testTag("account_biometric_lock_switch"),
                     )

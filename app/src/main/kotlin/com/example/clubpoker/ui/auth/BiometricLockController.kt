@@ -55,6 +55,8 @@ data class BiometricLockState(
     val isEnabled: Boolean = true,
     val status: BiometricLockStatus = BiometricLockStatus.UNLOCKED,
     val errorMessage: String? = null,
+    val isConfirmingDisable: Boolean = false,
+    val disableErrorMessage: String? = null,
 ) {
     val isBlocking: Boolean
         get() = isAuthenticated && isEnabled && status != BiometricLockStatus.UNLOCKED
@@ -74,6 +76,7 @@ class BiometricLockController(
     private var isInForeground: Boolean = false
     private var backgroundedAtMs: Long? = null
     private var authAttemptToken: Long = 0L
+    private var disableAttemptToken: Long = 0L
 
     private val _state = MutableStateFlow(
         BiometricLockState(
@@ -97,6 +100,10 @@ class BiometricLockController(
             authAttemptToken++
             _state.value = current.copy(status = BiometricLockStatus.LOCKED)
         }
+        if (current.isConfirmingDisable) {
+            disableAttemptToken++
+            _state.value = _state.value.copy(isConfirmingDisable = false)
+        }
     }
 
     fun setSplashVisible(visible: Boolean) {
@@ -111,15 +118,134 @@ class BiometricLockController(
         if (current.isEnabled == enabled) return
         if (!enabled) {
             authAttemptToken++
+            disableAttemptToken++
             backgroundedAtMs = null
             _state.value = current.copy(
                 isEnabled = false,
                 status = BiometricLockStatus.UNLOCKED,
                 errorMessage = null,
+                isConfirmingDisable = false,
+                disableErrorMessage = null,
             )
         } else {
+            disableAttemptToken++
             // Keep the current active session unlocked; lock applies on next cold launch or background timeout.
-            _state.value = current.copy(isEnabled = true)
+            _state.value = current.copy(
+                isEnabled = true,
+                isConfirmingDisable = false,
+                disableErrorMessage = null,
+            )
+        }
+    }
+
+    fun clearDisableError() {
+        if (_state.value.disableErrorMessage != null) {
+            _state.value = _state.value.copy(disableErrorMessage = null)
+        }
+    }
+
+    fun requestEnable(onEnabled: () -> Unit) {
+        val current = _state.value
+        if (current.isEnabled) {
+            onEnabled()
+            return
+        }
+        if (current.isConfirmingDisable || current.status == BiometricLockStatus.AUTHENTICATING) {
+            return
+        }
+        val auth = authenticator ?: run {
+            _state.value = current.copy(
+                disableErrorMessage = "Authentication unavailable. Please try again.",
+            )
+            return
+        }
+        when (auth.checkAvailability()) {
+            BiometricAvailability.NO_CREDENTIAL_ENROLLED -> {
+                _state.value = current.copy(
+                    disableErrorMessage = "Set a device passcode or biometric lock in Settings first.",
+                )
+            }
+            BiometricAvailability.TEMPORARILY_UNAVAILABLE -> {
+                _state.value = current.copy(
+                    disableErrorMessage = "Biometrics temporarily unavailable. Try again.",
+                )
+            }
+            BiometricAvailability.AVAILABLE -> {
+                setEnabled(true)
+                onEnabled()
+            }
+        }
+    }
+
+    fun requestDisable(onDisabled: () -> Unit) {
+        val current = _state.value
+        if (!current.isEnabled) {
+            onDisabled()
+            return
+        }
+        if (current.isConfirmingDisable || current.status == BiometricLockStatus.AUTHENTICATING) {
+            return
+        }
+        val auth = authenticator ?: run {
+            _state.value = current.copy(
+                disableErrorMessage = "Authentication unavailable. Please try again.",
+            )
+            return
+        }
+        when (auth.checkAvailability()) {
+            BiometricAvailability.NO_CREDENTIAL_ENROLLED -> {
+                setEnabled(false)
+                onDisabled()
+                return
+            }
+            BiometricAvailability.TEMPORARILY_UNAVAILABLE -> {
+                _state.value = current.copy(
+                    disableErrorMessage = "Biometrics temporarily unavailable. Try again.",
+                )
+                return
+            }
+            BiometricAvailability.AVAILABLE -> Unit
+        }
+
+        val token = ++disableAttemptToken
+        _state.value = current.copy(
+            isConfirmingDisable = true,
+            disableErrorMessage = null,
+        )
+        auth.authenticate(
+            title = "Disable Biometric App Lock",
+            subtitle = "Verify your identity to turn off app lock",
+        ) { result ->
+            if (token != disableAttemptToken) return@authenticate
+            val latest = _state.value
+            if (!latest.isConfirmingDisable) return@authenticate
+            when (result) {
+                BiometricPromptResult.Succeeded,
+                BiometricPromptResult.DeviceUnsecured -> {
+                    authAttemptToken++
+                    backgroundedAtMs = null
+                    _state.value = latest.copy(
+                        isEnabled = false,
+                        status = BiometricLockStatus.UNLOCKED,
+                        errorMessage = null,
+                        isConfirmingDisable = false,
+                        disableErrorMessage = null,
+                    )
+                    onDisabled()
+                }
+                BiometricPromptResult.Cancelled -> {
+                    _state.value = latest.copy(
+                        isConfirmingDisable = false,
+                        disableErrorMessage = "Authentication required to disable Biometric App Lock.",
+                    )
+                }
+                is BiometricPromptResult.Failed -> {
+                    _state.value = latest.copy(
+                        isConfirmingDisable = false,
+                        disableErrorMessage = result.message,
+                    )
+                }
+            }
         }
     }
 
@@ -127,7 +253,7 @@ class BiometricLockController(
         isInForeground = true
         val current = _state.value
         if (!current.isAuthenticated || !current.isEnabled) return
-        if (current.status == BiometricLockStatus.AUTHENTICATING) return
+        if (current.status == BiometricLockStatus.AUTHENTICATING || current.isConfirmingDisable) return
 
         when (current.status) {
             BiometricLockStatus.UNLOCKED -> {
@@ -164,7 +290,7 @@ class BiometricLockController(
         isInForeground = false
         val current = _state.value
         if (!current.isAuthenticated || !current.isEnabled) return
-        if (current.status == BiometricLockStatus.AUTHENTICATING) return
+        if (current.status == BiometricLockStatus.AUTHENTICATING || current.isConfirmingDisable) return
         if (current.status == BiometricLockStatus.UNLOCKED && backgroundedAtMs == null) {
             backgroundedAtMs = nowElapsedMs()
         }
@@ -183,12 +309,15 @@ class BiometricLockController(
 
     fun onLoggedOut() {
         authAttemptToken++
+        disableAttemptToken++
         backgroundedAtMs = null
         _state.value = BiometricLockState(
             isAuthenticated = false,
             isEnabled = _state.value.isEnabled,
             status = BiometricLockStatus.UNLOCKED,
             errorMessage = null,
+            isConfirmingDisable = false,
+            disableErrorMessage = null,
         )
     }
 

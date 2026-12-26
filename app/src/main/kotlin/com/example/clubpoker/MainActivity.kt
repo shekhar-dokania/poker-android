@@ -1423,9 +1423,19 @@ private fun ClubPokerRoot(
                 performSignOutAndSwitchServer(null)
             },
             biometricLockEnabled = lockState.isEnabled,
+            biometricLockBusy = lockState.isConfirmingDisable,
+            biometricLockError = lockState.disableErrorMessage,
+            onClearBiometricLockError = { lockController.clearDisableError() },
             onToggleBiometricLock = { enabled ->
-                userPrefs.setBiometricAppLockEnabled(enabled)
-                lockController.setEnabled(enabled)
+                if (enabled) {
+                    lockController.requestEnable {
+                        userPrefs.setBiometricAppLockEnabled(true)
+                    }
+                } else {
+                    lockController.requestDisable {
+                        userPrefs.setBiometricAppLockEnabled(false)
+                    }
+                }
             },
             remoteConfig = remoteConfig,
             onDeleteAccount = {
