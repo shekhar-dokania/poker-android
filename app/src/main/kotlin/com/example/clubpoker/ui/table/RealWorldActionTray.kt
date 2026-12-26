@@ -54,6 +54,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.text.input.KeyboardType
 import java.util.Locale
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -503,6 +504,7 @@ internal data class RealWorldChipActionSpec(
     val accentColor: Color,
     val stackLayers: Int,
     val commitCue: PokerCue,
+    val chipsFromStack: Long = commitAmount,
 )
 
 /**
@@ -532,9 +534,11 @@ internal fun computeRealWorldChipSpec(
     potTotal: Long = 0L,
     minBuyin: Long = 0L,
     maxBuyin: Long = 0L,
+    smallBlind: Long = 0L,
+    heroStreetBet: Long = 0L,
 ): RealWorldChipActionSpec? {
     val bbStep = bigBlind.coerceAtLeast(1L)
-    val thresholds = computeTableChipThresholds(bbStep, minBuyin, maxBuyin)
+    val thresholds = computeTableChipThresholds(bbStep, minBuyin, maxBuyin, smallBlind = smallBlind)
     if (toCall <= 0L) {
         if (!canRaise) return null
         val isAllIn = selectedRaise >= maxStackTotal
@@ -550,6 +554,8 @@ internal fun computeRealWorldChipSpec(
             else -> "Bet"
         }
         val amountLabel = formatChipAmount(selectedRaise, bbStep, displayInBigBlinds)
+        val chipsFromStack = (selectedRaise - heroStreetBet).coerceIn(0L, heroStack)
+        val colorAmount = chipsFromStack.coerceAtLeast(1L)
         val oversizedAllIn = isOversizedAllIn(
             amount = selectedRaise,
             potTotal = potTotal,
@@ -557,17 +563,18 @@ internal fun computeRealWorldChipSpec(
             isAllIn = isAllIn,
         )
         val chipColor = pokerBetChipColor(
-            amount = selectedRaise,
+            amount = colorAmount,
             bigBlind = bbStep,
             minBuyin = minBuyin,
             maxBuyin = maxBuyin,
             isOversizedAllIn = oversizedAllIn,
+            smallBlind = smallBlind,
         )
         val accentColor = if (isAllIn) PokerColors.Gold else Color(0xFF4ADE80)
         val layers = when {
-            isAllIn || selectedRaise >= thresholds.purpleMin -> 4
-            selectedRaise >= thresholds.goldMin -> 3
-            selectedRaise >= thresholds.crimsonMin -> 2
+            isAllIn || colorAmount >= thresholds.purpleMin -> 4
+            colorAmount >= thresholds.goldMin -> 3
+            colorAmount >= thresholds.crimsonMin -> 2
             else -> 1
         }
         return RealWorldChipActionSpec(
@@ -579,6 +586,7 @@ internal fun computeRealWorldChipSpec(
             accentColor = accentColor,
             stackLayers = layers,
             commitCue = if (isAllIn) PokerCue.ALL_IN else PokerCue.CHIP_BET,
+            chipsFromStack = chipsFromStack,
         )
     }
 
@@ -597,7 +605,8 @@ internal fun computeRealWorldChipSpec(
     }
     val commitAmt = if (isRaising) selectedRaise else callAmt
     val amountLabel = formatChipAmount(commitAmt, bbStep, displayInBigBlinds)
-    val colorAmount = if (isRaising) selectedRaise else maxOf(currentBet, callAmt)
+    val chipsFromStack = if (isRaising) (selectedRaise - heroStreetBet).coerceIn(0L, heroStack) else callAmt
+    val colorAmount = chipsFromStack.coerceAtLeast(1L)
     val oversizedAllIn = isOversizedAllIn(
         amount = colorAmount,
         potTotal = potTotal,
@@ -610,6 +619,7 @@ internal fun computeRealWorldChipSpec(
         minBuyin = minBuyin,
         maxBuyin = maxBuyin,
         isOversizedAllIn = oversizedAllIn,
+        smallBlind = smallBlind,
     )
     val accentColor = when {
         isAllIn -> PokerColors.Gold
@@ -617,9 +627,9 @@ internal fun computeRealWorldChipSpec(
         else -> PokerColors.Gold
     }
     val layers = when {
-        isAllIn || commitAmt >= thresholds.purpleMin -> 4
-        commitAmt >= thresholds.goldMin -> 3
-        commitAmt >= thresholds.crimsonMin -> 2
+        isAllIn || colorAmount >= thresholds.purpleMin -> 4
+        colorAmount >= thresholds.goldMin -> 3
+        colorAmount >= thresholds.crimsonMin -> 2
         else -> 1
     }
     val commitCue = when {
@@ -636,6 +646,7 @@ internal fun computeRealWorldChipSpec(
         accentColor = accentColor,
         stackLayers = layers,
         commitCue = commitCue,
+        chipsFromStack = chipsFromStack,
     )
 }
 
@@ -1225,6 +1236,8 @@ fun RealWorldSplitTableLayout(
             potTotal = state.potTotal,
             minBuyin = chipMinBuyin,
             maxBuyin = chipMaxBuyin,
+            smallBlind = state.smallBlind,
+            heroStreetBet = hero.streetBet,
         )
         preActionActive && toCall > 0L && hero != null -> computeRealWorldChipSpec(
             toCall = toCall,
@@ -1240,6 +1253,8 @@ fun RealWorldSplitTableLayout(
             potTotal = state.potTotal,
             minBuyin = chipMinBuyin,
             maxBuyin = chipMaxBuyin,
+            smallBlind = state.smallBlind,
+            heroStreetBet = hero.streetBet,
         )
         else -> null
     }
@@ -1264,6 +1279,15 @@ fun RealWorldSplitTableLayout(
     var stackRecoilSeq by remember { mutableIntStateOf(0) }
     var stackGainSeq by remember { mutableIntStateOf(0) }
     var isHeroStackShuffling by remember { mutableStateOf(false) }
+    var externalShuffleHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(state.handId, enabled, hero?.stack == 0L) {
+        if (!enabled || hero == null || hero.stack <= 0L) {
+            externalShuffleHeld = false
+        }
+    }
+    LaunchedEffect(state.handId) {
+        externalShuffleHeld = false
+    }
     var lastHeroAwardHandId by remember { mutableLongStateOf(-1L) }
     var feltChipLaunches by remember { mutableStateOf<List<HeroFeltChipLaunch>>(emptyList()) }
     var nextFeltLaunchId by remember { mutableLongStateOf(1L) }
@@ -1290,6 +1314,7 @@ fun RealWorldSplitTableLayout(
                     bigBlind = bbWin,
                     minBuyin = if (state.inTournamentMode) 0L else state.minBuyin,
                     maxBuyin = if (state.inTournamentMode) 0L else state.maxBuyin,
+                    smallBlind = state.smallBlind,
                 )
                 val winCols = computeBetChipColumns(
                     amount = winnerAward,
@@ -1411,7 +1436,13 @@ fun RealWorldSplitTableLayout(
         )
         val dividerYPx = with(density) { tableHeightValDp.dp.toPx() }
         val matHeightDp = matHeightValDp.dp
-        val minTier1Dp = if (hasPrompt) 44f else 0f
+        val minTier1Dp = computeMinTier1HeightDp(
+            showSittingOutCta = showImBackCta,
+            showMuckPending = showMuckPending,
+            showRitPrompt = state.ritOffered && isRitEligible,
+            showRabbitHunt = state.rabbitHuntAvailable,
+            hasTier1 = hasPrompt,
+        )
         val measuredTier1Dp = if (hasPrompt) with(density) { tier1HeightPx.toDp().value } else 0f
         val tier1ReservedDp = max(minTier1Dp, measuredTier1Dp)
         val tier3HeightDp = 24f
@@ -1459,7 +1490,7 @@ fun RealWorldSplitTableLayout(
             heroStack = heroStackAmount,
             isHeroTurn = state.isHeroTurn,
             isSizingOrDragging = isSizingOrDragging,
-            previewCommitAmount = chipSpec?.commitAmount ?: 0L,
+            previewCommitAmount = chipSpec?.chipsFromStack ?: 0L,
             smallBlind = state.smallBlind,
             bigBlind = bbStep,
             maxBuyin = chipMaxBuyin,
@@ -1490,7 +1521,7 @@ fun RealWorldSplitTableLayout(
         val cardsRightXDp = cardsCenterXDp + cardsLayout.totalWidthDp / 2f
         val stackPlacementDp = computeHeroChipStackAnchor(
             totalWidth = maxWidth.value,
-            tier2TopY = tier2TopYDp,
+            tier2TopY = tier2TopYDp + (if (showImBackCta) 14f else if (showMuckPending) 8f else 0f),
             tier2BottomY = tier2BottomYDp,
             wheelCenterX = wheelCenterXDp,
             wheelCenterY = wheelCenterYDp,
@@ -1756,6 +1787,7 @@ fun RealWorldSplitTableLayout(
             }
         }
 
+        val canShuffleHeroStack = hasHeroStack && stackSplit.remainingColumns.isNotEmpty()
         // 3b. Hero's physical countable casino chip stacks on the personal felt mat (long-press to riffle shuffle)
         if (hasHeroStack && baseStackColumns.isNotEmpty()) {
             HeroFeltChipStacks(
@@ -1769,6 +1801,7 @@ fun RealWorldSplitTableLayout(
                 soundEnabled = displayPrefs.soundEffectsEnabled,
                 hapticsEnabled = displayPrefs.hapticsEnabled,
                 canDoubleTapCheck = canDoubleTapCheck,
+                externalShuffleHeld = externalShuffleHeld,
                 onDoubleTapCheck = { triggerDoubleTapCheck(null) },
                 onShufflingChanged = { isHeroStackShuffling = it },
                 modifier = Modifier
@@ -1845,7 +1878,7 @@ fun RealWorldSplitTableLayout(
                     heroStack = heroStackAmount,
                     isHeroTurn = true,
                     isSizingOrDragging = true,
-                    previewCommitAmount = spec.commitAmount,
+                    previewCommitAmount = spec.chipsFromStack,
                     smallBlind = state.smallBlind,
                     bigBlind = bbStep,
                     maxBuyin = chipMaxBuyin,
@@ -1876,6 +1909,8 @@ fun RealWorldSplitTableLayout(
             },
             onAction = onAction,
             onSetPreAction = onSetPreAction,
+            canShuffleHeroStack = canShuffleHeroStack,
+            onShuffleHoldChanged = { externalShuffleHeld = it },
         )
 
         // 5. Felt-to-table chip launch animation tied to Hero's physical chip stacks
@@ -2433,6 +2468,8 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
     onHeroBetLaunch: (RealWorldChipActionSpec, ChipGestureKinematics) -> Unit = { _, _ -> },
     onAction: (ActionKind, Long) -> Unit,
     onSetPreAction: (PreActionKind, Long) -> Unit,
+    canShuffleHeroStack: Boolean = false,
+    onShuffleHoldChanged: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val latestState by rememberUpdatedState(state)
@@ -2794,6 +2831,8 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     onCenterDragEnd = { dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap ->
                         handleCenterDragEnd(spec, dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap)
                     },
+                    canShuffleHeroStack = canShuffleHeroStack,
+                    onShuffleHoldChanged = onShuffleHoldChanged,
                 )
             }
         }
@@ -2818,6 +2857,8 @@ private fun androidx.compose.foundation.layout.BoxScope.RealWorldWheelSection(
                     onCenterDragEnd = { dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap ->
                         handleCenterDragEnd(spec, dx, dy, velocityXPxPerSec, upwardVelocityPxPerSec, wasQuickTap)
                     },
+                    canShuffleHeroStack = canShuffleHeroStack,
+                    onShuffleHoldChanged = onShuffleHoldChanged,
                 )
             }
         }
@@ -3081,6 +3122,8 @@ internal fun RadialBettingWheel(
     onSelectWedge: (Int, RadialPresetWedge) -> Unit,
     onCenterDragMove: (dx: Float, dy: Float, isMoving: Boolean) -> Unit,
     onCenterDragEnd: (dx: Float, dy: Float, velocityXPxPerSec: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
+    canShuffleHeroStack: Boolean = false,
+    onShuffleHoldChanged: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -3104,6 +3147,14 @@ internal fun RadialBettingWheel(
     val currentOnSelectWedge by rememberUpdatedState(onSelectWedge)
     val currentOnCenterDragMove by rememberUpdatedState(onCenterDragMove)
     val currentOnCenterDragEnd by rememberUpdatedState(onCenterDragEnd)
+    val currentCanShuffleHeroStack by rememberUpdatedState(canShuffleHeroStack)
+    val currentOnShuffleHoldChanged by rememberUpdatedState(onShuffleHoldChanged)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            currentOnShuffleHoldChanged(false)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -3136,14 +3187,29 @@ internal fun RadialBettingWheel(
                     val hitKnob = canRaise && hypot((startPos.x - kx).toDouble(), (startPos.y - ky).toDouble()).toFloat() <= knobHitRadiusPx
 
                     if (r0 <= innerR) {
-                        // Center chip: quick tap commits; flick up or drag onto table bets; slow drag repositions!
+                        // Center chip: quick tap commits; flick up or drag onto table bets; slow drag repositions; hold plays in-place chip dance!
                         scope.launch { centerScale.animateTo(0.93f, tween(55)) }
                         var curDx = 0f
                         var curDy = 0f
                         var maxTravelPx = 0f
                         var moving = false
+                        var holdShuffleTriggered = false
                         val velocityTracker = VelocityTracker()
                         velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
+                        val holdJob = scope.launch {
+                            kotlinx.coroutines.delay(WHEEL_HOLD_SHUFFLE_MS)
+                            if (shouldTriggerWheelHoldShuffle(
+                                    holdDurationMs = WHEEL_HOLD_SHUFFLE_MS,
+                                    maxTravelPx = maxTravelPx,
+                                    slopPx = quickTapSlopPx,
+                                    isMoving = moving,
+                                    canShuffle = currentCanShuffleHeroStack,
+                                )
+                            ) {
+                                holdShuffleTriggered = true
+                                currentOnShuffleHoldChanged(true)
+                            }
+                        }
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -3159,21 +3225,29 @@ internal fun RadialBettingWheel(
                                 velocityTracker.addPosition(change.uptimeMillis, Offset(curDx, curDy))
                                 val dist = hypot(curDx.toDouble(), curDy.toDouble()).toFloat()
                                 maxTravelPx = max(maxTravelPx, dist)
-                                if (!moving && dist > quickTapSlopPx) {
-                                    moving = true
-                                }
-                                if (moving) {
-                                    currentOnCenterDragMove(curDx, curDy, true)
+                                if (!holdShuffleTriggered) {
+                                    if (!moving && dist > quickTapSlopPx) {
+                                        moving = true
+                                        holdJob.cancel()
+                                    }
+                                    if (moving) {
+                                        currentOnCenterDragMove(curDx, curDy, true)
+                                    }
                                 }
                             }
                         } finally {
+                            holdJob.cancel()
                             scope.launch {
                                 centerScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
                             }
-                            val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
-                            val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
-                            val vel = velocityTracker.calculateVelocity()
-                            currentOnCenterDragEnd(curDx, curDy, vel.x, -vel.y, wasQuickTap)
+                            if (holdShuffleTriggered) {
+                                currentOnShuffleHoldChanged(false)
+                            } else {
+                                val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
+                                val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
+                                val vel = velocityTracker.calculateVelocity()
+                                currentOnCenterDragEnd(curDx, curDy, vel.x, -vel.y, wasQuickTap)
+                            }
                         }
                     } else if (hitKnob || (canRaise && computeArcFractionFromAngle(angle0) != null)) {
                         // Top curved arc slider drag (continuous across endpoints + 28dp knob grab priority)
@@ -3208,27 +3282,56 @@ internal fun RadialBettingWheel(
                             currentOnArcDragStateChange(false)
                         }
                     } else {
-                        // Side (− / +) or Bottom preset wedges (commit on release inside ring)
+                        // Side (− / +) or Bottom preset wedges (hold plays in-place chip dance with no action on release)
                         var lastPos = startPos
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            if (change == null || !change.pressed) break
-                            change.consume()
-                            lastPos = change.position
+                        var maxTravelPx = 0f
+                        var holdShuffleTriggered = false
+                        val holdJob = scope.launch {
+                            kotlinx.coroutines.delay(WHEEL_HOLD_SHUFFLE_MS)
+                            if (shouldTriggerWheelHoldShuffle(
+                                    holdDurationMs = WHEEL_HOLD_SHUFFLE_MS,
+                                    maxTravelPx = maxTravelPx,
+                                    slopPx = quickTapSlopPx,
+                                    isMoving = false,
+                                    canShuffle = currentCanShuffleHeroStack,
+                                )
+                            ) {
+                                holdShuffleTriggered = true
+                                currentOnShuffleHoldChanged(true)
+                            }
                         }
-                        val dx = lastPos.x - cx
-                        val dy = lastPos.y - cy
-                        val r = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-                        if (r in (innerR * 0.85f)..(outerR * 1.15f)) {
-                            val a = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()) + 360f) % 360f
-                            val wedgeList = currentWedges
-                            val wedgeIdx = computeRadialWedgeIndex(a, wedgeList.size)
-                            when {
-                                wedgeIdx in wedgeList.indices -> currentOnSelectWedge(wedgeIdx, wedgeList[wedgeIdx])
-                                a in 154f..205f -> currentOnStepDown()
-                                a <= 26f || a >= 335f -> currentOnStepUp()
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                lastPos = change.position
+                                val dist = hypot((lastPos.x - startPos.x).toDouble(), (lastPos.y - startPos.y).toDouble()).toFloat()
+                                maxTravelPx = max(maxTravelPx, dist)
+                                if (!holdShuffleTriggered && maxTravelPx > quickTapSlopPx) {
+                                    holdJob.cancel()
+                                }
+                            }
+                        } finally {
+                            holdJob.cancel()
+                        }
+                        if (holdShuffleTriggered) {
+                            currentOnShuffleHoldChanged(false)
+                        } else {
+                            val dx = lastPos.x - cx
+                            val dy = lastPos.y - cy
+                            val r = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                            if (r in (innerR * 0.85f)..(outerR * 1.15f)) {
+                                val a = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()) + 360f) % 360f
+                                val wedgeList = currentWedges
+                                val wedgeIdx = computeRadialWedgeIndex(a, wedgeList.size)
+                                when {
+                                    wedgeIdx in wedgeList.indices -> currentOnSelectWedge(wedgeIdx, wedgeList[wedgeIdx])
+                                    a in 154f..205f -> currentOnStepDown()
+                                    a <= 26f || a >= 335f -> currentOnStepUp()
+                                }
                             }
                         }
                     }
@@ -3614,6 +3717,8 @@ internal fun PreActionCasinoChip(
     enabled: Boolean,
     onCenterDragMove: (dx: Float, dy: Float, isMoving: Boolean) -> Unit,
     onCenterDragEnd: (dx: Float, dy: Float, velocityXPxPerSec: Float, upwardVelocityPxPerSec: Float, wasQuickTap: Boolean) -> Unit,
+    canShuffleHeroStack: Boolean = false,
+    onShuffleHoldChanged: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -3621,6 +3726,14 @@ internal fun PreActionCasinoChip(
     val quickTapSlopPx = with(density) { 14.dp.toPx() }
     val currentOnCenterDragMove by rememberUpdatedState(onCenterDragMove)
     val currentOnCenterDragEnd by rememberUpdatedState(onCenterDragEnd)
+    val currentCanShuffleHeroStack by rememberUpdatedState(canShuffleHeroStack)
+    val currentOnShuffleHoldChanged by rememberUpdatedState(onShuffleHoldChanged)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            currentOnShuffleHoldChanged(false)
+        }
+    }
 
     val isAllIn = spec.actionKind == ActionKind.ALL_IN
     val eyebrowText = when {
@@ -3656,8 +3769,23 @@ internal fun PreActionCasinoChip(
                     var curDy = 0f
                     var maxTravelPx = 0f
                     var moving = false
+                    var holdShuffleTriggered = false
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
+                    val holdJob = scope.launch {
+                        kotlinx.coroutines.delay(WHEEL_HOLD_SHUFFLE_MS)
+                        if (shouldTriggerWheelHoldShuffle(
+                                holdDurationMs = WHEEL_HOLD_SHUFFLE_MS,
+                                maxTravelPx = maxTravelPx,
+                                slopPx = quickTapSlopPx,
+                                isMoving = moving,
+                                canShuffle = currentCanShuffleHeroStack,
+                            )
+                        ) {
+                            holdShuffleTriggered = true
+                            currentOnShuffleHoldChanged(true)
+                        }
+                    }
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -3672,21 +3800,29 @@ internal fun PreActionCasinoChip(
                             velocityTracker.addPosition(change.uptimeMillis, Offset(curDx, curDy))
                             val dist = hypot(curDx.toDouble(), curDy.toDouble()).toFloat()
                             maxTravelPx = max(maxTravelPx, dist)
-                            if (!moving && dist > quickTapSlopPx) {
-                                moving = true
-                            }
-                            if (moving) {
-                                currentOnCenterDragMove(curDx, curDy, true)
+                            if (!holdShuffleTriggered) {
+                                if (!moving && dist > quickTapSlopPx) {
+                                    moving = true
+                                    holdJob.cancel()
+                                }
+                                if (moving) {
+                                    currentOnCenterDragMove(curDx, curDy, true)
+                                }
                             }
                         }
                     } finally {
+                        holdJob.cancel()
                         scope.launch {
                             centerScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
                         }
-                        val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
-                        val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
-                        val vel = velocityTracker.calculateVelocity()
-                        currentOnCenterDragEnd(curDx, curDy, vel.x, -vel.y, wasQuickTap)
+                        if (holdShuffleTriggered) {
+                            currentOnShuffleHoldChanged(false)
+                        } else {
+                            val durationMs = (lastUptimeMs - downTimeMs).coerceAtLeast(0L)
+                            val wasQuickTap = isQuickTap(durationMs, maxTravelPx, quickTapSlopPx)
+                            val vel = velocityTracker.calculateVelocity()
+                            currentOnCenterDragEnd(curDx, curDy, vel.x, -vel.y, wasQuickTap)
+                        }
                     }
                 }
             },
@@ -4091,6 +4227,7 @@ private fun HeroFeltChipStacks(
     soundEnabled: Boolean,
     hapticsEnabled: Boolean,
     canDoubleTapCheck: Boolean,
+    externalShuffleHeld: Boolean = false,
     onDoubleTapCheck: () -> Unit,
     onShufflingChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -4120,23 +4257,32 @@ private fun HeroFeltChipStacks(
     val gainRing = remember { Animatable(0f) }
 
     val scope = rememberCoroutineScope()
-    var isHoldingShuffle by remember { mutableStateOf(false) }
+    var isDirectHoldingShuffle by remember { mutableStateOf(false) }
     var isShuffling by remember { mutableStateOf(false) }
+    var shuffleInPlace by remember { mutableStateOf(false) }
     var shuffleCycleIndex by remember { mutableIntStateOf(0) }
     val shuffleProgress = remember { Animatable(0f) }
     var activeShuffleHand by remember { mutableStateOf<ChipShuffleHand?>(null) }
 
+    val isHoldingAny = isDirectHoldingShuffle || externalShuffleHeld
+    val latestHoldingAny by rememberUpdatedState(isHoldingAny)
     val latestColumns by rememberUpdatedState(columns)
-    val latestBetOutEmpty by rememberUpdatedState(betOutColumns.isEmpty())
     val latestSound by rememberUpdatedState(soundEnabled)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
     val latestCanDoubleTap by rememberUpdatedState(canDoubleTapCheck)
     val latestOnDoubleTap by rememberUpdatedState(onDoubleTapCheck)
     val latestOnShufflingChanged by rememberUpdatedState(onShufflingChanged)
 
-    LaunchedEffect(betOutColumns.isNotEmpty(), columns.isEmpty()) {
-        if (betOutColumns.isNotEmpty() || columns.isEmpty()) {
-            isHoldingShuffle = false
+    LaunchedEffect(columns.isEmpty()) {
+        if (columns.isEmpty()) {
+            isDirectHoldingShuffle = false
+        }
+    }
+
+    LaunchedEffect(externalShuffleHeld) {
+        if (externalShuffleHeld && latestColumns.isNotEmpty()) {
+            shuffleInPlace = true
+            isShuffling = true
         }
     }
 
@@ -4144,10 +4290,11 @@ private fun HeroFeltChipStacks(
         latestOnShufflingChanged(isShuffling)
         if (!isShuffling) return@LaunchedEffect
         val initialHand = buildChipShuffleHand(latestColumns)
-        if (initialHand.totalCount == 0 || !latestBetOutEmpty) {
+        if (initialHand.totalCount == 0) {
             isShuffling = false
             activeShuffleHand = null
             shuffleCycleIndex = 0
+            shuffleInPlace = false
             latestOnShufflingChanged(false)
             return@LaunchedEffect
         }
@@ -4155,26 +4302,27 @@ private fun HeroFeltChipStacks(
         shuffleCycleIndex = 0
         feedback.play(PokerCue.DRAG_THRESHOLD, playSound = false, playHaptic = latestHaptics)
         var firstCycle = true
-        while (isHoldingShuffle || firstCycle) {
+        while (latestHoldingAny || firstCycle) {
             firstCycle = false
             val currentHand = buildChipShuffleHand(latestColumns)
-            if (currentHand.totalCount == 0 || !latestBetOutEmpty) break
+            if (currentHand.totalCount == 0) break
             activeShuffleHand = currentHand
             shuffleProgress.snapTo(0f)
             val cueJob = launch {
                 kotlinx.coroutines.delay(305L)
-                if (isShuffling && latestBetOutEmpty) {
+                if (isShuffling && latestColumns.isNotEmpty()) {
                     feedback.play(PokerCue.CHIP_SHUFFLE, latestSound, latestHaptics)
                 }
             }
             shuffleProgress.animateTo(1f, tween(durationMillis = 780, easing = LinearEasing))
             cueJob.cancel()
-            if (!isHoldingShuffle || !latestBetOutEmpty) break
+            if (!latestHoldingAny || latestColumns.isEmpty()) break
             shuffleCycleIndex += 1
         }
         shuffleProgress.snapTo(0f)
         shuffleCycleIndex = 0
         activeShuffleHand = null
+        shuffleInPlace = false
         isShuffling = false
         latestOnShufflingChanged(false)
     }
@@ -4225,9 +4373,10 @@ private fun HeroFeltChipStacks(
                     var holdTriggered = false
                     val holdJob = scope.launch {
                         kotlinx.coroutines.delay(240L)
-                        if (latestBetOutEmpty && latestColumns.isNotEmpty() && maxMove <= holdSlopPx) {
+                        if (latestColumns.isNotEmpty() && maxMove <= holdSlopPx) {
                             holdTriggered = true
-                            isHoldingShuffle = true
+                            isDirectHoldingShuffle = true
+                            shuffleInPlace = false
                             isShuffling = true
                         }
                     }
@@ -4248,7 +4397,7 @@ private fun HeroFeltChipStacks(
                         holdJob.cancel()
                     }
                     if (holdTriggered) {
-                        isHoldingShuffle = false
+                        isDirectHoldingShuffle = false
                     } else {
                         val upTimeMs = android.os.SystemClock.uptimeMillis()
                         if (upTimeMs - downTimeMs < 240L && maxMove <= tapSlopPx) {
@@ -4284,8 +4433,12 @@ private fun HeroFeltChipStacks(
                 )
             }
 
-            val showShuffleOverlay = isShuffling && activeShuffleHand != null && betOutColumns.isEmpty()
-            val bgAlpha = if (showShuffleOverlay) 0.38f else 1f
+            val showShuffleOverlay = isShuffling && activeShuffleHand != null
+            val bgAlpha = when {
+                !showShuffleOverlay -> 1f
+                shuffleInPlace -> 0f
+                else -> 0.38f
+            }
 
             // Classic 2-row staggered casino chip cluster offsets (back row drawn before front row)
             val offsets: List<Pair<Float, Float>> = when (columns.size) {
@@ -4336,13 +4489,14 @@ private fun HeroFeltChipStacks(
                 }
             }
 
-            // Active Long-Press One-Handed Casino Chip Riffle Shuffle (popped up above thumb)
+            // Active Long-Press One-Handed Casino Chip Riffle Shuffle (in-place from wheel/pre-bet; popped above thumb on direct stack hold)
             if (showShuffleOverlay) {
                 val hand = activeShuffleHand!!
                 val popFactor = computeChipShufflePopFactor(
                     cycleIndex = shuffleCycleIndex,
                     cycleProgress = shuffleProgress.value,
-                    isHolding = isHoldingShuffle,
+                    isHolding = isHoldingAny,
+                    inPlace = shuffleInPlace,
                 )
                 val popLiftPx = popFactor * (if (placement.isCompact) 48f else 58f).dp.toPx()
                 val chipScale = 1f + 0.15f * popFactor
@@ -4352,24 +4506,26 @@ private fun HeroFeltChipStacks(
                 val edgePop = edgeThick * chipScale
                 val stepPop = stepY * 0.96f * chipScale
 
-                // Ground drop shadow under thumb anchor for elevated depth
-                drawOval(
-                    color = Color.Black.copy(alpha = 0.24f * popFactor),
-                    topLeft = Offset(clusterCenterX - r * 1.90f, baseRowY - ry * 0.95f + edgeThick),
-                    size = Size(r * 3.80f, ry * 2.10f),
-                )
-                // Popped-out dark felt stage halo + crisp gold rim above thumb
-                drawOval(
-                    color = Color(0xFF0A1F16).copy(alpha = 0.72f * popFactor),
-                    topLeft = Offset(clusterCenterX - rPop * 2.28f, stageBaseY - ryPop * 1.48f - stepPop * 2.2f),
-                    size = Size(rPop * 4.56f, ryPop * 3.35f + stepPop * 2.2f),
-                )
-                drawOval(
-                    color = PokerColors.Gold.copy(alpha = 0.34f * popFactor + 0.12f),
-                    topLeft = Offset(clusterCenterX - rPop * 2.28f, stageBaseY - ryPop * 1.48f - stepPop * 2.2f),
-                    size = Size(rPop * 4.56f, ryPop * 3.35f + stepPop * 2.2f),
-                    style = Stroke(width = 1.5.dp.toPx()),
-                )
+                if (popFactor > 0.01f) {
+                    // Ground drop shadow under thumb anchor for elevated depth
+                    drawOval(
+                        color = Color.Black.copy(alpha = 0.24f * popFactor),
+                        topLeft = Offset(clusterCenterX - r * 1.90f, baseRowY - ry * 0.95f + edgeThick),
+                        size = Size(r * 3.80f, ry * 2.10f),
+                    )
+                    // Popped-out dark felt stage halo + crisp gold rim above thumb
+                    drawOval(
+                        color = Color(0xFF0A1F16).copy(alpha = 0.72f * popFactor),
+                        topLeft = Offset(clusterCenterX - rPop * 2.28f, stageBaseY - ryPop * 1.48f - stepPop * 2.2f),
+                        size = Size(rPop * 4.56f, ryPop * 3.35f + stepPop * 2.2f),
+                    )
+                    drawOval(
+                        color = PokerColors.Gold.copy(alpha = 0.34f * popFactor + 0.12f),
+                        topLeft = Offset(clusterCenterX - rPop * 2.28f, stageBaseY - ryPop * 1.48f - stepPop * 2.2f),
+                        size = Size(rPop * 4.56f, ryPop * 3.35f + stepPop * 2.2f),
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                }
 
                 val poses = computeChipShuffleDiscPoses(
                     hand = hand,

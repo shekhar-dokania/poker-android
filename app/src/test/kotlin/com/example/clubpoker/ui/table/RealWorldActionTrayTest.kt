@@ -405,22 +405,25 @@ class RealWorldActionTrayTest {
 
     @Test
     fun pokerBetChipColorMatchesCanonicalDenominationTiers() {
-        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 20L, bigBlind = 20L))
-        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 59L, bigBlind = 20L))
-        assertEquals(Color(0xFFC62828), pokerBetChipColor(amount = 60L, bigBlind = 20L))
-        assertEquals(Color(0xFFC62828), pokerBetChipColor(amount = 199L, bigBlind = 20L))
-        assertEquals(Color(0xFFD99B26), pokerBetChipColor(amount = 200L, bigBlind = 20L))
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 20L, bigBlind = 20L, smallBlind = 10L))
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 40L, bigBlind = 20L, smallBlind = 10L))
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(amount = 49L, bigBlind = 20L, smallBlind = 10L))
+        assertEquals(Color(0xFFC62828), pokerBetChipColor(amount = 50L, bigBlind = 20L, smallBlind = 10L))
+        assertEquals(Color(0xFFC62828), pokerBetChipColor(amount = 199L, bigBlind = 20L, smallBlind = 10L))
+        assertEquals(Color(0xFFD99B26), pokerBetChipColor(amount = 200L, bigBlind = 20L, smallBlind = 10L))
+        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, pokerBetChipColor(amount = 1000L, bigBlind = 20L, smallBlind = 10L))
 
         val midSpec = computeRealWorldChipSpec(
             toCall = 0L,
             currentBet = 0L,
             heroStack = 1000L,
-            selectedRaise = 60L,
+            selectedRaise = 50L,
             maxTotal = 1000L,
             bigBlind = 20L,
             raiseMode = true,
             canRaise = true,
             displayInBigBlinds = false,
+            smallBlind = 10L,
         )
         assertEquals(Color(0xFFC62828), midSpec?.chipColor)
 
@@ -534,15 +537,16 @@ class RealWorldActionTrayTest {
             toCall = 0L,
             currentBet = 0L,
             heroStack = 2000L,
-            selectedRaise = 1000L,
+            selectedRaise = 800L,
             maxTotal = 2000L,
             bigBlind = 20L,
             raiseMode = true,
             canRaise = true,
             displayInBigBlinds = false,
             potTotal = 200L,
-            minBuyin = 1000L,
-            maxBuyin = 10000L,
+            minBuyin = 400L,
+            maxBuyin = 2000L,
+            smallBlind = 10L,
         )
         assertEquals(ActionKind.BET, nonAllInOverbetSpec?.actionKind)
         assertEquals(Color(0xFFD99B26), nonAllInOverbetSpec?.chipColor)
@@ -561,53 +565,73 @@ class RealWorldActionTrayTest {
 
     @Test
     fun tableChipThresholdsScaleWithBlindsAndBuyinRange() {
-        // Standard 20-100 BB table (10/20, 400-2000)
-        assertEquals(TableChipThresholds(60L, 200L, 1000L), computeTableChipThresholds(20L, 400L, 2000L))
-        // Deep 50-500 BB table (10/20, 1000-10000)
-        assertEquals(TableChipThresholds(100L, 500L, 5000L), computeTableChipThresholds(20L, 1000L, 10000L))
-        // Short 10-30 BB table (10/20, 200-600)
-        assertEquals(TableChipThresholds(60L, 200L, 300L), computeTableChipThresholds(20L, 200L, 600L))
-        // Ultra-short 5-10 BB table (10/20, 100-200) -> strictly monotonic
-        assertEquals(TableChipThresholds(60L, 100L, 120L), computeTableChipThresholds(20L, 100L, 200L))
+        // Unified canonical denomination ladders across blinds & buyins
+        assertEquals(TableChipThresholds(50L, 200L, 1000L), computeTableChipThresholds(20L, 400L, 2000L, smallBlind = 10L))
+        assertEquals(TableChipThresholds(25L, 100L, 500L), computeTableChipThresholds(10L, 200L, 1000L, smallBlind = 5L))
+        assertEquals(TableChipThresholds(100L, 500L, 2500L), computeTableChipThresholds(50L, 1000L, 5000L, smallBlind = 25L))
+        // Ultra-deep 10/20 (maxBuyin >= 12 * 1000) promotes purple tier to 5000
+        assertEquals(TableChipThresholds(50L, 200L, 5000L), computeTableChipThresholds(20L, 1000L, 12000L, smallBlind = 10L))
         // Tournament / default (min=0, max=0) at 500/1000
-        assertEquals(TableChipThresholds(3000L, 10000L, 50000L), computeTableChipThresholds(1000L, 0L, 0L))
+        assertEquals(TableChipThresholds(2500L, 10000L, 50000L), computeTableChipThresholds(1000L, 0L, 0L, smallBlind = 500L))
 
-        // Deep table maps 80 -> blue, 100 -> crimson, 500 -> gold, 5000 -> purple
-        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(80L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
-        assertEquals(Color(0xFFC62828), pokerBetChipColor(100L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
-        assertEquals(Color(0xFFD99B26), pokerBetChipColor(500L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
-        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, pokerBetChipColor(5000L, 20L, minBuyin = 1000L, maxBuyin = 10000L))
+        // 10/20 maps 40 -> blue, 50 -> crimson, 200 -> gold, 1000 -> purple
+        assertEquals(Color(0xFF1E6BB8), pokerBetChipColor(40L, 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L))
+        assertEquals(Color(0xFFC62828), pokerBetChipColor(50L, 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L))
+        assertEquals(Color(0xFFD99B26), pokerBetChipColor(200L, 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L))
+        assertEquals(POKER_OVERSIZED_ALL_IN_CHIP_COLOR, pokerBetChipColor(1000L, 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L))
 
-        // PotSweep honors table thresholds too
+        // PotSweep honors unified denomination thresholds
         assertEquals(
             Color(0xFF1E6BB8),
-            resolvePotSweepChipColor(80L, 80L, 20L, minBuyin = 1000L, maxBuyin = 10000L),
+            resolvePotSweepChipColor(40L, 40L, 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L),
         )
         assertEquals(
             Color(0xFFD99B26),
-            resolvePotSweepChipColor(500L, 500L, 20L, minBuyin = 1000L, maxBuyin = 10000L),
+            resolvePotSweepChipColor(200L, 200L, 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L),
         )
         assertEquals(
             POKER_OVERSIZED_ALL_IN_CHIP_COLOR,
-            resolvePotSweepChipColor(5000L, 5000L, 20L, minBuyin = 1000L, maxBuyin = 10000L),
+            resolvePotSweepChipColor(5000L, 5000L, 20L, minBuyin = 1000L, maxBuyin = 12000L, smallBlind = 10L),
         )
 
-        // Stack layers align with table thresholds
-        val deepBlueSpec = computeRealWorldChipSpec(
-            toCall = 0L, currentBet = 0L, heroStack = 10000L, selectedRaise = 80L, maxTotal = 10000L,
-            bigBlind = 20L, raiseMode = true, canRaise = true, displayInBigBlinds = false,
-            minBuyin = 1000L, maxBuyin = 10000L,
-        )
-        assertEquals(1, deepBlueSpec?.stackLayers)
-        assertEquals(Color(0xFF1E6BB8), deepBlueSpec?.chipColor)
+        val base2000 = computeHeroChipStackColumns(2000L, bigBlind = 20L, minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L)
 
-        val deepGoldSpec = computeRealWorldChipSpec(
-            toCall = 0L, currentBet = 0L, heroStack = 10000L, selectedRaise = 500L, maxTotal = 10000L,
+        // Regression 1: 50 bet on 10/20 -> Crimson wheel matching 1x50 Crimson side Bet Stack
+        val bet50Spec = computeRealWorldChipSpec(
+            toCall = 0L, currentBet = 0L, heroStack = 2000L, selectedRaise = 50L, maxTotal = 2000L,
             bigBlind = 20L, raiseMode = true, canRaise = true, displayInBigBlinds = false,
-            minBuyin = 1000L, maxBuyin = 10000L,
+            minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L, heroStreetBet = 0L,
         )
-        assertEquals(3, deepGoldSpec?.stackLayers)
-        assertEquals(Color(0xFFD99B26), deepGoldSpec?.chipColor)
+        val bet50Split = computeHeroStackSplitForBet(base2000, 2000L, true, true, bet50Spec!!.chipsFromStack, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(Color(0xFFC62828), bet50Spec.chipColor)
+        assertEquals(2, bet50Spec.stackLayers)
+        assertEquals(Color(0xFFC62828), bet50Split.betOutColumns.first().chipColor)
+        assertEquals(1, bet50Split.betOutColumns.first().discCount)
+
+        // Regression 2: Call 30 from BB (streetBet = 20, facing 50) -> Blue wheel matching 3x10 Blue leaving stack
+        val callBbSpec = computeRealWorldChipSpec(
+            toCall = 30L, currentBet = 50L, heroStack = 2000L, selectedRaise = 80L, maxTotal = 2000L,
+            bigBlind = 20L, raiseMode = false, canRaise = true, displayInBigBlinds = false,
+            minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L, heroStreetBet = 20L,
+        )
+        val callBbSplit = computeHeroStackSplitForBet(base2000, 2000L, true, true, callBbSpec!!.chipsFromStack, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(30L, callBbSpec.chipsFromStack)
+        assertEquals(Color(0xFF1E6BB8), callBbSpec.chipColor)
+        assertEquals(1, callBbSpec.stackLayers)
+        assertEquals(Color(0xFF1E6BB8), callBbSplit.betOutColumns.first().chipColor)
+        assertEquals(3, callBbSplit.betOutColumns.first().discCount)
+
+        // Regression 3: Raise to 60 from SB (streetBet = 10) -> chipsFromStack == 50, Crimson matching 1x50 Crimson
+        val raiseSbSpec = computeRealWorldChipSpec(
+            toCall = 10L, currentBet = 20L, heroStack = 2000L, selectedRaise = 60L, maxTotal = 2000L,
+            bigBlind = 20L, raiseMode = true, canRaise = true, displayInBigBlinds = false,
+            minBuyin = 400L, maxBuyin = 2000L, smallBlind = 10L, heroStreetBet = 10L,
+        )
+        val raiseSbSplit = computeHeroStackSplitForBet(base2000, 2000L, true, true, raiseSbSpec!!.chipsFromStack, smallBlind = 10L, bigBlind = 20L, maxBuyin = 2000L)
+        assertEquals(50L, raiseSbSpec.chipsFromStack)
+        assertEquals(Color(0xFFC62828), raiseSbSpec.chipColor)
+        assertEquals(Color(0xFFC62828), raiseSbSplit.betOutColumns.first().chipColor)
+        assertEquals(1, raiseSbSplit.betOutColumns.first().discCount)
     }
 
     @Test
@@ -718,6 +742,7 @@ class RealWorldActionTrayTest {
         assertFalse(fullAnchor.isCompact)
         assertEquals(196.5f, fullAnchor.centerX, 0.1f)
         assertTrue(fullAnchor.scale in 0.84f..1.0f)
+        assertTrue("Chip stack box must not bleed above tier2TopY", fullAnchor.centerY - 42f * fullAnchor.scale >= 460f)
 
         // Option A anchor: on-turn docks stacks inside opposite horizontal Seat Column (Wheel Right -> Stacks Left)
         val wheelRightAnchor = computeHeroChipStackAnchor(
@@ -1660,5 +1685,66 @@ class RealWorldActionTrayTest {
         assertEquals(1f, computeChipShufflePopFactor(1, 0.05f, isHolding = true), 1e-4f)
         assertTrue(computeChipShufflePopFactor(0, 0.90f, isHolding = false) < 1f)
         assertEquals(0f, computeChipShufflePopFactor(0, 1.0f, isHolding = false), 1e-4f)
+
+        // In-place wheel/pre-bet hold shuffle never pops vertically
+        for (p in listOf(0f, 0.5f, 0.9f, 1f)) {
+            assertEquals(0f, computeChipShufflePopFactor(0, p, isHolding = true, inPlace = true), 1e-4f)
+            assertEquals(0f, computeChipShufflePopFactor(1, p, isHolding = false, inPlace = true), 1e-4f)
+        }
+
+        // Hold-to-shuffle gate for betting wheel & pre-bet chip
+        assertFalse(shouldTriggerWheelHoldShuffle(WHEEL_HOLD_SHUFFLE_MS - 1, 0f, 14f, isMoving = false, canShuffle = true))
+        assertTrue(shouldTriggerWheelHoldShuffle(WHEEL_HOLD_SHUFFLE_MS, 4f, 14f, isMoving = false, canShuffle = true))
+        assertFalse(shouldTriggerWheelHoldShuffle(WHEEL_HOLD_SHUFFLE_MS, 15f, 14f, isMoving = false, canShuffle = true))
+        assertFalse(shouldTriggerWheelHoldShuffle(WHEEL_HOLD_SHUFFLE_MS, 4f, 14f, isMoving = true, canShuffle = true))
+        assertFalse(shouldTriggerWheelHoldShuffle(WHEEL_HOLD_SHUFFLE_MS, 4f, 14f, isMoving = false, canShuffle = false))
+
+        // Tier 1 reserved floor ensures Muck / Show All, RIT, and Rabbit Hunt clear Hero's chip stacks
+        assertEquals(0f, computeMinTier1HeightDp(false, false, false, false, false), 1e-4f)
+        assertEquals(44f, computeMinTier1HeightDp(false, false, false, false, true), 1e-4f)
+        assertEquals(52f, computeMinTier1HeightDp(true, false, false, false, true), 1e-4f)
+        assertEquals(74f, computeMinTier1HeightDp(false, true, false, false, true), 1e-4f)
+        assertEquals(74f, computeMinTier1HeightDp(false, false, true, false, true), 1e-4f)
+        assertEquals(108f, computeMinTier1HeightDp(false, true, false, true, true), 1e-4f)
+    }
+
+    @Test
+    fun proCardFaceMetricsPreventOverlapAcrossAllCardSizes() {
+        val mini = computeProCardFaceMetrics(widthDp = 24f, heightDp = 34f, isTen = false)
+        assertTrue(mini.isMiniCentered)
+        assertFalse(mini.showCenterSuit)
+
+        for ((w, h) in listOf(46f to 66f, 58f to 84f, 74f to 106f, 92f to 122f, 115f to 156f)) {
+            val ace = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = false)
+            val ten = computeProCardFaceMetrics(widthDp = w, heightDp = h, isTen = true)
+            val expectCenter = w >= 54f
+            assertFalse(ace.isMiniCentered)
+            assertFalse(ten.isMiniCentered)
+            assertEquals("Center suit visibility mismatch on ${w}x$h", expectCenter, ace.showCenterSuit)
+            assertEquals("Center suit visibility mismatch on ${w}x$h", expectCenter, ten.showCenterSuit)
+            assertTrue("10 should be slightly smaller than A on ${w}x$h", ten.rankFontSp < ace.rankFontSp)
+            assertTrue("10 should have tighter negative kerning on ${w}x$h", ten.rankLetterSpacingEm < ace.rankLetterSpacingEm)
+            assertEquals("Suit size must be uniform across ranks on ${w}x$h", ace.suitSizeDp, ten.suitSizeDp, 1e-4f)
+            for (m in listOf(ace, ten)) {
+                val cornerBlockHeight = m.rankFontSp + m.indexGapDp + m.suitSizeDp
+                val topIndexBottom = m.padVerticalDp + cornerBlockHeight
+                val bottomIndexTop = h - m.padVerticalDp - cornerBlockHeight
+                val leftColRight = m.padHorizontalDp + m.indexColumnWidthDp
+                val rightColLeft = w - m.padHorizontalDp - m.indexColumnWidthDp
+                assertTrue("Vertical overlap on ${w}x$h: topIndexBottom=$topIndexBottom bottomIndexTop=$bottomIndexTop", topIndexBottom < bottomIndexTop)
+                assertTrue("Horizontal overlap on ${w}x$h: leftColRight=$leftColRight rightColLeft=$rightColLeft", leftColRight < rightColLeft)
+
+                if (m.showCenterSuit) {
+                    val centerTop = (h - m.suitSizeDp) / 2f
+                    val centerBottom = centerTop + m.suitSizeDp
+                    val centerLeft = (w - m.suitSizeDp) / 2f
+                    val centerRight = centerLeft + m.suitSizeDp
+                    assertTrue("Top index overlaps center suit on ${w}x$h: topIndexBottom=$topIndexBottom centerTop=$centerTop", topIndexBottom < centerTop)
+                    assertTrue("Center suit overlaps bottom index on ${w}x$h: centerBottom=$centerBottom bottomIndexTop=$bottomIndexTop", centerBottom < bottomIndexTop)
+                    assertTrue("Left index overlaps center suit on ${w}x$h: leftColRight=$leftColRight centerLeft=$centerLeft", leftColRight < centerLeft)
+                    assertTrue("Center suit overlaps right index on ${w}x$h: centerRight=$centerRight rightColLeft=$rightColLeft", centerRight < rightColLeft)
+                }
+            }
+        }
     }
 }

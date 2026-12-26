@@ -54,18 +54,17 @@ internal fun computeTableChipThresholds(
     bigBlind: Long,
     minBuyin: Long = 0L,
     maxBuyin: Long = 0L,
+    smallBlind: Long = 0L,
 ): TableChipThresholds {
-    val bb = bigBlind.coerceAtLeast(1L)
-    val effMin = if (minBuyin >= bb * 5L) minBuyin else bb * 20L
-    val effMax = if (maxBuyin >= effMin) maxBuyin else maxOf(effMin * 2L, bb * 100L)
-    val crimsonMin = maxOf(bb * 3L, minOf(effMin / 10L, bb * 6L))
-    val goldTarget = minOf(effMin, maxOf(bb * 10L, effMin / 2L))
-    val goldMin = maxOf(crimsonMin + bb, goldTarget)
-    val purpleMin = maxOf(goldMin + bb, maxOf(effMin, effMax / 2L))
+    val denoms = computeTableChipDenominations(
+        smallBlind = smallBlind,
+        bigBlind = bigBlind,
+        maxBuyin = maxBuyin,
+    )
     return TableChipThresholds(
-        crimsonMin = crimsonMin,
-        goldMin = goldMin,
-        purpleMin = purpleMin,
+        crimsonMin = denoms.crimson,
+        goldMin = denoms.gold,
+        purpleMin = denoms.purple,
     )
 }
 
@@ -75,8 +74,9 @@ internal fun pokerBetChipColor(
     minBuyin: Long = 0L,
     maxBuyin: Long = 0L,
     isOversizedAllIn: Boolean = false,
+    smallBlind: Long = 0L,
 ): Color {
-    val thresholds = computeTableChipThresholds(bigBlind, minBuyin, maxBuyin)
+    val thresholds = computeTableChipThresholds(bigBlind, minBuyin, maxBuyin, smallBlind = smallBlind)
     return when {
         isOversizedAllIn || amount >= thresholds.purpleMin -> POKER_OVERSIZED_ALL_IN_CHIP_COLOR // Royal imperial purple
         amount >= thresholds.goldMin -> Color(0xFFD99B26)                                        // Gold high-value chip
@@ -108,10 +108,11 @@ internal fun resolvePotSweepChipColor(
     bigBlind: Long,
     minBuyin: Long = 0L,
     maxBuyin: Long = 0L,
+    smallBlind: Long = 0L,
 ): Color {
     val bb = bigBlind.coerceAtLeast(1L)
     val amt = if (winnerAwardAmount > 0L) winnerAwardAmount else potTotal.coerceAtLeast(bb)
-    return pokerBetChipColor(amt, bb, minBuyin = minBuyin, maxBuyin = maxBuyin)
+    return pokerBetChipColor(amt, bb, minBuyin = minBuyin, maxBuyin = maxBuyin, smallBlind = smallBlind)
 }
 
 internal data class TableChipDenominations(
@@ -657,11 +658,42 @@ internal fun computeChipShuffleDiscPoses(
     }
 }
 
+internal const val WHEEL_HOLD_SHUFFLE_MS = 260L
+
+internal fun shouldTriggerWheelHoldShuffle(
+    holdDurationMs: Long,
+    maxTravelPx: Float,
+    slopPx: Float,
+    isMoving: Boolean,
+    canShuffle: Boolean,
+): Boolean = canShuffle &&
+    !isMoving &&
+    holdDurationMs >= WHEEL_HOLD_SHUFFLE_MS &&
+    slopPx > 0f &&
+    maxTravelPx >= 0f &&
+    maxTravelPx <= slopPx
+
+internal fun computeMinTier1HeightDp(
+    showSittingOutCta: Boolean,
+    showMuckPending: Boolean,
+    showRitPrompt: Boolean,
+    showRabbitHunt: Boolean,
+    hasTier1: Boolean,
+): Float = when {
+    showMuckPending && showRabbitHunt -> 108f
+    showMuckPending || showRitPrompt -> 74f
+    showSittingOutCta -> 52f
+    hasTier1 -> 44f
+    else -> 0f
+}
+
 internal fun computeChipShufflePopFactor(
     cycleIndex: Int,
     cycleProgress: Float,
     isHolding: Boolean,
+    inPlace: Boolean = false,
 ): Float {
+    if (inPlace) return 0f
     val p = cycleProgress.coerceIn(0f, 1f)
     if (cycleIndex <= 0 && p < 0.16f) {
         val t = (p / 0.16f).coerceIn(0f, 1f)
@@ -801,13 +833,14 @@ internal fun computeHeroChipStackAnchor(
         }
         (seatLeft + seatRight) / 2f
     }
-    val centerY = tier2TopY + chipZoneH / 2f + 2f
     val isCompact = chipZoneH < 72f
     val scale = if (!isCompact) {
         (chipZoneH / 92f).coerceIn(0.84f, 1.0f)
     } else {
         (chipZoneH / 68f).coerceIn(0.68f, 0.85f)
     }
+    val halfBox = (if (isCompact) 33f else 42f) * scale
+    val centerY = maxOf(tier2TopY + chipZoneH / 2f + 2f, tier2TopY + halfBox + 3f)
     return HeroChipStackPlacement(
         centerX = centerX,
         centerY = centerY,

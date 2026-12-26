@@ -606,6 +606,7 @@ fun TableScreen(
                         minBuyin = effMinBuyin,
                         maxBuyin = effMaxBuyin,
                         isOversizedAllIn = isOversizedAllIn(resolvedAmount, priorPot, bb, isAllIn),
+                        smallBlind = snap.smallBlind,
                     )
                     val defaultKin = when (kind) {
                         ActionKind.ALL_IN -> ChipGestureKinematics.opponentAllIn()
@@ -4028,6 +4029,7 @@ private fun PortraitPokerFelt(
                             bigBlind = pillBb,
                             isAllIn = seat.status == SeatStatus.ALL_IN,
                         ),
+                        smallBlind = state.smallBlind,
                     )
                 }
             }
@@ -5115,9 +5117,10 @@ private fun PokerBetChipPill(
     minBuyin: Long = 0L,
     maxBuyin: Long = 0L,
     isOversizedAllIn: Boolean = false,
+    smallBlind: Long = 0L,
 ) {
-    val thresholds = computeTableChipThresholds(bigBlind, minBuyin, maxBuyin)
-    val chipColor = pokerBetChipColor(amount, bigBlind, minBuyin, maxBuyin, isOversizedAllIn = isOversizedAllIn)
+    val thresholds = computeTableChipThresholds(bigBlind, minBuyin, maxBuyin, smallBlind = smallBlind)
+    val chipColor = pokerBetChipColor(amount, bigBlind, minBuyin, maxBuyin, isOversizedAllIn = isOversizedAllIn, smallBlind = smallBlind)
     val stacked = amount >= thresholds.crimsonMin
 
     Row(

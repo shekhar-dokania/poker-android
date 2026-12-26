@@ -1171,15 +1171,13 @@ private fun PeelableHoleCard(
                 },
             ),
     ) {
-        // Layer 1: Full Hero Card Face (shown when card is revealed flat face-up)
+        // Layer 1: Unified clean Pro Casino Jumbo-Index card face (shown flat face-up)
         HeroCardFace(
             card = card,
+            width = width,
+            height = height,
             dimmed = dimmed,
             fourColorDeck = fourColorDeck,
-            compact = width < 58.dp,
-            medium = width in 68.dp..109.dp,
-            large = width >= 110.dp,
-            showTopRightIndex = showTopRightIndex,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -1204,140 +1202,21 @@ private fun PeelableHoleCard(
 @Composable
 private fun HeroCardFace(
     card: PokerCard,
+    width: Dp,
+    height: Dp,
     dimmed: Boolean,
     fourColorDeck: Boolean,
-    compact: Boolean,
-    medium: Boolean = false,
-    large: Boolean = false,
-    showTopRightIndex: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val fg = if (fourColorDeck) {
-        when (card.suitIndex) {
-            0 -> PeekFourColorClubs
-            1 -> PeekFourColorDiamonds
-            2 -> PokerColors.CardRed
-            else -> PokerColors.CardBlack
-        }
-    } else {
-        if (card.isRed) PokerColors.CardRed else PokerColors.CardBlack
-    }
-
-    val bgBrush = if (dimmed) {
-        Brush.verticalGradient(listOf(Color(0xFFDCDCDC), Color(0xFFC8C8C8)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF3F4F6)))
-    }
-
-    val cornerRankSp = when {
-        compact -> 12.sp
-        large -> 24.sp
-        medium -> 20.sp
-        else -> 15.sp
-    }
-    val cornerSuitDp = when {
-        compact -> 10.dp
-        large -> 20.dp
-        medium -> 16.dp
-        else -> 13.dp
-    }
-    val centerSuitDp = when {
-        compact -> 20.dp
-        large -> 48.dp
-        medium -> 36.dp
-        else -> 26.dp
-    }
-    val padH = when {
-        compact -> 4.dp
-        large -> 10.dp
-        medium -> 7.dp
-        else -> 5.dp
-    }
-    val padV = when {
-        compact -> 3.dp
-        large -> 8.dp
-        medium -> 6.dp
-        else -> 4.dp
-    }
-
-    Box(
-        modifier = modifier
-            .background(bgBrush)
-            .border(1.dp, if (dimmed) Color(0x33000000) else Color(0x28000000), RoundedCornerShape(9.dp))
-            .padding(horizontal = padH, vertical = padV),
-    ) {
-        // Top-left corner index
-        Column(
-            modifier = Modifier.align(Alignment.TopStart),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = card.rankText,
-                color = fg,
-                fontSize = cornerRankSp,
-                fontWeight = FontWeight.ExtraBold,
-                lineHeight = cornerRankSp,
-                maxLines = 1,
-            )
-            SuitIcon(
-                suitIndex = card.suitIndex,
-                color = fg,
-                size = cornerSuitDp,
-            )
-        }
-
-        if (showTopRightIndex) {
-            Column(
-                modifier = Modifier.align(Alignment.TopEnd),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text(
-                    text = card.rankText,
-                    color = fg,
-                    fontSize = cornerRankSp,
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = cornerRankSp,
-                    maxLines = 1,
-                )
-                SuitIcon(
-                    suitIndex = card.suitIndex,
-                    color = fg,
-                    size = cornerSuitDp,
-                )
-            }
-        }
-
-        // Center suit pip matching corner color
-        SuitIcon(
-            suitIndex = card.suitIndex,
-            color = fg,
-            size = centerSuitDp,
-            modifier = Modifier.align(Alignment.Center),
-        )
-
-        // Bottom-right corner index (upright so lifting the bottom-right corner reveals rank & suit immediately)
-        Column(
-            modifier = Modifier.align(Alignment.BottomEnd),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = card.rankText,
-                color = fg,
-                fontSize = cornerRankSp,
-                fontWeight = FontWeight.ExtraBold,
-                lineHeight = cornerRankSp,
-                maxLines = 1,
-            )
-            SuitIcon(
-                suitIndex = card.suitIndex,
-                color = fg,
-                size = cornerSuitDp,
-            )
-        }
-    }
+    ProPlayingCardFace(
+        card = card,
+        width = width,
+        height = height,
+        dimmed = dimmed,
+        fourColorDeck = fourColorDeck,
+        cornerRadius = 9.dp,
+        modifier = modifier,
+    )
 }
 
 @Composable
