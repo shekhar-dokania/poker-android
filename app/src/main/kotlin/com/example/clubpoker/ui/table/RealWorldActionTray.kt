@@ -3244,78 +3244,35 @@ internal fun PreActionCasinoChip(
             val cy = size.height / 2f
             val r = size.minDimension / 2f
 
-            // Base clay/metallic radial gradient fill aligned with canonical denomination tier
+            // Match on-table casino chip design (drawCasinoChipDisc):
+            // 1. Solid canonical denomination fill
             val palette = preActionCasinoChipPalette(spec.chipColor, isArmed)
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = palette.bodyColors,
-                    center = Offset(cx - r * 0.18f, cy - r * 0.22f),
-                    radius = r * 1.15f,
-                ),
+                color = spec.chipColor,
                 radius = r,
                 center = Offset(cx, cy),
             )
 
-            // 8 bold casino clay edge inlays (warm ivory + champagne-gold center accent)
-            val inlayColor = Color(0xFFFAF0D4).copy(alpha = if (isArmed) 0.95f else 0.90f)
-            val inlayR = r - 6.dp.toPx()
-            val inlayTopLeft = Offset(cx - inlayR, cy - inlayR)
-            val inlaySize = Size(inlayR * 2f, inlayR * 2f)
-            for (i in 0 until 8) {
-                drawArc(
-                    color = inlayColor,
-                    startAngle = i * 45f - 9f,
-                    sweepAngle = 18f,
-                    useCenter = false,
-                    topLeft = inlayTopLeft,
-                    size = inlaySize,
-                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Butt),
-                )
-                drawArc(
-                    color = PokerColors.Gold.copy(alpha = 0.75f),
-                    startAngle = i * 45f - 3f,
-                    sweepAngle = 6f,
-                    useCenter = false,
-                    topLeft = inlayTopLeft,
-                    size = inlaySize,
-                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Butt),
+            // 2. 6 straight radial warm-ivory edge stripes at 60° intervals
+            val tickInner = r * 0.68f
+            val tickOuter = r * 0.96f
+            val tickStroke = maxOf(1.2.dp.toPx(), r * 0.17f)
+            val tickColor = Color(0xFFFAF0D4).copy(alpha = if (isArmed) 0.95f else 0.90f)
+            for (k in 0 until 6) {
+                val a = (k * (kotlin.math.PI / 3.0)).toFloat()
+                val ca = kotlin.math.cos(a)
+                val sa = kotlin.math.sin(a)
+                drawLine(
+                    color = tickColor,
+                    start = Offset(cx + ca * tickInner, cy + sa * tickInner),
+                    end = Offset(cx + ca * tickOuter, cy + sa * tickOuter),
+                    strokeWidth = tickStroke,
+                    cap = StrokeCap.Butt,
                 )
             }
 
-            // Outer soft champagne-gold glow when armed
-            if (isArmed) {
-                drawCircle(
-                    color = PokerColors.Gold.copy(alpha = 0.42f),
-                    radius = r - 2.5.dp.toPx(),
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 5.5.dp.toPx()),
-                )
-            }
-
-            // Crisp outer metallic champagne-gold rim stroke
-            val rimColor = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold
-            val rimWidth = if (isArmed) 2.8.dp.toPx() else 2.2.dp.toPx()
-            drawCircle(
-                color = rimColor,
-                radius = r - 1.5.dp.toPx(),
-                center = Offset(cx, cy),
-                style = Stroke(width = rimWidth),
-            )
-
-            // Subtle top specular rim sheen
-            val sheenR = r - 3.dp.toPx()
-            drawArc(
-                color = Color.White.copy(alpha = 0.22f),
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(cx - sheenR, cy - sheenR),
-                size = Size(sheenR * 2f, sheenR * 2f),
-                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
-            )
-
-            // Inner recessed obsidian medallion + champagne-gold border + micro-ring
-            val innerR = r * 0.69f
+            // 3. Inner dark recessed medallion + champagne-gold inner ring
+            val innerR = r * 0.62f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = palette.medallionColors,
@@ -3329,13 +3286,27 @@ internal fun PreActionCasinoChip(
                 color = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.80f),
                 radius = innerR,
                 center = Offset(cx, cy),
-                style = Stroke(width = if (isArmed) 1.8.dp.toPx() else 1.5.dp.toPx()),
+                style = Stroke(width = if (isArmed) 2.2.dp.toPx() else maxOf(1.6.dp.toPx(), r * 0.04f)),
             )
+
+            // 4. Optional soft champagne-gold outer glow when armed
+            if (isArmed) {
+                drawCircle(
+                    color = PokerColors.Gold.copy(alpha = 0.42f),
+                    radius = r - 2.5.dp.toPx(),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 5.dp.toPx()),
+                )
+            }
+
+            // 5. Crisp outer metallic champagne-gold rim drawn over the ticks
+            val rimColor = if (isArmed) Color(0xFFFFE599) else PokerColors.Gold.copy(alpha = 0.95f)
+            val rimWidth = if (isArmed) 3.dp.toPx() else maxOf(2.4.dp.toPx(), r * 0.055f)
             drawCircle(
-                color = PokerColors.Gold.copy(alpha = 0.28f),
-                radius = innerR * 0.89f,
+                color = rimColor,
+                radius = r - rimWidth / 2f,
                 center = Offset(cx, cy),
-                style = Stroke(width = 0.8.dp.toPx()),
+                style = Stroke(width = rimWidth),
             )
         }
 
